@@ -60,6 +60,10 @@ internal static partial class Program
             {
                 return RunCandidateScale(fixtures);
             }
+            if (args.SequenceEqual(["--candidate-host-scale"]))
+            {
+                return RunConnectedCandidateScale();
+            }
             if (args.SequenceEqual(["--candidate-host"]))
             {
                 return RunConnectedCandidatePaging();
