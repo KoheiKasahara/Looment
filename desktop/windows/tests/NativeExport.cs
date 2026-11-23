@@ -81,6 +81,7 @@ internal static partial class Program
         var progress = Element<ProgressBar>(window, "JobProgress");
         var cancel = Element<Button>(window, "CancelButton");
         var retry = Element<Button>(window, "RetryButton");
+        var outputLocation = Element<TextBox>(window, "JobOutputLocation");
         await GoToConnectedScreenAsync(window, 4, "ExportButton");
         CheckReachable(window, "ExportButton");
         string previousTitle = title.Text;
@@ -95,13 +96,14 @@ internal static partial class Program
         Click(window, "CancelButton");
         await UntilAsync(() => retry.IsEnabled && title.Text.EndsWith("キャンセル済み", StringComparison.Ordinal));
         double cancelledMilliseconds = Stopwatch.GetElapsedTime(cancelling).TotalMilliseconds;
-        Check(!cancel.IsEnabled && !File.Exists(output), "cancelled native job published output");
+        Check(!cancel.IsEnabled && !File.Exists(output) && !outputLocation.IsVisible, "cancelled native job published output");
         CheckReachable(window, "RetryButton");
 
         Click(window, "RetryButton");
         await UntilAsync(() => title.Text.EndsWith("完了", StringComparison.Ordinal) &&
             !title.Text.StartsWith(cancelledJob + '　', StringComparison.Ordinal));
         Check(progress.Value == 100 && !cancel.IsEnabled && !retry.IsEnabled, "retry terminal controls");
+        Check(outputLocation.IsVisible && outputLocation.Text == output, "retry shows explicitly chosen output");
         byte[] originalHash = CheckMp4(output);
 
         await GoToConnectedScreenAsync(window, 4, "ExportButton");
@@ -110,11 +112,13 @@ internal static partial class Program
         Check(detail.Text.Contains("同名の出力があります。別のファイル名を選んでください。", StringComparison.Ordinal),
             "renderer's output conflict should name a concrete recovery");
         Check(originalHash.AsSpan().SequenceEqual(CheckMp4(output)), "existing MP4 changed during collision");
+        Check(!outputLocation.IsVisible, "collision does not display a completed output");
 
         await GoToConnectedScreenAsync(window, 4, "ExportButton");
         Click(window, "ExportButton");
         await UntilAsync(() => nav.SelectedIndex == 5 && title.Text.EndsWith("完了", StringComparison.Ordinal));
         Check(progress.Value == 100 && !cancel.IsEnabled && !retry.IsEnabled, "recovery terminal controls");
+        Check(outputLocation.IsVisible && outputLocation.Text == recovered, "recovery displays newly chosen output");
         CheckMp4(recovered);
         Console.WriteLine($"native_export=completed native_cancel=confirmed native_retry=completed native_conflict=preserved "
             + $"native_recovery=completed cancel_to_display_ms={cancelledMilliseconds:F2}");

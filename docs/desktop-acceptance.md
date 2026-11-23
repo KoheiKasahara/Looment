@@ -27,3 +27,7 @@ $test = 'desktop/windows/tests/bin/Release/net10.0-windows'
 ```
 
 試験で作った合成MP4は `%LOCALAPPDATA%\MomentiaDesktopSmokeExport-<GUID>` に残る。
+
+## 標準ダイアログ
+
+別の実ウィンドウ試験 `--dialogs $verifiedEncoderDirectory` では、開始フォルダーを検証済みエンコーダのフォルダーと空の合成出力フォルダーに指定した。製品のフォルダー選択と保存ダイアログを実際に操作し、選択したエンコーダの検証、保存前のドライブ空き容量と同期不明の案内、完了画面のMP4の場所を確認した。既知のOneDriveルートの判定は設定値を使ったテストで確認した。

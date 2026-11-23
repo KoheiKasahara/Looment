@@ -15,7 +15,9 @@ public partial class MainWindow
     private CancellationTokenSource _imageGeneration = new();
     private long? _catalogAfter;
     private long? _catalogNext;
+    private readonly Stack<long?> _catalogBack = new();
     private long? _burstNext;
+    private bool _burstCanSplit;
     private long? _noticesNext;
     private long? _slotsAfter;
     private long? _slotsNext;
@@ -23,9 +25,18 @@ public partial class MainWindow
     private List<SelectionSlot> _slots = [];
     private AssetKey? _focusBurstSlot;
     private AssetKey? _previewed;
+    private string CatalogFilterValue => CatalogFilter.SelectedIndex switch
+    {
+        1 => "selected",
+        2 => "not_selected",
+        _ => "all"
+    };
 
     private void RenderPlanSummary()
     {
+        bool canUseSlotCount = _view?.Plan is { Unfilled: > 0, SlotCount: > 0 };
+        NoticeUseSlotCountButton.Visibility = TimelineUseSlotCountButton.Visibility =
+            canUseSlotCount ? Visibility.Visible : Visibility.Collapsed;
         if (_view?.Plan is not { } plan)
         {
             TimelineSummary.Text = "選別結果なし";
@@ -36,7 +47,8 @@ public partial class MainWindow
         TimelineSummary.Text = $"{plan.SlotCount} 枚・{plan.SlotCount} 秒"
             + (plan.Unfilled == 0 ? "" : $"　不足 {plan.Unfilled} 枠");
         NoticeSummary.Text = $"要確認 {plan.BlockingNotices}　日時不明 {plan.UnresolvedDates}　"
-            + $"未接続・未取得 {plan.Unavailable}　解析待ち {plan.PendingFeatures}";
+            + $"未接続・未取得 {plan.Unavailable}　解析待ち {plan.PendingFeatures}"
+            + (plan.Unfilled == 0 ? "" : $"\n不足 {plan.Unfilled} 枠。対象期間と日・イベントの上限を見直せます。");
         ExportExplanation.Text = plan.BlockingNotices > 0
             ? $"{plan.BlockingNotices} 件の要確認項目を解決してください。"
             : plan.SlotCount == 0 ? "対象期間に採用できる素材がありません。"
@@ -44,7 +56,7 @@ public partial class MainWindow
             : "出力先を明示して書き出します。既存のMP4は上書きしません。";
     }
 
-    private async Task LoadReviewAsync()
+    private async Task LoadReviewAsync(bool preserveCatalogPage = false)
     {
         if (_view?.Plan is not null && _slots.Count == 0)
         {
@@ -52,7 +64,7 @@ public partial class MainWindow
         }
         if (ReviewTabs.SelectedIndex == 0)
         {
-            await LoadCatalogAsync(null);
+            await LoadCatalogAsync(preserveCatalogPage ? _catalogAfter : null, resetPager: !preserveCatalogPage);
         }
         await LoadReviewTabAsync();
     }
@@ -74,38 +86,74 @@ public partial class MainWindow
             default:
                 if (CatalogList.ItemsSource is null)
                 {
-                    await LoadCatalogAsync(null);
+                    await LoadCatalogAsync(null, resetPager: true);
                 }
                 break;
         }
     }
 
-    private async Task LoadCatalogAsync(long? after)
+    private async Task LoadCatalogAsync(long? after, bool resetPager = false)
     {
-        Page<CatalogRow> page = await CallAsync<Page<CatalogRow>>("catalog_page", new { after, limit = PageSize });
+        PlanInfo? plan = _view?.Plan;
+        string filter = plan is null ? "all" : CatalogFilterValue;
+        if (plan is null)
+        {
+            CatalogFilter.SelectedIndex = 0;
+        }
+        Page<CatalogRow> page = plan is null
+            ? await CallAsync<Page<CatalogRow>>("catalog_page", new { after, limit = PageSize })
+            : await CallAsync<Page<CatalogRow>>("project_candidates_page", new
+            {
+                project_id = plan.Project, selection_revision = plan.Revision, after, limit = PageSize, filter
+            });
         var rows = Bounded(page, PageSize);
+        if (page.NextAfter is long cursor && (cursor <= (after ?? 0) || rows.Count == 0) ||
+            plan is not null && rows.Any(row => row.Selected != row.Slot.HasValue ||
+                row.Slot is int slot && (slot < 0 || slot >= plan.SlotCount || row.Asset is null)))
+        {
+            throw new HostFault("protocol_error");
+        }
+        if (resetPager)
+        {
+            _catalogBack.Clear();
+        }
+        AssetKey? previous = after == _catalogAfter ? (CatalogList.SelectedItem as PhotoCard)?.Asset : null;
+        bool restoreFocus = CatalogList.IsKeyboardFocusWithin;
         CancelImageRequests();
-        var selected = _slots.Select(slot => slot.Selected).ToHashSet();
-        CatalogList.ItemsSource = rows.Select(row =>
+        List<PhotoCard> cards = rows.Select(row =>
         {
             AssetKey? asset = row.Asset;
-            bool knownSelected = asset is not null && selected.Contains(asset);
             string caption = $"{Labels.Format(row.Format)}　{row.Status}　{row.Capture?.Label ?? "撮影日時不明"}";
-            if (knownSelected)
+            if (plan is not null)
             {
-                caption = $"採用中　{caption}";
+                caption = row.Slot is int slot ? $"採用中・枠 {slot + 1}　{caption}" : $"不採用　{caption}";
             }
             if (row.Reason is not null)
             {
                 caption += $"　{Labels.Error(row.Reason)}";
             }
             return new PhotoCard(asset, row.Available && row.ThumbnailReady ? asset : null,
-                $"写真 {row.MediaId}", caption, knownSelected);
+                $"写真 {row.MediaId}", caption, selectionSlot: row.Slot, selected: row.Selected == true);
         }).ToList();
+        CatalogList.ItemsSource = cards;
         _catalogAfter = after;
         _catalogNext = page.NextAfter;
-        CatalogList.SelectedIndex = rows.Count > 0 ? 0 : -1;
+        int previousIndex = previous is null ? -1 : cards.FindIndex(card => card.Asset == previous);
+        CatalogList.SelectedIndex = previousIndex >= 0 ? previousIndex : rows.Count > 0 ? 0 : -1;
         CatalogEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        CatalogEmpty.Text = filter == "all" ? "表示できる素材がありません。保存元の索引を確認してください。"
+            : "この採用状態の素材はありません。";
+        if (restoreFocus && CatalogList.SelectedItem is PhotoCard selected)
+        {
+            CatalogList.ScrollIntoView(selected);
+            _ = CatalogList.Dispatcher.BeginInvoke(() =>
+            {
+                if (ReferenceEquals(CatalogList.SelectedItem, selected))
+                {
+                    (CatalogList.ItemContainerGenerator.ContainerFromItem(selected) as ListBoxItem)?.Focus();
+                }
+            }, System.Windows.Threading.DispatcherPriority.Loaded);
+        }
     }
 
     private async Task LoadSlotsAsync(long? after, bool resetPager)
@@ -144,6 +192,7 @@ public partial class MainWindow
         {
             BurstList.ItemsSource = null;
             _burstNext = null;
+            _burstCanSplit = false;
             BurstSummary.Text = "撮影日時と採用枠を確認してください。";
             return;
         }
@@ -158,6 +207,7 @@ public partial class MainWindow
         List<BurstMember> members = Bounded(page, PageSize);
         CancelImageRequests();
         _burstNext = page.NextAfter;
+        _burstCanSplit = members.Count > 1 || members.Count == 1 && (after.HasValue || _burstNext.HasValue);
         BurstList.ItemsSource = members.Select(member => new PhotoCard(member.Asset, member.Source, member.Asset.Label,
             $"{(member.Selected ? "採用中" : "入れ替え候補")}　{member.Quality.Label}", member.Selected, member.Quality)).ToList();
         BurstList.SelectedIndex = members.FindIndex(member => !member.Selected);
@@ -210,7 +260,7 @@ public partial class MainWindow
 
     private Task ReloadAfterEditAsync() => _currentScreen switch
     {
-        Screen.Review => LoadReviewAsync(),
+        Screen.Review => LoadReviewAsync(preserveCatalogPage: true),
         Screen.Timeline => LoadSlotsAsync(null, resetPager: true),
         _ => Task.CompletedTask
     };
@@ -281,9 +331,18 @@ public partial class MainWindow
         ReviewDetails.Text = photo?.Description ?? "";
         CorrectionDate.SelectedDate = null;
         CorrectionTime.Text = CorrectionOffset.Text = CorrectionEvent.Text = "";
-        if (photo?.Asset is AssetKey asset && _slots.FirstOrDefault(slot => slot.Selected == asset) is SelectionSlot saved)
+        SelectionSlot? saved = await PreviewSlotAsync(photo);
+        if (CurrentPhoto() != photo)
+        {
+            return;
+        }
+        if (saved is not null)
         {
             ReviewDetails.Text += $"\n{Labels.Reason(saved.Reason)}　{saved.Quality.Label}";
+            if (saved.Manual?.BurstSeparated == true)
+            {
+                ReviewDetails.Text += "　連写から分離";
+            }
             if (saved.Capture is { } capture)
             {
                 CorrectionDate.SelectedDate = capture.Day.ToDateTime();
@@ -304,6 +363,32 @@ public partial class MainWindow
             {
                 ReviewPreview.Source = image;
             }
+        }
+    }
+
+    private async Task<SelectionSlot?> PreviewSlotAsync(PhotoCard? photo)
+    {
+        if (photo?.Asset is not AssetKey asset)
+        {
+            return null;
+        }
+        SelectionSlot? saved = _slots.FirstOrDefault(slot => slot.Selected == asset);
+        if (saved is not null || photo.SelectionSlot is not int slot || _view?.Plan is not { } plan)
+        {
+            return saved;
+        }
+        try
+        {
+            Page<SelectionSlot> page = await CallAsync<Page<SelectionSlot>>("plan_page", new
+            {
+                project_id = plan.Project, selection_revision = plan.Revision,
+                after = slot == 0 ? (long?)null : slot - 1, limit = 1
+            }, _imageGeneration.Token);
+            return Bounded(page, 1).FirstOrDefault(item => item.Slot == slot && item.Selected == asset);
+        }
+        catch (Exception error) when (error is HostFault or OperationCanceledException)
+        {
+            return null;
         }
     }
 
@@ -432,8 +517,38 @@ public partial class MainWindow
 
     private void NoticeSelected(object sender, SelectionChangedEventArgs args) { if (_loaded) UpdateControls(); }
     private void TimelineSlotChanged(object sender, SelectionChangedEventArgs args) { if (_loaded) UpdateControls(); }
-    private async void NextCatalog(object sender, RoutedEventArgs args) =>
-        await RunAsync(() => LoadCatalogAsync(_catalogNext ?? _catalogAfter));
+    private async void CatalogFilterChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_loaded && _currentScreen == Screen.Review && _view?.Plan is not null)
+        {
+            await RunAsync(() => LoadCatalogAsync(null, resetPager: true));
+        }
+    }
+
+    private async void NextCatalog(object sender, RoutedEventArgs args)
+    {
+        if (_catalogNext is long next)
+        {
+            await RunAsync(async () =>
+            {
+                long? previous = _catalogAfter;
+                await LoadCatalogAsync(next);
+                _catalogBack.Push(previous);
+            });
+        }
+    }
+
+    private async void PrevCatalog(object sender, RoutedEventArgs args)
+    {
+        if (_catalogBack.TryPeek(out long? previous))
+        {
+            await RunAsync(async () =>
+            {
+                await LoadCatalogAsync(previous);
+                _catalogBack.Pop();
+            });
+        }
+    }
     private async void NextBurst(object sender, RoutedEventArgs args) => await RunAsync(() => LoadBurstAsync(_burstNext));
     private async void NextNotices(object sender, RoutedEventArgs args) => await RunAsync(() => LoadNoticesAsync(_noticesNext));
     private async void ReselectClicked(object sender, RoutedEventArgs args) =>
@@ -479,6 +594,16 @@ public partial class MainWindow
     }
 
     private async void SwapBurst(object sender, RoutedEventArgs args) => await SwapBurstCoreAsync();
+
+    private async void SplitBurst(object sender, RoutedEventArgs args)
+    {
+        if (_burstCanSplit && BurstSlotPicker.SelectedItem is SelectionSlot { BurstAnchor: { } anchor } &&
+            BurstList.SelectedItem is PhotoCard { Asset: { } member })
+        {
+            await RunAsync(() => ApplyCoreAsync([Edits.SplitBurst(anchor, member)]));
+        }
+    }
+
     private async Task SwapBurstCoreAsync()
     {
         if (BurstSlotPicker.SelectedItem is SelectionSlot slot &&
@@ -620,5 +745,17 @@ public partial class MainWindow
     {
         ReviewTabs.SelectedIndex = 2;
         Navigate(Screen.Review);
+    }
+
+    private void UseSlotCount(object sender, RoutedEventArgs args)
+    {
+        if (_view?.Plan is { SlotCount: > 0, Unfilled: > 0 } plan)
+        {
+            Navigate(Screen.Settings);
+            TargetCount.Text = plan.SlotCount.ToString(CultureInfo.InvariantCulture);
+            TargetCount.Focus();
+            TargetCount.SelectAll();
+            ShowStatus("現在の採用枚数を目標に入力しました。内容を確認して保存してください。");
+        }
     }
 }

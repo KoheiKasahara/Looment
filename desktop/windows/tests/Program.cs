@@ -42,9 +42,29 @@ internal static partial class Program
             {
                 return RunConnectedWindow();
             }
+            if (args.SequenceEqual(["--burst-split"]))
+            {
+                return RunConnectedWindow(checkSplit: true);
+            }
             if (args is ["--native-export", string nativeEncoderDirectory])
             {
                 return RunNativeExport(Path.GetFullPath(nativeEncoderDirectory));
+            }
+            if (args.SequenceEqual(["--candidate-scale"]))
+            {
+                return RunCandidateScale(fixtures);
+            }
+            if (args.SequenceEqual(["--candidate-host"]))
+            {
+                return RunConnectedCandidatePaging();
+            }
+            if (args.SequenceEqual(["--keyboard"]))
+            {
+                return RunKeyboardAcceptance();
+            }
+            if (args is ["--dialogs", string dialogEncoderDirectory])
+            {
+                return RunDialogAcceptance(Path.GetFullPath(dialogEncoderDirectory));
             }
             if (args.Length != 0)
             {
@@ -85,6 +105,8 @@ internal static partial class Program
         Check(MainWindow.TryOffset("", out int? empty) && empty is null, "unknown offset retained");
         Check(MainWindow.TryOffset("-09:30", out int? negative) && negative == -570, "negative offset");
         Check(!MainWindow.TryOffset("+25:45", out _), "invalid offset rejected");
+        Check(MainWindow.IsUnderKnownOneDrive(@"C:\OneDrive\albums\out.mp4", [@"c:\OneDrive\"]), "OneDrive folder");
+        Check(!MainWindow.IsUnderKnownOneDrive(@"C:\OneDriveArchive\out.mp4", [null, @"C:\OneDrive"]), "OneDrive sibling");
         Console.WriteLine($"protocol_fixtures={count}");
     }
 
@@ -96,7 +118,7 @@ internal static partial class Program
             case "projects_page": Protocol.Decode<Page<ProjectInfo>>(raw, id); break;
             case "sources_page": Protocol.Decode<SourcePage>(raw, id); break;
             case "source_entries_page": Protocol.Decode<Page<SourceEntry>>(raw, id); break;
-            case "catalog_page": Protocol.Decode<Page<CatalogRow>>(raw, id); break;
+            case "catalog_page" or "project_candidates_page": Protocol.Decode<Page<CatalogRow>>(raw, id); break;
             case "plan_page": Protocol.Decode<Page<SelectionSlot>>(raw, id); break;
             case "notices_page": Protocol.Decode<Page<NoticeEntry>>(raw, id); break;
             case "burst_members_page": Protocol.Decode<Page<BurstMember>>(raw, id); break;
@@ -194,7 +216,7 @@ internal static partial class Program
         return app.Run();
     }
 
-    private static int RunConnectedWindow()
+    private static int RunConnectedWindow(bool checkSplit = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var window = new MainWindow();
@@ -205,8 +227,15 @@ internal static partial class Program
             {
                 window.Show();
                 await OpenSyntheticReviewAsync(window);
-                string output = await CheckConnectedEditsAsync(window);
-                Console.WriteLine($"synthetic_review_capture={output}");
+                if (checkSplit)
+                {
+                    await CheckConnectedBurstSplitAsync(window);
+                }
+                else
+                {
+                    string output = await CheckConnectedEditsAsync(window);
+                    Console.WriteLine($"synthetic_review_capture={output}");
+                }
                 status = 0;
             }
             catch (Exception error)
@@ -281,6 +310,38 @@ internal static partial class Program
             return output;
         }
         throw new InvalidOperationException("connected window did not display a replaceable burst");
+    }
+
+    private static async Task CheckConnectedBurstSplitAsync(MainWindow window)
+    {
+        var picker = Element<ComboBox>(window, "BurstSlotPicker");
+        var list = Element<ListBox>(window, "BurstList");
+        var ready = Element<Button>(window, "SelectAgainButton");
+        var split = Element<Button>(window, "SplitBurstButton");
+        await UntilAsync(() => ready.IsEnabled);
+        Element<TabControl>(window, "ReviewTabs").SelectedIndex = 1;
+        await UntilAsync(() => ready.IsEnabled);
+        foreach (SelectionSlot slot in picker.Items.Cast<SelectionSlot>().Where(item => item.BurstAnchor is not null).ToArray())
+        {
+            picker.SelectedItem = slot;
+            await UntilAsync(() => ready.IsEnabled);
+            if (!split.IsEnabled || list.SelectedItem is not PhotoCard { Selected: false, Asset: { } member })
+            {
+                continue;
+            }
+            Click(window, "SplitBurstButton");
+            await UntilAsync(() => ready.IsEnabled && picker.Items.Cast<SelectionSlot>().Any(item => item.Selected == slot.Selected));
+            picker.SelectedItem = picker.Items.Cast<SelectionSlot>().First(item => item.Selected == slot.Selected);
+            await UntilAsync(() => ready.IsEnabled && list.Items.Count > 0 && list.Items.Cast<PhotoCard>().All(item => item.Asset != member));
+            Check(!split.IsEnabled, "original two-frame burst is now a singleton");
+            Click(window, "UndoButton");
+            await UntilAsync(() => ready.IsEnabled && picker.Items.Cast<SelectionSlot>().Any(item => item.Selected == slot.Selected));
+            picker.SelectedItem = picker.Items.Cast<SelectionSlot>().First(item => item.Selected == slot.Selected);
+            await UntilAsync(() => ready.IsEnabled && split.IsEnabled && list.Items.Cast<PhotoCard>().Any(item => item.Asset == member));
+            Console.WriteLine("connected_burst_split=true connected_burst_undo=true");
+            return;
+        }
+        throw new InvalidOperationException("connected window did not display a separable burst");
     }
 
     private static string CaptureReview(MainWindow window)
@@ -506,26 +567,43 @@ internal static partial class Program
             Cases.First(node => node["name"]!.GetValue<string>() == operation)["response"]!["data"]!.DeepClone().AsObject();
     }
 
-    private sealed class FixtureHost(Fixtures fixtures) : IHostSession
+    private sealed class FixtureHost(Fixtures fixtures, int candidateCount = 0) : IHostSession
     {
         internal JsonObject? LastEdits { get; private set; }
         public Task<T> CallAsync<T>(string operation, object arguments, CancellationToken cancellation = default)
         {
             cancellation.ThrowIfCancellationRequested();
-            JsonObject data = fixtures.Data(operation);
+            if (operation == "project_candidates_page" && candidateCount != 0)
+            {
+                return Task.FromResult((T)(object)MakeCandidatePage(candidateCount, arguments));
+            }
+            JsonObject data = fixtures.Data(operation == "project_candidates_page" ? "catalog_page" : operation);
             if (operation == "thumbnail")
             {
                 data["asset"] = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!["asset"]!.DeepClone();
             }
-            if (operation == "catalog_page")
+            if (operation is "catalog_page" or "project_candidates_page")
             {
                 JsonNode request = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!;
                 Check(request["limit"]!.GetValue<int>() == 40, "catalog page size");
+                if (operation == "project_candidates_page")
+                {
+                    Check(request["filter"]!.GetValue<string>() == "all", "default candidate filter");
+                    data["items"]![0]!["selected"] = true;
+                    data["items"]![0]!["slot"] = 0;
+                    data["items"]![1]!["selected"] = false;
+                    data["items"]![1]!["slot"] = null;
+                }
                 if (request["after"] is JsonNode after)
                 {
                     Check(after.GetValue<long>() == 5, "catalog next requested cursor");
                     data["items"]!.AsArray().RemoveAt(1);
                     data["items"]![0]!["media_id"] = 6;
+                    if (operation == "project_candidates_page")
+                    {
+                        data["items"]![0]!["selected"] = false;
+                        data["items"]![0]!["slot"] = null;
+                    }
                 }
                 else
                 {

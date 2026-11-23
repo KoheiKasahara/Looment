@@ -246,13 +246,22 @@
                             <TabControl x:Name="ReviewTabs" Grid.Row="1" Margin="0,4,0,0" SelectionChanged="ReviewTabChanged">
                                 <TabItem Header="素材">
                                     <Grid Margin="3,8,3,2">
-                                        <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                        <ListBox x:Name="CatalogList" ItemTemplate="{StaticResource PhotoTemplate}"
+                                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                        <ComboBox x:Name="CatalogFilter" SelectedIndex="0" Margin="0,0,0,6"
+                                                  AutomationProperties.Name="採用状態で素材を絞り込む" SelectionChanged="CatalogFilterChanged">
+                                            <ComboBoxItem Content="全候補"/>
+                                            <ComboBoxItem Content="採用"/>
+                                            <ComboBoxItem Content="不採用"/>
+                                        </ComboBox>
+                                        <ListBox x:Name="CatalogList" Grid.Row="1" ItemTemplate="{StaticResource PhotoTemplate}"
                                                  AutomationProperties.Name="レビューする素材" SelectionChanged="ReviewPhotoSelected"/>
-                                        <TextBlock x:Name="CatalogEmpty" Text="索引を更新して素材を読み込んでください。"
+                                        <TextBlock x:Name="CatalogEmpty" Grid.Row="1" Text="索引を更新して素材を読み込んでください。"
                                                    Style="{StaticResource Body}" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                    Margin="15" IsHitTestVisible="False"/>
-                                        <Button x:Name="NextCatalogButton" Grid.Row="1" Content="次の素材" HorizontalAlignment="Left" Click="NextCatalog"/>
+                                        <WrapPanel Grid.Row="2">
+                                            <Button x:Name="PrevCatalogButton" Content="前の素材" Click="PrevCatalog"/>
+                                            <Button x:Name="NextCatalogButton" Content="次の素材" Click="NextCatalog"/>
+                                        </WrapPanel>
                                     </Grid>
                                 </TabItem>
                                 <TabItem Header="同じ連写">
@@ -266,6 +275,7 @@
                                                  KeyDown="BurstListKey"/>
                                         <WrapPanel Grid.Row="3">
                                             <Button x:Name="SwapButton" Content="この写真と入れ替え" Style="{StaticResource Primary}" Click="SwapBurst"/>
+                                            <Button x:Name="SplitBurstButton" Content="この写真を連写から分離" Click="SplitBurst"/>
                                             <Button x:Name="NextBurstButton" Content="次の連写候補" Click="NextBurst"/>
                                         </WrapPanel>
                                     </Grid>
@@ -279,6 +289,8 @@
                                         <WrapPanel Grid.Row="2">
                                             <Button x:Name="ClearNoticeButton" Content="対象の手動編集を解除" Click="ClearNotice"/>
                                             <Button Content="期間設定を開く" Click="OpenSettings"/>
+                                            <Button x:Name="NoticeUseSlotCountButton" Content="採用枚数を目標にする"
+                                                    Visibility="Collapsed" Click="UseSlotCount"/>
                                             <Button x:Name="NextNoticesButton" Content="次の項目" Click="NextNotices"/>
                                         </WrapPanel>
                                     </Grid>
@@ -300,7 +312,7 @@
                                     <Button x:Name="ExcludeButton" Content="除外" Click="ExcludeSelected" ToolTip="素材一覧で E"/>
                                     <Button x:Name="ClearSelectedButton" Content="編集を解除" Click="ClearSelected"/>
                                 </WrapPanel>
-                                <Expander Header="撮影日時・イベントを補正" Margin="0,8,0,0">
+                                <Expander x:Name="CorrectionPanel" Header="撮影日時・イベントを補正" Margin="0,8,0,0">
                                     <StackPanel Margin="0,5,0,0">
                                         <Label Content="撮影日" Target="{Binding ElementName=CorrectionDate}"/>
                                         <DatePicker x:Name="CorrectionDate" AutomationProperties.Name="補正する撮影日"/>
@@ -355,6 +367,8 @@
                                        Style="{StaticResource Body}" Margin="0,0,0,13"/>
                             <Button x:Name="ExportButton" Content="出力先を選んで書き出す" Style="{StaticResource Primary}" Click="StartExport"/>
                             <Button Content="要確認を開く" Click="OpenNotices"/>
+                            <Button x:Name="TimelineUseSlotCountButton" Content="採用枚数を目標にする"
+                                    Visibility="Collapsed" Click="UseSlotCount"/>
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -366,6 +380,11 @@
                             <TextBlock x:Name="JobDetail" Text="確認中の走査・書き出しはありません。" Style="{StaticResource Body}" Margin="0,7,0,10"/>
                             <ProgressBar x:Name="JobProgress" Height="8" Minimum="0" Maximum="100" Margin="0,0,0,15"
                                          Foreground="{StaticResource Moss}" AutomationProperties.Name="処理の進み具合"/>
+                            <StackPanel x:Name="JobOutputPanel" Visibility="Collapsed" Margin="0,0,0,10">
+                                <Label Content="完成したMP4の場所" Target="{Binding ElementName=JobOutputLocation}"/>
+                                <TextBox x:Name="JobOutputLocation" IsReadOnly="True" TextWrapping="Wrap"
+                                         AutomationProperties.Name="完成したMP4の場所"/>
+                            </StackPanel>
                             <WrapPanel>
                                 <Button x:Name="CancelButton" Content="キャンセル" Click="CancelJob"/>
                                 <Button x:Name="RetryButton" Content="再試行" Style="{StaticResource Primary}" Click="RetryJob"/>

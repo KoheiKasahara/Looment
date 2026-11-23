@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -15,6 +16,9 @@ public partial class MainWindow
     private long? _entriesNext;
     private JobInfo? _job;
     private EncoderInfo? _encoder;
+    private (long JobId, string Location)? _chosenExport;
+    internal string? EncoderDialogDirectory { private get; init; }
+    internal string? ExportDialogDirectory { private get; init; }
 
     private async Task LoadSourcesAsync(string? after)
     {
@@ -95,6 +99,7 @@ public partial class MainWindow
         OpenFolderDialog dialog = new()
         {
             Title = "検証対象の FFmpeg / ffprobe があるフォルダーを選択",
+            InitialDirectory = EncoderDialogDirectory ?? "",
             Multiselect = false
         };
         if (dialog.ShowDialog(this) != true)
@@ -133,10 +138,12 @@ public partial class MainWindow
         }
         await RunAsync(async () =>
         {
-            SetJob(await CallAsync<JobInfo>("export_start", new
+            JobInfo job = await CallAsync<JobInfo>("export_start", new
             {
                 project_id = plan.Project, expected_revision = plan.Revision, output_path = destination
-            }), "export");
+            });
+            _chosenExport = (job.JobId, destination);
+            SetJob(job, "export");
             Navigate(Screen.Recovery);
         });
     }
@@ -146,6 +153,7 @@ public partial class MainWindow
         SaveFileDialog dialog = new()
         {
             Title = "書き出す MP4 の保存先を選択",
+            InitialDirectory = ExportDialogDirectory ?? "",
             AddExtension = true,
             DefaultExt = ".mp4",
             Filter = "MP4 動画 (*.mp4)|*.mp4",
@@ -156,7 +164,67 @@ public partial class MainWindow
             RestoreDirectory = true,
             DereferenceLinks = false
         };
-        return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+        if (dialog.ShowDialog(this) != true)
+        {
+            return null;
+        }
+        string destination = dialog.FileName;
+        bool knownOneDrive = IsUnderKnownOneDrive(destination, [
+            Environment.GetEnvironmentVariable("OneDrive"),
+            Environment.GetEnvironmentVariable("OneDriveConsumer"),
+            Environment.GetEnvironmentVariable("OneDriveCommercial")
+        ]);
+        string sync = knownOneDrive
+            ? "OneDrive の設定先に含まれます。保存後に OneDrive が MP4 を転送する場合があります。"
+            : "この保存先の同期設定は確認できません。同期フォルダーに保存すると、同期サービスが MP4 を転送する場合があります。";
+        string summary = $"{destination}\n\n{OutputVolumeSpace(destination)}\n{sync}";
+        return MessageBox.Show(this, summary, "書き出し先の確認", MessageBoxButton.OKCancel,
+            MessageBoxImage.Information, MessageBoxResult.Cancel) == MessageBoxResult.OK ? destination : null;
+    }
+
+    internal static bool IsUnderKnownOneDrive(string destination, IEnumerable<string?> roots)
+    {
+        foreach (string? path in roots)
+        {
+            if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path))
+            {
+                continue;
+            }
+            try
+            {
+                string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+                string relative = Path.GetRelativePath(root, destination);
+                if (!Path.IsPathRooted(relative) && relative != ".." &&
+                    !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            catch (Exception error) when (error is IOException or ArgumentException)
+            {
+                // Ignore an invalid environment value without opening any directory.
+            }
+        }
+        return false;
+    }
+
+    private static string OutputVolumeSpace(string destination)
+    {
+        const string unknown = "固定ドライブの空き容量を表示できません。空き容量を確認してください。";
+        try
+        {
+            if (Path.GetPathRoot(destination) is { Length: 3 } root && root[1] == ':' &&
+                new DriveInfo(root) is { DriveType: DriveType.Fixed } drive)
+            {
+                double gib = drive.AvailableFreeSpace / (1024.0 * 1024 * 1024);
+                return $"{root} の空き容量 {gib:N1} GiB（ドライブ全体）";
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return unknown;
+        }
+        return unknown;
     }
 
     private void SetJob(JobInfo job, string kind)
@@ -169,6 +237,10 @@ public partial class MainWindow
         }
         bool becameReady = _job?.Running == true && job.State == "succeeded";
         _job = job;
+        string? published = job.Kind == "export" && job.State == "succeeded" &&
+            _chosenExport is { } chosen && chosen.JobId == job.JobId ? chosen.Location : null;
+        JobOutputLocation.Text = published ?? "";
+        JobOutputPanel.Visibility = published is null ? Visibility.Collapsed : Visibility.Visible;
         JobTitle.Text = $"{job.Label}　{Labels.Job(job.State)}";
         JobDetail.Text = job.Total is ulong count
             ? $"{job.Completed.ToString("N0", CultureInfo.CurrentCulture)} / {count.ToString("N0", CultureInfo.CurrentCulture)}"
@@ -223,7 +295,15 @@ public partial class MainWindow
     {
         if (_job is { Retryable: true } job)
         {
-            await RunAsync(async () => SetJob(await CallAsync<JobInfo>("job_retry", new { job.Kind, job.JobId }), job.Kind));
+            await RunAsync(async () =>
+            {
+                JobInfo retried = await CallAsync<JobInfo>("job_retry", new { job.Kind, job.JobId });
+                if (job.Kind == "export" && _chosenExport is { } chosen && chosen.JobId == job.JobId)
+                {
+                    _chosenExport = (retried.JobId, chosen.Location);
+                }
+                SetJob(retried, job.Kind);
+            });
         }
     }
 
