@@ -52,7 +52,7 @@ public partial class MainWindow
             return;
         }
         SourceGuidance.Text = Labels.Guidance(source.Guidance) +
-            (source.MetadataOnly ? "\nこの保存元の索引はファイルの形式と属性に限定されます。" : "");
+            (source.MetadataOnly ? "\n索引にはファイルの形式と属性を記録します。画像の解析には別の確認が必要です。" : "");
         Page<SourceEntry> page = await CallAsync<Page<SourceEntry>>("source_entries_page", new
         {
             source_id = source.SourceId, after, limit = PageSize
@@ -257,8 +257,10 @@ public partial class MainWindow
         {
             JobDetail.Text += $"　{Labels.Error(job.Code)}";
         }
-        OpenJobSourcesButton.Visibility = job.Retryable &&
-            job.Code is "source_unavailable" or "source_eligibility_unverified"
+        bool analysis = job.Action == "image_analysis";
+        OpenJobSourcesButton.Content = analysis && job.State == "succeeded" ? "候補レビューへ" : "保存元・索引を開く";
+        OpenJobSourcesButton.Visibility = analysis && !job.Running ||
+            job.Retryable && job.Code is "source_unavailable" or "source_eligibility_unverified"
             ? Visibility.Visible : Visibility.Collapsed;
         JobProgress.IsIndeterminate = job.Running && job.Total is null;
         JobProgress.Value = job.Total is > 0
@@ -274,9 +276,16 @@ public partial class MainWindow
         }
         if (becameReady)
         {
-            ShowStatus(job.Kind == "scan"
-                ? "索引の更新が完了しました。期間を設定して選別できます。"
-                : "MP4の書き出しが完了しました。選択した保存先で確認できます。");
+            ShowStatus(job switch
+            {
+                { Action: "image_analysis" } => "画像解析の処理が完了しました。候補レビューを開けます。",
+                { Kind: "scan" } => "索引の更新が完了しました。期間を設定して選別できます。",
+                _ => "MP4の書き出しが完了しました。選択した保存先で確認できます。"
+            });
+        }
+        if (analysis && !job.Running && job.State != "succeeded")
+        {
+            ShowStatus("画像解析を再試行するには、保存元で対象を確認して解析を承認してください。", warning: true);
         }
         UpdateControls();
     }
@@ -357,7 +366,8 @@ public partial class MainWindow
         }
     }
 
-    private void OpenJobSources(object sender, RoutedEventArgs args) => Navigate(Screen.Sources);
+    private void OpenJobSources(object sender, RoutedEventArgs args) =>
+        Navigate(_job is { Action: "image_analysis", State: "succeeded" } ? Screen.Review : Screen.Sources);
 
     private async void OnJobTimer(object? sender, EventArgs args) =>
         await RunAsync(RefreshJobCoreAsync, clearStatus: false);

@@ -308,6 +308,7 @@ public partial class MainWindow : Window
         SourcesList.IsEnabled = active;
         ScanButton.IsEnabled = active && SourcesList.SelectedItem is SourceRow { Kind: "NativeLocal" };
         UpdateLocalSourceControls(active);
+        UpdateSourceAnalysisControls(active);
         EncoderButton.IsEnabled = active;
         ExportButton.IsEnabled = project && _canExport && _encoder?.State == "verified" &&
             _view?.Plan is { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } && !(_job?.Running ?? false);
