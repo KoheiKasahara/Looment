@@ -34,7 +34,8 @@ const JOB_SCOPE: &str = "COALESCE(
         WHEN kind='export' AND json_valid(CAST(plan AS TEXT))
             THEN json_extract(CAST(plan AS TEXT),'$.project_id')
     END)=?2";
-const JOB_COLUMNS: &str = "kind,id,state,completed,total,code";
+const JOB_COLUMNS: &str = "kind,id,state,completed,total,code,
+    EXISTS(SELECT 1 FROM desktop_job_analysis WHERE job_id=desktop_jobs.id)";
 
 pub struct Host {
     core: Option<Core>,
@@ -95,6 +96,14 @@ struct Job {
     completed: u32,
     total: Option<u32>,
     code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action: Option<JobAction>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum JobAction {
+    ImageAnalysis,
 }
 
 #[derive(Serialize)]
@@ -135,13 +144,14 @@ struct ExportArg {
 
 enum Work {
     Scan { source: SourceId },
+    Analyze(momentia_catalog::LocalAnalysisApproval),
     Export { output: PathBuf, plan: RenderPlan },
 }
 
 impl Work {
     fn kind(&self) -> Kind {
         match self {
-            Self::Scan { .. } => Kind::Scan,
+            Self::Scan { .. } | Self::Analyze(_) => Kind::Scan,
             Self::Export { .. } => Kind::Export,
         }
     }
@@ -357,6 +367,15 @@ impl Host {
                     None,
                 )
             }
+            "local_source_analysis_confirm" => {
+                #[derive(Deserialize)]
+                struct Args {
+                    confirmation_id: String,
+                }
+                let args: Args = request.decode()?;
+                let approval = self.core()?.confirm_analysis(&args.confirmation_id)?;
+                self.queue(Work::Analyze(approval), None)
+            }
             "export_start" => {
                 let arg: ExportArg = request.decode()?;
                 validate_output(&arg.output_path)?;
@@ -415,6 +434,9 @@ impl Host {
                 let key: JobKey = request.decode()?;
                 let work = self.job_transaction(|tx, scope| {
                     let job = read_job(tx, scope, &key)?;
+                    if job.action.is_some() {
+                        return Err(Fault::new("source_analysis_confirmation_required"));
+                    }
                     if !matches!(
                         job.state,
                         "blocked" | "cancelled" | "failed" | "interrupted"
@@ -432,6 +454,7 @@ impl Host {
                             return Err(Fault::new("encoder_unverified"));
                         }
                     }
+                    Work::Analyze(_) => unreachable!("image analysis needs a fresh confirmation"),
                 }
                 self.queue(work, Some(key.job_id))
             }
@@ -451,10 +474,12 @@ impl Host {
                 let kind = work.kind();
                 let total = match &work {
                     Work::Scan { .. } => None,
+                    Work::Analyze(approval) => Some(approval.count()),
                     Work::Export { plan, .. } => Some(plan.slots.len() as u32 * 2 * FPS),
                 };
                 let (source, target) = match &work {
                     Work::Scan { source } => (Some(source.0.as_str()), None),
+                    Work::Analyze(approval) => (Some(approval.source().0.as_str()), None),
                     Work::Export { output, .. } => (None, output.to_str()),
                 };
                 let id: i64 = tx.query_row(
@@ -467,6 +492,12 @@ impl Host {
                     "INSERT INTO desktop_job_projects(job_id,project_id) VALUES (?1,?2)",
                     params![id, project],
                 )?;
+                let action = if matches!(work, Work::Analyze(_)) {
+                    tx.execute("INSERT INTO desktop_job_analysis(job_id) VALUES (?1)", [id])?;
+                    Some(JobAction::ImageAnalysis)
+                } else {
+                    None
+                };
                 if let Work::Export { plan, .. } = &mut work {
                     if previous.is_none() {
                         plan.job_id =
@@ -484,6 +515,7 @@ impl Host {
                     completed: 0,
                     total,
                     code: None,
+                    action,
                 })
             })?;
         let mut core = self.core.take().expect("the writer queued this job");
@@ -496,6 +528,7 @@ impl Host {
         let thread = thread::spawn(move || {
             let result = match work {
                 Work::Scan { source } => scan(&mut core, &worker, &source, &signal_worker),
+                Work::Analyze(approval) => analyze(&mut core, &worker, &approval, &signal_worker),
                 Work::Export { output, plan } => export(
                     &mut core,
                     &worker,
@@ -606,6 +639,7 @@ struct StoredJob {
     completed: u32,
     total: Option<u32>,
     code: Option<String>,
+    analysis: bool,
 }
 
 impl StoredJob {
@@ -617,6 +651,7 @@ impl StoredJob {
             completed: row.get(3)?,
             total: row.get(4)?,
             code: row.get(5)?,
+            analysis: row.get(6)?,
         })
     }
 
@@ -657,6 +692,7 @@ impl StoredJob {
             completed: self.completed,
             total: self.total,
             code,
+            action: self.analysis.then_some(JobAction::ImageAnalysis),
         })
     }
 }
@@ -724,7 +760,7 @@ fn run_catalog_job(
 fn scan(core: &mut Core, worker: &MediaWorker, source: &SourceId, signal: &Signal) -> Result<()> {
     let deadline = Instant::now() + SCAN_TIME;
     if core.scans_metadata_only(&source.0) {
-        let id = core.catalog.queue_scan(source, false)?;
+        let id = core.catalog.queue_scan(source, true)?;
         let report = run_catalog_job(core, worker, id, deadline, signal)?;
         let observed =
             u32::try_from(report.observed).map_err(|_| Fault::new("catalog_integrity_error"))?;
@@ -752,6 +788,29 @@ fn scan(core: &mut Core, worker: &MediaWorker, source: &SourceId, signal: &Signa
         signal.set_scan(total, Some(total));
     }
     drop(lease);
+    Ok(())
+}
+
+fn analyze(
+    core: &mut Core,
+    worker: &MediaWorker,
+    approval: &momentia_catalog::LocalAnalysisApproval,
+    signal: &Signal,
+) -> Result<()> {
+    let deadline = Instant::now() + SCAN_TIME;
+    let total = approval.count();
+    let mut completed = 0;
+    signal.set_scan(0, Some(total));
+    while completed < total {
+        let batch = (total - completed).min(64);
+        let id = core.catalog.queue_approved_analysis(approval, batch)?;
+        let report = run_catalog_job(core, worker, id, deadline, signal)?;
+        if report.processed != u64::from(batch) {
+            return Err(Fault::new("catalog_analysis_incomplete"));
+        }
+        completed += batch;
+        signal.set_scan(completed, Some(total));
+    }
     Ok(())
 }
 
@@ -807,10 +866,14 @@ fn export(
     core.require_project(projects::ProjectId(plan.project_id))?;
     let scope = core.source()?;
     if plan.slots.iter().any(|slot| {
-        !scope
-            .files
-            .iter()
-            .any(|file| file.matches_content(slot.byte_length, slot.sha256))
+        !core.content_allowed(
+            None,
+            ExactContent {
+                byte_length: slot.byte_length,
+                sha256: slot.sha256,
+                byte_variant: slot.byte_variant,
+            },
+        )
     }) {
         return Err(Fault::new("demo_scope_invalid"));
     }
@@ -823,7 +886,9 @@ fn export(
         for root in &rows {
             protected.push(ProtectedRoot {
                 path: root.root.clone(),
-                kind: if root.kind == SourceKind::NativeLocal && root.source_id.0 == scope.source {
+                kind: if root.kind == SourceKind::NativeLocal
+                    && core.require_scan_source(&root.source_id.0).is_ok()
+                {
                     RootKind::Local
                 } else {
                     RootKind::DeclaredProvider
@@ -863,13 +928,6 @@ fn export(
             EXPORT_TIME,
             &signal.render,
             |key| {
-                if lease.is_none() {
-                    lease = Some(
-                        core.workspace
-                            .pin_source(&scope.directory, &scope.files)
-                            .ok()?,
-                    );
-                }
                 let evidence = sources.iter().find(|(source, _)| *source == key)?.1;
                 let approved = core
                     .catalog
@@ -880,12 +938,23 @@ fn export(
                         evidence,
                     )
                     .ok()?;
-                if approved.source_id.0 != scope.source {
+                if !core.content_allowed(Some(&approved.source_id), evidence) {
                     return None;
+                }
+                if approved.source_id.0 == scope.source && lease.is_none() {
+                    lease = Some(
+                        core.workspace
+                            .pin_source(&scope.directory, &scope.files)
+                            .ok()?,
+                    );
                 }
                 Some(renderer::SourceLocation {
                     approved_root: approved.root,
                     relative_file: approved.relative,
+                    identity: Some(renderer::SourceIdentity {
+                        root: approved.root_identity,
+                        file: approved.identity,
+                    }),
                 })
             },
         )

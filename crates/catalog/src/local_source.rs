@@ -1,5 +1,5 @@
 use crate::model::Result;
-use crate::{Catalog, CatalogError, MediaWorker, SourceId, windows};
+use crate::{Catalog, CatalogError, ExactContent, MediaWorker, SourceId, windows};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -31,9 +31,17 @@ pub(crate) struct MetadataScope {
 pub(crate) struct MetadataPermit {
     pub identity: windows::Identity,
     pub bytes: u64,
+    #[serde(default)]
+    pub sha256: Option<[u8; 32]>,
 }
 
 impl MetadataScope {
+    pub(crate) fn file(&self, identity: &[u8], bytes: u64) -> Option<&MetadataPermit> {
+        self.files
+            .iter()
+            .find(|file| file.identity == identity && file.bytes == bytes)
+    }
+
     pub(crate) fn validate(&self, root: windows::Identity) -> Result<()> {
         let mut unique = BTreeSet::new();
         if self.files.is_empty()
@@ -98,6 +106,29 @@ pub struct LocalSourceEnrollment {
     proof: Option<GeneratedLocalProof>,
     source: Option<SourceId>,
     pending: Option<Pending>,
+    analysis: Option<(String, Instant, LocalAnalysisApproval)>,
+}
+
+#[derive(Serialize)]
+pub struct LocalAnalysisPrompt {
+    pub confirmation_id: String,
+    pub source_id: String,
+    pub eligible_count: u32,
+}
+
+pub struct LocalAnalysisApproval {
+    pub(crate) source: SourceId,
+    pub(crate) generation: i64,
+    pub(crate) count: u32,
+}
+
+impl LocalAnalysisApproval {
+    pub fn source(&self) -> &SourceId {
+        &self.source
+    }
+    pub fn count(&self) -> u32 {
+        self.count
+    }
 }
 
 impl LocalSourceEnrollment {
@@ -106,6 +137,7 @@ impl LocalSourceEnrollment {
             proof: None,
             source: None,
             pending: None,
+            analysis: None,
         }
     }
 
@@ -119,6 +151,7 @@ impl LocalSourceEnrollment {
             proof: Some(proof),
             source,
             pending: None,
+            analysis: None,
         })
     }
 
@@ -134,6 +167,64 @@ impl LocalSourceEnrollment {
         self.source.as_ref()
     }
 
+    pub fn contains_content(&self, id: &SourceId, evidence: ExactContent) -> bool {
+        self.source() == Some(id)
+            && self.proof.as_ref().is_some_and(|proof| {
+                proof.scope.files.iter().any(|file| {
+                    file.bytes == evidence.byte_length && file.sha256 == Some(evidence.sha256)
+                })
+            })
+    }
+
+    pub fn prepare_analysis(
+        &mut self,
+        catalog: &Catalog,
+        source: &SourceId,
+    ) -> Result<LocalAnalysisPrompt> {
+        self.proof
+            .as_ref()
+            .ok_or(CatalogError::PrivacyGatePending)?;
+        self.analysis = None;
+        if self.source() != Some(source) {
+            return Err(CatalogError::IneligibleSource);
+        }
+        let approval = catalog.prepare_external_analysis(source)?;
+        let id = windows::new_id()?;
+        let reply = LocalAnalysisPrompt {
+            confirmation_id: id.clone(),
+            source_id: source.0.clone(),
+            eligible_count: approval.count(),
+        };
+        self.analysis = Some((id, Instant::now() + CONFIRMATION_LIFETIME, approval));
+        Ok(reply)
+    }
+
+    pub fn confirm_analysis(
+        &mut self,
+        catalog: &Catalog,
+        token: &str,
+    ) -> Result<LocalAnalysisApproval> {
+        self.proof
+            .as_ref()
+            .ok_or(CatalogError::PrivacyGatePending)?;
+        if self
+            .analysis
+            .as_ref()
+            .is_none_or(|(id, expires, _)| id != token || *expires <= Instant::now())
+        {
+            return Err(CatalogError::InvalidConfirmation);
+        }
+        let (_, _, approved) = self
+            .analysis
+            .take()
+            .ok_or(CatalogError::InvalidConfirmation)?;
+        let live = catalog.prepare_external_analysis(approved.source())?;
+        if live.generation != approved.generation || live.count != approved.count {
+            return Err(CatalogError::InvalidConfirmation);
+        }
+        Ok(approved)
+    }
+
     pub fn prepare(
         &mut self,
         path: PathBuf,
@@ -144,6 +235,7 @@ impl LocalSourceEnrollment {
             .as_ref()
             .ok_or(CatalogError::PrivacyGatePending)?;
         self.pending = None;
+        self.analysis = None;
         if !local_folder(&path) || path.parent() != Some(proof.container.as_path()) {
             return Err(CatalogError::IneligibleSource);
         }

@@ -149,6 +149,14 @@ internal static partial class Program
             case "local_sources_get": Protocol.Decode<LocalSourcesState>(raw, id); break;
             case "local_source_prepare": Protocol.Decode<LocalSourceProposal>(raw, id); break;
             case "local_source_confirm": Protocol.Decode<LocalSourceResult>(raw, id); break;
+            case "local_source_analysis_prepare":
+                Check(Protocol.Decode<LocalSourceAnalysisProposal>(raw, id).EligibleCount == 3, "analysis confirmation count");
+                break;
+            case "local_source_analysis_confirm":
+                JobInfo analysis = Protocol.Decode<JobInfo>(raw, id);
+                Check(analysis.Valid && analysis.Action == "image_analysis" &&
+                    !(analysis with { State = "failed" }).Retryable, "analysis job needs fresh consent");
+                break;
             case "scan_start" or "export_start" or "job_get" or "job_cancel" or "job_retry":
                 Protocol.Decode<JobInfo>(raw, id); break;
             default: Protocol.Decode<ProjectView>(raw, id); break;

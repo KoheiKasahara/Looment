@@ -91,6 +91,7 @@ impl Scratch {
         Some(SourceLocation {
             approved_root: self.source.clone(),
             relative_file: format!("合成-{}.png", key.media_id).into(),
+            identity: None,
         })
     }
 
@@ -239,6 +240,46 @@ fn unsafe_encoder_dump_destination_stops_before_image_resolution() {
         Err(Error::DumpPolicy),
     );
     assert!(!scratch.work.join("job-000000000000001f").exists());
+    assert!(!output.exists());
+}
+
+#[test]
+#[ignore = "requires the Windows P0-B suite explicitly supplied by the operator"]
+fn rejects_a_byte_identical_replacement_with_another_native_file_id() {
+    let scratch = Scratch::new(1);
+    let root = Directory::open(&scratch.source, false)
+        .unwrap()
+        .identity()
+        .unwrap();
+    let name = "合成-0.png";
+    let path = scratch.source.join(name);
+    let originally = crate::winfs::file_identity(&File::open(&path).unwrap()).unwrap();
+    fs::rename(&path, scratch.source.join("held.png")).unwrap();
+    fs::write(&path, &scratch.assets[0]).unwrap();
+    assert_ne!(
+        originally,
+        crate::winfs::file_identity(&File::open(&path).unwrap()).unwrap()
+    );
+
+    let output = scratch.output.join("not-published.mp4");
+    let result = verified_renderer(&scratch).render(
+        plan(65, Preset::Landscape1080p, &scratch.assets),
+        &output,
+        &scratch.protected(),
+        Duration::from_secs(20),
+        &Control::default(),
+        |_| {
+            Some(SourceLocation {
+                approved_root: scratch.source.clone(),
+                relative_file: name.into(),
+                identity: Some(SourceIdentity {
+                    root,
+                    file: originally,
+                }),
+            })
+        },
+    );
+    assert_eq!(result, Err(Error::SourceChanged { position: 0 }));
     assert!(!output.exists());
 }
 

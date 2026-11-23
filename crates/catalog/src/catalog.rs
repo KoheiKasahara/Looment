@@ -1,5 +1,5 @@
 use crate::cache::{self, Cache, Work};
-use crate::local_source::{GeneratedLocalProof, MetadataScope};
+use crate::local_source::{GeneratedLocalProof, LocalAnalysisApproval, MetadataScope};
 use crate::model::*;
 use crate::storage;
 use crate::synthetic::{SyntheticFile, SyntheticWorkspace, validate_files};
@@ -31,6 +31,7 @@ pub struct Catalog {
     synthetic_only: bool,
     synthetic: Option<(SourceId, Vec<SyntheticFile>)>,
     metadata: Option<(SourceId, Identity, MetadataScope)>,
+    approved_analysis_job: Option<JobId>,
 }
 
 /// Narrow read-only job polling while the catalog's writer owns a background job.
@@ -150,6 +151,7 @@ impl Catalog {
             synthetic_only: false,
             synthetic: None,
             metadata: None,
+            approved_analysis_job: None,
         };
         catalog.recover()?;
         Ok(catalog)
@@ -582,6 +584,70 @@ impl Catalog {
         self.queue(Some(source), 1, false, limit)
     }
 
+    fn external_scan_generation(&self, source: &SourceId) -> Result<i64> {
+        self.db.query_row(
+            "SELECT generation FROM sources WHERE id=?1 AND available=1 AND completed>0 AND generation=completed",
+            [&source.0], |row| row.get(0),
+        ).optional()?.ok_or(CatalogError::Unavailable)
+    }
+
+    pub(crate) fn prepare_external_analysis(
+        &self,
+        source: &SourceId,
+    ) -> Result<LocalAnalysisApproval> {
+        let scope = self
+            .source_ref(source)?
+            .and_then(|reference| reference.metadata)
+            .ok_or(CatalogError::IneligibleSource)?;
+        let generation = self.external_scan_generation(source)?;
+        let mut query = self.db.prepare(
+            "SELECT identity,byte_size FROM locations WHERE source_id=?1 AND missing=0 AND pending=1 LIMIT 513",
+        )?;
+        let mut rows = query.query([&source.0])?;
+        let mut count = 0;
+        while let Some(row) = rows.next()? {
+            let identity: Vec<u8> = row.get(0)?;
+            let bytes: i64 = row.get(1)?;
+            if bytes < 0
+                || scope
+                    .file(&identity, bytes as u64)
+                    .and_then(|file| file.sha256)
+                    .is_none()
+            {
+                return Err(CatalogError::IneligibleSource);
+            }
+            count += 1;
+        }
+        if !(1..=512).contains(&count) {
+            return Err(CatalogError::InvalidRequest);
+        }
+        Ok(LocalAnalysisApproval {
+            source: source.clone(),
+            generation,
+            count,
+        })
+    }
+
+    /// Internal batches for an already confirmed metadata generation.
+    pub fn queue_approved_analysis(
+        &mut self,
+        approval: &LocalAnalysisApproval,
+        limit: u32,
+    ) -> Result<JobId> {
+        if !(1..=MAX_ANALYSIS_BATCH).contains(&limit)
+            || self.external_scan_generation(&approval.source)? != approval.generation
+            || !self.metadata_only(&approval.source)?
+        {
+            return Err(CatalogError::InvalidConfirmation);
+        }
+        if self.approved_analysis_job.is_some() {
+            return Err(CatalogError::Busy);
+        }
+        let job = self.queue(Some(&approval.source), 1, false, limit)?;
+        self.approved_analysis_job = Some(job);
+        Ok(job)
+    }
+
     fn metadata_only(&self, source: &SourceId) -> Result<bool> {
         Ok(self.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM metadata_only_sources WHERE source_id=?1)",
@@ -626,7 +692,11 @@ impl Catalog {
     }
 
     pub fn cancel_queued(&mut self, id: JobId) -> Result<bool> {
-        self.finish_if(id, 4, "state=0")
+        let changed = self.finish_if(id, 4, "state=0")?;
+        if changed && self.approved_analysis_job == Some(id) {
+            self.approved_analysis_job = None;
+        }
+        Ok(changed)
     }
 
     pub fn release_cache_lease(&mut self, id: JobId) -> Result<bool> {
@@ -676,11 +746,15 @@ impl Catalog {
         };
         self.db
             .execute("UPDATE jobs SET state=1 WHERE id=?1", [job.0])?;
+        let approved = self.approved_analysis_job == Some(job);
+        if approved {
+            self.approved_analysis_job = None;
+        }
         let outcome = match self.source_ref(&source) {
             Ok(Some(root)) if kind == 0 => {
                 self.run_scan(worker, &source, root, job, verify, timeout, &cancelled)
             }
-            Ok(Some(root)) if root.metadata.is_none() => {
+            Ok(Some(root)) if root.metadata.is_none() || approved => {
                 self.run_analysis(worker, &source, &root, job, limit, timeout, &cancelled)
             }
             Ok(_) => Err(CatalogError::IneligibleSource),
@@ -820,7 +894,7 @@ impl Catalog {
             }
             let work = Work::create(&self.work)?;
             let mut analysis = None;
-            worker.run(
+            let outcome = worker.run(
                 work.path(),
                 &Request::Analyze(root.clone(), item.observation.clone()),
                 timeout,
@@ -834,7 +908,19 @@ impl Catalog {
                     }
                     Ok(())
                 },
-            )?;
+            );
+            if matches!(outcome, Err(CatalogError::ContentChanged)) && root.metadata.is_some() {
+                let transaction = self.db.transaction()?;
+                transaction.execute(
+                    "UPDATE locations SET pending=0,verified=0,issue=?2 WHERE id=?1",
+                    params![item.id, MediaIssue::SourceChanged.code()],
+                )?;
+                transaction
+                    .execute("UPDATE jobs SET processed=processed+1 WHERE id=?1", [job.0])?;
+                transaction.commit()?;
+                continue;
+            }
+            outcome?;
             let analysis = analysis.ok_or(CatalogError::WorkerFailed)?;
             let existing_media =
                 item.media
@@ -852,6 +938,7 @@ impl Catalog {
                 self.match_content(
                     worker,
                     work.path(),
+                    id,
                     &item,
                     &analysis.digest,
                     timeout,
@@ -953,10 +1040,12 @@ impl Catalog {
         .transpose()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn match_content(
         &self,
         worker: &MediaWorker,
         work: &Path,
+        origin: &SourceId,
         item: &Pending,
         digest: &[u8; 32],
         timeout: Duration,
@@ -968,49 +1057,19 @@ impl Catalog {
         })?;
         for group in groups {
             let group = group?;
-            let witness = self.db.query_row("SELECT s.root,s.identity,l.relative,l.identity,l.byte_size,l.mtime,s.only_file,l.format,s.id FROM revisions r
+            let witness = self.db.query_row("SELECT l.relative,l.identity,l.byte_size,l.mtime,l.format,s.id FROM revisions r
                 JOIN media m ON m.current_revision=r.id JOIN locations l ON l.media_id=m.id JOIN sources s ON s.id=l.source_id
-                WHERE r.group_id=?1 AND s.available=1 AND l.missing=0 AND l.verified=1 AND l.id<>?2 LIMIT 1", params![group,item.id],
-                |r| Ok((r.get::<_, Vec<u8>>(0)?,r.get::<_, Vec<u8>>(1)?,r.get(2)?,r.get::<_, Vec<u8>>(3)?,
-                    r.get(4)?,r.get(5)?,r.get::<_, Option<Vec<u8>>>(6)?,r.get::<_,String>(7)?,r.get::<_,String>(8)?))).optional()?;
-            let Some((
-                root,
-                root_identity,
-                relative,
-                identity,
-                bytes,
-                mtime,
-                only_file,
-                format,
-                witness_source,
-            )) = witness
-            else {
+                WHERE r.group_id=?1 AND s.available=1 AND l.missing=0 AND l.verified=1 AND l.id<>?2
+                  AND (s.id=?3 OR NOT EXISTS(SELECT 1 FROM metadata_only_sources WHERE source_id=s.id))
+                ORDER BY (s.id=?3) DESC LIMIT 1", params![group,item.id,origin.0],
+                |r| Ok((r.get(0)?,r.get::<_, Vec<u8>>(1)?,r.get(2)?,r.get(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?))).optional()?;
+            let Some((relative, identity, bytes, mtime, format, witness_source)) = witness else {
                 continue;
             };
-            if only_file.is_none()
-                && self
-                    .verify_provider_scope(&windows::stored_path(&root)?)
-                    .is_err()
-            {
-                continue;
-            }
-            let witness_source = SourceId(witness_source);
-            if self.metadata_only(&witness_source)? {
-                continue;
-            }
-            let permits = match self.source_permits(&witness_source) {
-                Ok(permits) => permits,
-                Err(CatalogError::IneligibleSource) => continue,
+            let source = match self.source_ref(&SourceId(witness_source)) {
+                Ok(Some(source)) => source,
+                Ok(None) | Err(CatalogError::IneligibleSource) => continue,
                 Err(error) => return Err(error),
-            };
-            let source = SourceRef {
-                root,
-                identity: root_identity
-                    .try_into()
-                    .map_err(|_| CatalogError::Corrupt)?,
-                only_file,
-                permits,
-                metadata: None,
             };
             let item = Observation {
                 relative,
@@ -1037,7 +1096,7 @@ impl Catalog {
             ) {
                 Ok(()) if equal == Some(true) => return Ok(Some(group)),
                 Ok(()) if equal == Some(false) => (),
-                Err(CatalogError::Unavailable) => (),
+                Err(CatalogError::Unavailable | CatalogError::ContentChanged) => (),
                 Err(error) => return Err(error),
                 Ok(()) => return Err(CatalogError::WorkerFailed),
             }
@@ -1262,6 +1321,22 @@ impl Catalog {
         .collect()
     }
 
+    /// Scope membership by source ID without loading historical path rows.
+    pub fn source_revision_keys(
+        &self,
+        source: &SourceId,
+        limit: u32,
+    ) -> Result<Vec<(MediaId, RevisionId)>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT m.id,m.current_revision FROM locations l JOIN media m ON m.id=l.media_id
+             WHERE l.source_id=?1 AND m.current_revision IS NOT NULL ORDER BY m.id LIMIT ?2",
+        )?;
+        let rows = query.query_map(params![source.0, limit.min(513)], |row| {
+            Ok((MediaId(row.get(0)?), RevisionId(row.get(1)?)))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn thumbnail(&mut self, revision: RevisionId) -> Result<Option<Vec<u8>>> {
         self.cache.read(&self.db, revision, &version_key())
     }
@@ -1286,10 +1361,18 @@ impl Catalog {
             }).optional()?;
         let (source, root, expected, relative, identity, mtime_100ns, only_file) =
             row.ok_or(CatalogError::Unavailable)?;
-        if self.metadata_only(&SourceId(source.clone()))? {
+        let origin = self
+            .source_ref(&SourceId(source.clone()))?
+            .ok_or(CatalogError::IneligibleSource)?;
+        if let Some(scope) = &origin.metadata
+            && scope
+                .file(&identity, evidence.byte_length)
+                .and_then(|file| file.sha256)
+                != Some(evidence.sha256)
+        {
             return Err(CatalogError::IneligibleSource);
         }
-        if let Some(permits) = self.source_permits(&SourceId(source.clone()))?
+        if let Some(permits) = origin.permits
             && !permits.iter().any(|permit| {
                 path_bytes(Path::new(&permit.name)) == relative
                     && permit.identity.as_slice() == identity
@@ -1305,6 +1388,9 @@ impl Catalog {
         if expected != actual {
             return Err(CatalogError::Unavailable);
         }
+        if let Some(scope) = origin.metadata {
+            scope.check_parent(&ancestors)?;
+        }
         if let Some(file) = only_file {
             if file != relative || !self.is_intake_child(&ancestors) {
                 return Err(CatalogError::IneligibleSource);
@@ -1317,6 +1403,7 @@ impl Catalog {
             root: windows::stored_path(&root)?,
             relative: worker::relative_file(&relative)?,
             identity: identity.try_into().map_err(|_| CatalogError::Corrupt)?,
+            root_identity: actual,
             mtime_100ns,
             evidence,
         })
@@ -1387,6 +1474,7 @@ impl Catalog {
         storage::copy_db(&source, &mut self.db)?;
         migrate_catalog(&mut self.db)?;
         self.metadata = None;
+        self.approved_analysis_job = None;
         self.recover()?;
         Ok(previous)
     }

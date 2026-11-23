@@ -148,6 +148,14 @@ impl Stage<'_> {
             },
             _ => error,
         })?;
+        let changed = || Error::SourceChanged {
+            position: slot.position,
+        };
+        if let Some(identity) = &location.identity
+            && root.identity()? != identity.root
+        {
+            return Err(changed());
+        }
         if self.output.starts_with(root.path())
             || overlaps(self.work_root, root.path())
             || overlaps(self.encoder_root, root.path())
@@ -167,9 +175,11 @@ impl Stage<'_> {
                 },
                 _ => error,
             })?;
-        let changed = || Error::SourceChanged {
-            position: slot.position,
-        };
+        if let Some(identity) = &location.identity
+            && crate::winfs::file_identity(&input)? != identity.file
+        {
+            return Err(changed());
+        }
         if input.metadata()?.len() != slot.byte_length {
             return Err(changed());
         }
