@@ -176,7 +176,8 @@ internal static partial class Program
             {
                 HostProcess unexpected = HostProcess.Launch();
                 unexpected.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            }, "privacy_policy");
+            }, "host_restart_required");
+            Check(GetErrorMode() == (mode & ~2u), "rejected launch does not restore missing mode bits");
         }
         finally
         {
