@@ -47,6 +47,8 @@ dotnet build -c Release --no-restore
 3. 別の新規ゲストをオンラインにして、試行前から PID 別の TCP／UDP イベントを連続観測する。Sysinternals Process Monitor を使う場合はキャプチャ開始前に `Process Name is Momentia.NativePreview.Poc.exe` と、検証対象の WER 実行名（`WerFault.exe`、`WerFaultSecure.exe`、`wermgr.exe`）を Include にし、観測対象外のクラスを無効化して `Drop Filtered Events` を有効にする。開始前に同じ観測設定で合成ループバック通信の TCP／UDP を拾えることを確認し、試験本番から確認用プロセスを除く。親、子、関連 WER の PID を開始時刻とプロセス起動情報で照合する。終了直後の送信と遅延キューの再試行にも観測窓を設ける。共有するのは試行別の件数・状態だけ。生ログやダンプはゲスト内で扱う。[Process Monitor](https://learn.microsoft.com/en-us/sysinternals/downloads/procmon)、[Drop Filtered Events の説明](https://learn.microsoft.com/en-us/shows/defrag-tools/3-process-monitor)
 4. 各クラッシュの終了コード、対象 exe の WER の記録、必要ならローカルダンプの有無、実際の送信やキューの有無を分けて記録する。WER ホストの PID を特定できない場合や、未知の外部転送を説明できない場合は未検証とする。実際の製品 exe と worker、FFmpeg にも同じ受入を行う。
 
+最終開発ビルドの通常動作では、実際の `Momentia.Desktop.exe` の起動・終了に加え、同じビルドの WPF DLL、Rust ホストとメディアワーカーを隣接配置したテストハーネスの `Momentia.Desktop.Tests.exe --native-export <検証済みFFmpegフォルダー>` で合成索引・書き出しを実行する。Procmon の Network と Process and Thread を有効にし、本体とテスト exe、`momentia-desktop-host.exe`、`momentia-media-worker.exe`、`ffmpeg.exe`、`ffprobe.exe`、関連 WER を観測する。短時間で終了する子もプロセス開始・終了イベントから親 PID と開始時刻で対応づけ、通信イベントを同じ試行に集計する。ハーネスの通常終了・取消と、この PoC の managed クラッシュはそれぞれ別の証拠。最終製品 exe やネイティブ子のクラッシュに伴う送信の判定には、隔離環境で実際の障害と関連 WER の観測が必要になる。[統合デモのビルド・起動](release-offline.md)・[Windows テストハーネス](desktop.md)
+
 ```powershell
 # 通信経路を切断した専用ゲスト
 .\Test-NativePreview.ps1 -Mode Normal -RequireOffline
