@@ -24,6 +24,7 @@ HEIC/HEIF、動画、その他の既知の未対応形式は拡張子とファ�
 ## worker、キャッシュ、復旧
 
 - 単一のカタログwriterがSQLite WAL、外部キー、`synchronous=FULL` を使用する。保存先は Windows Known Folder の固定NTFSにある `%LOCALAPPDATA%\Momentia\catalog`。アプリIDとschema versionを読み取りで照合し、同名の別SQLiteファイルはWALに変更せず拒否する。DB、writer、WAL、SHM、rollback journalのハードリンクとreparseも拒否する。[SQLite WAL](https://www.sqlite.org/wal.html)
+- カタログv3は保存元・素材IDの索引を持つ。保存元ごとに要求されたページ分だけを取得して統合し、採用フィルターは保存済み計画の素材キーを探す。旧版DBとバックアップをv3へ移行しても保存済み選別版を読み出せる。[実索引と候補ページの5万件試験](desktop-index-scale.md)
 - 書込APIを持つRustホストがジョブを永続化する。キューは32件、解析要求は最大64候補、列挙workerの結果チャネルは32枠、内部フレームは最大400 KiB。ページ取得は最大500件。ホストのバックグラウンドで `run_next` を実行し、別の読み取り専用 `ProgressReader` で待機・進捗を取得できる。
 - 固定の子exeをshellなしで起動し、Windows Job Objectに割り当てた後に要求を送る。子プロセスは1つ、Job Objectの最大コミット量は512 MiB。画像処理でも #3 のメモリ予算を使用する。期限・キャンセルではJobを閉じて終了させ、終了が確定するまでは同じexecutorで後続workerを起動しない。[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)・[画像PoC](poc-images.md)
 - 1ファイルずつ検証済み読み取りハンドルを開き、最大100 MiBまでローカル作業コピーにSHA-256付きで保管する。同じコピーを既存の JPEG/PNG解析と選別特徴量に渡す。元EXIF/GPSはサムネイルに含めず、DBには判定できた撮影日時と選別用の数値だけを保存する。正規化・hash・特徴量・設定の版を持つ。[選別PoC](poc-selection.md)

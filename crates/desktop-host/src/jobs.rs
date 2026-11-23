@@ -325,6 +325,10 @@ impl Host {
     }
 
     pub fn dispatch(&mut self, request: Request) -> Result<Value> {
+        #[cfg(feature = "catalog-scale-test")]
+        if !crate::catalog_scale::read_operation(&request.op) {
+            return Err(Fault::new("source_privacy_gate_pending"));
+        }
         self.reap()?;
         match request.op.as_str() {
             "hello" => Ok(json!({"mode":"synthetic_only","can_export":self.encoder.verified})),
