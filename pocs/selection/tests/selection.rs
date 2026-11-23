@@ -1,0 +1,465 @@
+use std::io::Cursor;
+
+use momentia_selection_poc::*;
+
+fn day(month: u8, date: u8) -> Day {
+    Day::new(2026, month, date).unwrap()
+}
+
+fn when(date: Day, seconds: u32, offset: Option<i16>) -> CivilTime {
+    CivilTime::new(date, seconds * 1000, offset).unwrap()
+}
+
+fn photo(id: i64, date: Day, seconds: u32, hash: u64) -> Candidate {
+    let bits = hash.to_le_bytes();
+    let mut sha256 = [0; 32];
+    sha256[..8].copy_from_slice(&id.to_le_bytes());
+    Candidate {
+        key: ItemKey {
+            media: MediaId(id),
+            revision: RevisionId(1),
+        },
+        content: ExactContent {
+            sha256,
+            byte_length: 100,
+            byte_variant: 0,
+        },
+        capture: Capture::Trusted(when(date, seconds, None)),
+        features: Features {
+            dhash: bits,
+            phash: bits,
+            quality: Metrics::default(),
+            texture: Texture {
+                interdecile_range: 60,
+                edge_permille: 250,
+            },
+            tile: None,
+        },
+        available: true,
+    }
+}
+
+fn config(last: Day, target: u32) -> Settings {
+    Settings {
+        similarity: Similarity::Disabled,
+        ..Settings::for_period(
+            Period {
+                first: day(1, 1),
+                last,
+            },
+            target,
+        )
+    }
+}
+
+fn adjust(candidate: &Candidate, decision: ManualDecision, order: Option<u32>) -> Adjustment {
+    Adjustment::Media(MediaAdjustment {
+        decision: Some(decision),
+        order,
+        ..MediaAdjustment::for_item(candidate.key)
+    })
+}
+
+#[test]
+fn exact_falls_through_same_size_and_same_edges_to_sha256() {
+    let mut changed = vec![17; 16_000];
+    let base = changed.clone();
+    changed[8000] += 1;
+    let mut different_edges = base.clone();
+    different_edges[0] += 1;
+    let data = [base.clone(), base, changed, different_edges, vec![0; 200]];
+    let entries: Vec<_> = data
+        .iter()
+        .enumerate()
+        .map(|(index, bytes)| ExactCandidate {
+            key: photo(index as i64, day(1, 1), 0, 0).key,
+            byte_length: bytes.len() as u64,
+        })
+        .collect();
+    let report = find_exact(&entries, true, |key| {
+        Ok(Cursor::new(data[key.media.0 as usize].as_slice()))
+    });
+    assert!(report.skipped.is_empty());
+    assert_eq!(report.groups.len(), 1);
+    assert_eq!(report.groups[0].members, [entries[0].key, entries[1].key]);
+    assert_eq!(report.groups[0].content.byte_length, 16_000);
+    assert_eq!(report.reads.partial_inputs, 4);
+    assert_eq!(report.reads.partial_bytes, 4 * 8192);
+    assert_eq!(report.reads.full_inputs, 3);
+    assert_eq!(report.reads.full_bytes, 3 * 16_000);
+    assert_eq!(report.reads.verified_pairs, 1);
+    assert_eq!(report.reads.verification_bytes, 32_000);
+}
+
+#[test]
+fn default_requires_both_distances_at_most_four_and_usable_texture() {
+    let date = day(1, 10);
+    let mut entries = [
+        photo(1, date, 10, 0),
+        photo(2, date, 11, 0b1111),
+        photo(3, date, 12, 0),
+        photo(4, date, 13, 0),
+    ];
+    entries[2].features.phash[0] = 0b11111;
+    entries[3].features.texture = Texture::default();
+    let policy = Settings::for_period(
+        Period {
+            first: date,
+            last: date,
+        },
+        4,
+    );
+    assert_eq!(
+        policy.similarity,
+        Similarity::Hashes {
+            max_dhash: 4,
+            max_phash: 4
+        }
+    );
+    let result = group(&entries, &policy).unwrap();
+    assert_eq!(result.bursts.len(), 3);
+    assert_eq!(result.bursts[0].members, [entries[0].key, entries[1].key]);
+    assert_eq!(result.stats.low_texture_items, 1);
+    assert_eq!(
+        result.notes,
+        [GroupNote {
+            item: entries[3].key,
+            reason: GroupReason::LowTexture
+        }]
+    );
+}
+
+#[test]
+fn a_b_c_chain_does_not_change_anchor_when_quality_representative_changes() {
+    let date = day(1, 10);
+    let mut candidates = [
+        photo(1, date, 10, 0b0000),
+        photo(2, date, 11, 0b0011),
+        photo(3, date, 12, 0b1111),
+    ];
+    candidates[1].features.quality.sharpness = 900;
+    let settings = Settings {
+        similarity: Similarity::Hashes {
+            max_dhash: 2,
+            max_phash: 2,
+        },
+        ..config(date, 3)
+    };
+    let report = group(&candidates, &settings).unwrap();
+    assert_eq!(report.bursts.len(), 2);
+    assert_eq!(report.bursts[0].anchor, candidates[0].key);
+    assert_eq!(report.bursts[0].representative, candidates[1].key);
+    assert_eq!(
+        report.bursts[0].members,
+        [candidates[0].key, candidates[1].key]
+    );
+    assert_eq!(report.bursts[0].event, report.bursts[1].event);
+    let plan = plan(&candidates, &[], &settings).unwrap();
+    assert_eq!(
+        plan.slots.iter().map(|slot| slot.key).collect::<Vec<_>>(),
+        [candidates[1].key, candidates[2].key]
+    );
+    assert_eq!(plan.unfilled, 1);
+}
+
+#[test]
+fn day_offset_event_and_burst_span_are_independent() {
+    let date = day(1, 2);
+    let mut continuous = Vec::new();
+    for index in 0..14 {
+        continuous.push(photo(index, date, index as u32 * 10, 0));
+    }
+    let settings = Settings {
+        similarity: Similarity::Hashes {
+            max_dhash: 0,
+            max_phash: 0,
+        },
+        ..config(day(1, 3), 30)
+    };
+    let result = group(&continuous, &settings).unwrap();
+    assert_eq!(result.bursts.len(), 2);
+    assert_eq!(result.bursts[0].members.len(), 13);
+    assert_eq!(result.bursts[0].event, result.bursts[1].event);
+
+    let mut events: Vec<_> = (0..10)
+        .map(|index| photo(index, date, index as u32 * 1800, 0))
+        .collect();
+    let mut changed_offset = photo(10, date, 1, 0);
+    changed_offset.capture = Capture::Trusted(when(date, 1, Some(0)));
+    events.push(changed_offset);
+    events.push(photo(11, day(1, 3), 0, 0));
+    let result = group(&events, &settings).unwrap();
+    assert_eq!(result.bursts.len(), 12);
+    assert_eq!(result.bursts[0].event, result.bursts[8].event);
+    assert_ne!(result.bursts[8].event, result.bursts[9].event);
+    assert_ne!(result.bursts[0].event, result.bursts[10].event);
+    assert_ne!(result.bursts[0].event, result.bursts[11].event);
+}
+
+#[test]
+fn capped_or_ambiguous_comparisons_keep_separate_groups() {
+    let date = day(1, 5);
+    let small = [
+        photo(0, date, 1, 0),
+        photo(1, date, 2, 0b1111),
+        photo(2, date, 3, 0b0011),
+    ];
+    let settings = Settings {
+        similarity: Similarity::Hashes {
+            max_dhash: 2,
+            max_phash: 2,
+        },
+        ..config(date, 5)
+    };
+    let outcome = group(&small, &settings).unwrap();
+    assert_eq!(outcome.bursts.len(), 3);
+    assert_eq!(outcome.stats.ambiguous_items, 1);
+    assert_eq!(
+        outcome.notes,
+        [GroupNote {
+            item: small[2].key,
+            reason: GroupReason::Ambiguous
+        }]
+    );
+    let mut dense: Vec<_> = (0..40).map(|id| photo(id, date, 1, id as u64)).collect();
+    dense.push(photo(40, date, 2, 0));
+    let settings = Settings {
+        similarity: Similarity::Hashes {
+            max_dhash: 0,
+            max_phash: 0,
+        },
+        ..settings
+    };
+    let bounded = group(&dense, &settings).unwrap();
+    let wider = group(
+        &dense,
+        &Settings {
+            max_anchors: 64,
+            ..settings
+        },
+    )
+    .unwrap();
+    assert_eq!(bounded.bursts.len(), 41);
+    assert_eq!(wider.bursts.len(), 40);
+    assert_eq!(bounded.stats.max_comparisons_per_item, 32);
+    assert!(bounded.stats.capped_items > 0 && bounded.stats.omitted_anchors > 0);
+}
+
+#[test]
+fn sparse_bins_and_even_days_avoid_chronological_and_listing_bias() {
+    let mut small: Vec<_> = (1..=9)
+        .map(|n| photo(i64::from(n), day(1, n), 10, 0))
+        .collect();
+    let settings = config(day(1, 9), 3);
+    let selected = plan(&small, &[], &settings).unwrap();
+    assert_eq!(
+        selected
+            .slots
+            .iter()
+            .map(|slot| slot.key.media.0)
+            .collect::<Vec<_>>(),
+        [2, 5, 8]
+    );
+    assert!(
+        selected
+            .slots
+            .iter()
+            .all(|slot| slot.reason == SlotReason::TimeBin)
+    );
+    small.reverse();
+    assert_eq!(selected.slots, plan(&small, &[], &settings).unwrap().slots);
+    let adjustment = adjust(&small[8], ManualDecision::Pin, None);
+    let with_pin = plan(&small, &[adjustment], &settings).unwrap();
+    assert_eq!(
+        with_pin
+            .slots
+            .iter()
+            .map(|slot| slot.key.media.0)
+            .collect::<Vec<_>>(),
+        [1, 5, 8]
+    );
+
+    let dense: Vec<_> = (0..105)
+        .map(|id| {
+            photo(
+                id,
+                day(1, if id < 100 { 1 } else { 2 }),
+                id as u32 + 100,
+                id as u64,
+            )
+        })
+        .collect();
+    let plan = plan(&dense, &[], &config(day(1, 2), 4)).unwrap();
+    assert_eq!(
+        plan.slots
+            .iter()
+            .filter(|slot| slot.capture.unwrap().day() == day(1, 1))
+            .count(),
+        2
+    );
+    assert_eq!(
+        plan.slots
+            .iter()
+            .filter(|slot| slot.capture.unwrap().day() == day(1, 2))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn month_day_and_event_caps_are_charged_to_pins_first() {
+    let first = day(1, 1);
+    let mut candidates = [
+        photo(1, first, 5, 0),
+        photo(2, first, 8, 1),
+        photo(3, day(1, 31), 8, 2),
+        photo(4, day(2, 1), 5, 3),
+        photo(5, day(2, 2), 5, 4),
+        photo(6, day(3, 2), 5, 5),
+    ];
+    let settings = Settings {
+        per_day: 1,
+        per_event: 1,
+        per_month: Some(1),
+        ..config(day(3, 31), 4)
+    };
+    let pinned = adjust(&candidates[0], ManualDecision::Pin, Some(1));
+    let second = adjust(&candidates[1], ManualDecision::Include, None);
+    let chosen = plan(&candidates, &[pinned, second], &settings).unwrap();
+    assert_eq!(
+        chosen
+            .slots
+            .iter()
+            .map(|slot| slot.key.media.0)
+            .collect::<Vec<_>>(),
+        [2, 1, 5, 6]
+    );
+    for reason in [
+        ReviewReason::EventCap,
+        ReviewReason::DayCap,
+        ReviewReason::MonthCap,
+    ] {
+        assert!(chosen.review.contains(&Review {
+            target: candidates[1].key,
+            reason
+        }));
+    }
+    candidates.rotate_left(3);
+    let repeated = plan(&candidates, &[second, pinned], &settings).unwrap();
+    assert_eq!(chosen.slots, repeated.slots);
+    assert_eq!(chosen.review, repeated.review);
+}
+
+#[test]
+fn revision_content_and_manual_order_conflicts_are_visible() {
+    let date = day(1, 3);
+    let mut candidates = [
+        photo(1, date, 6, 0),
+        photo(2, date, 7, 0),
+        photo(3, date, 8, 11),
+        photo(4, date, 9, 12),
+        photo(5, date, 10, 13),
+        photo(6, date, 11, 14),
+    ];
+    candidates[1].content = candidates[0].content;
+    candidates[4].key.revision = RevisionId(2);
+    candidates[5].available = false;
+    let adjustments = [
+        adjust(&candidates[0], ManualDecision::Pin, Some(1)),
+        adjust(&candidates[1], ManualDecision::Include, None),
+        adjust(&candidates[2], ManualDecision::Exclude, None),
+        Adjustment::Media(MediaAdjustment {
+            order: Some(0),
+            ..MediaAdjustment::for_item(candidates[3].key)
+        }),
+        Adjustment::Media(MediaAdjustment {
+            decision: Some(ManualDecision::Pin),
+            ..MediaAdjustment::for_item(ItemKey {
+                revision: RevisionId(1),
+                ..candidates[4].key
+            })
+        }),
+        adjust(&candidates[5], ManualDecision::Pin, None),
+    ];
+    let result = plan(&candidates, &adjustments, &config(date, 2)).unwrap();
+    assert_eq!(
+        result
+            .slots
+            .iter()
+            .map(|slot| (slot.key.media.0, slot.reason))
+            .collect::<Vec<_>>(),
+        [
+            (4, SlotReason::ManualOrder),
+            (1, SlotReason::Pinned),
+            (2, SlotReason::Included),
+        ]
+    );
+    assert_eq!(result.unfilled, 0);
+    for reason in [
+        ReviewReason::DuplicateContent,
+        ReviewReason::TotalCap,
+        ReviewReason::StaleRevision,
+        ReviewReason::Unavailable,
+    ] {
+        assert!(
+            result.review.iter().any(|outcome| outcome.reason == reason),
+            "{reason:?}"
+        );
+    }
+
+    let content = candidates[0].content;
+    candidates[0].available = false;
+    let automatic = plan(
+        &candidates,
+        &[Adjustment::ExcludeContent(content)],
+        &config(date, 6),
+    )
+    .unwrap();
+    assert!(automatic.slots.iter().all(|slot| slot.content != content));
+}
+
+#[test]
+fn date_event_overrides_and_burst_pins_prevent_automatic_replacement() {
+    let first = day(1, 1);
+    let second = day(1, 2);
+    let mut candidates = [
+        photo(1, first, 5, 0),
+        photo(2, first, 6, 0),
+        photo(3, second, 9, 4),
+        photo(4, second, 10, 7),
+    ];
+    candidates[0].capture = Capture::Unresolved;
+    candidates[1].features.quality.sharpness = 1000;
+    candidates[3].capture = Capture::Unresolved;
+    let edits = [
+        Adjustment::Media(MediaAdjustment {
+            decision: Some(ManualDecision::Pin),
+            capture: Some(when(first, 5, None)),
+            event: Some(21),
+            ..MediaAdjustment::for_item(candidates[0].key)
+        }),
+        Adjustment::Media(MediaAdjustment {
+            event: Some(21),
+            ..MediaAdjustment::for_item(candidates[1].key)
+        }),
+        Adjustment::Media(MediaAdjustment {
+            event: Some(21),
+            ..MediaAdjustment::for_item(candidates[2].key)
+        }),
+    ];
+    let settings = Settings {
+        per_event: 1,
+        similarity: Similarity::Hashes {
+            max_dhash: 0,
+            max_phash: 0,
+        },
+        ..config(second, 4)
+    };
+    let result = plan(&candidates, &edits, &settings).unwrap();
+    assert_eq!(result.slots.len(), 1);
+    assert_eq!(result.slots[0].event, Some(EventKey::Manual(21)));
+    assert_eq!(result.slots[0].key, candidates[0].key);
+    assert_eq!(result.slots[0].burst_anchor, Some(candidates[0].key));
+    assert_eq!(result.unresolved_dates, [candidates[3].key]);
+    assert_eq!(result.unfilled, 3);
+}

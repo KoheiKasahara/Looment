@@ -1,0 +1,350 @@
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, VecDeque};
+
+use crate::{Candidate, CivilTime, Features, ItemKey, SelectionError, Settings, hamming};
+
+const EVENT_GAP: u32 = 30 * 60 * 1000;
+const EVENT_SPAN: u32 = 4 * 60 * 60 * 1000;
+const BURST_GAP: u32 = 10 * 1000;
+const BURST_SPAN: u32 = 120 * 1000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Similarity {
+    Disabled,
+    DHash {
+        max: u8,
+    },
+    PHash {
+        max: u8,
+    },
+    Hashes {
+        max_dhash: u8,
+        max_phash: u8,
+    },
+    GlobalSsim {
+        minimum: u16,
+    },
+    HashesAndGlobal {
+        max_dhash: u8,
+        max_phash: u8,
+        minimum: u16,
+    },
+    HashesAndPatch {
+        max_dhash: u8,
+        max_phash: u8,
+        minimum: u16,
+    },
+}
+
+impl Similarity {
+    pub fn matches(self, left: &Features, right: &Features) -> bool {
+        let dhash = |max| hamming(left.dhash, right.dhash) <= max;
+        let phash = |max| hamming(left.phash, right.phash) <= max;
+        let ssim = |minimum: u16, patch| {
+            left.tile
+                .as_ref()
+                .zip(right.tile.as_ref())
+                .is_some_and(|(left, right)| {
+                    let score = if patch {
+                        left.minimum_patch_ssim(right)
+                    } else {
+                        left.global_ssim(right)
+                    };
+                    i32::from(score) >= i32::from(minimum)
+                })
+        };
+        match self {
+            Self::Disabled => false,
+            Self::DHash { max } => dhash(max),
+            Self::PHash { max } => phash(max),
+            Self::Hashes {
+                max_dhash,
+                max_phash,
+            } => dhash(max_dhash) && phash(max_phash),
+            Self::GlobalSsim { minimum } => ssim(minimum, false),
+            Self::HashesAndGlobal {
+                max_dhash,
+                max_phash,
+                minimum,
+            } => dhash(max_dhash) && phash(max_phash) && ssim(minimum, false),
+            Self::HashesAndPatch {
+                max_dhash,
+                max_phash,
+                minimum,
+            } => dhash(max_dhash) && phash(max_phash) && ssim(minimum, true),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum EventKey {
+    Inferred(ItemKey),
+    Manual(i64),
+}
+
+#[derive(Debug)]
+pub struct Burst {
+    pub anchor: ItemKey,
+    pub event: EventKey,
+    pub members: Vec<ItemKey>,
+    pub representative: ItemKey,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct GroupingStats {
+    pub comparisons: u64,
+    pub max_comparisons_per_item: u16,
+    pub omitted_anchors: u64,
+    pub capped_items: usize,
+    pub ambiguous_items: usize,
+    pub low_texture_items: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GroupReason {
+    LowTexture,
+    CandidateLimit { omitted: usize },
+    Ambiguous,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GroupNote {
+    pub item: ItemKey,
+    pub reason: GroupReason,
+}
+
+#[derive(Debug, Default)]
+pub struct Grouping {
+    pub bursts: Vec<Burst>,
+    pub unresolved: Vec<ItemKey>,
+    pub stats: GroupingStats,
+    pub notes: Vec<GroupNote>,
+}
+
+pub(crate) struct TimedCandidate<'a> {
+    pub candidate: &'a Candidate,
+    pub time: CivilTime,
+    pub event: Option<i64>,
+}
+
+pub(crate) fn validate(
+    candidates: &[Candidate],
+    settings: &Settings,
+) -> Result<(), SelectionError> {
+    if settings.max_anchors == 0
+        || settings.max_anchors > 512
+        || settings.period.first > settings.period.last
+    {
+        return Err(SelectionError::InvalidSettings);
+    }
+    let mut seen = BTreeSet::new();
+    for candidate in candidates {
+        if !seen.insert(candidate.key.media) {
+            return Err(SelectionError::DuplicateMedia(candidate.key.media));
+        }
+    }
+    Ok(())
+}
+
+/// Measure appearance grouping independently of exact deduplication and manual edits.
+pub fn group(candidates: &[Candidate], settings: &Settings) -> Result<Grouping, SelectionError> {
+    validate(candidates, settings)?;
+    let entries = candidates
+        .iter()
+        .filter(|entry| entry.available)
+        .filter_map(|candidate| {
+            let time = candidate.capture.time()?;
+            settings
+                .period
+                .contains(time.day())
+                .then_some(TimedCandidate {
+                    candidate,
+                    time,
+                    event: None,
+                })
+        })
+        .collect();
+    let mut result = group_entries(entries, settings);
+    result.unresolved = candidates
+        .iter()
+        .filter(|entry| entry.available && entry.capture.time().is_none())
+        .map(|entry| entry.key)
+        .collect();
+    result.unresolved.sort_unstable();
+    Ok(result)
+}
+
+pub(crate) fn group_entries(mut entries: Vec<TimedCandidate<'_>>, settings: &Settings) -> Grouping {
+    entries.sort_unstable_by_key(|entry| {
+        (
+            entry.time.day(),
+            entry.time.offset_minutes(),
+            entry.event,
+            entry.time.millis(),
+            entry.candidate.content.sha256,
+            entry.candidate.key,
+        )
+    });
+    let mut result = Grouping::default();
+    let mut first = 0;
+    while first < entries.len() {
+        let anchor = &entries[first];
+        let mut end = first + 1;
+        while let Some(next) = entries.get(end) {
+            let same_partition = next.time.day() == anchor.time.day()
+                && next.time.offset_minutes() == anchor.time.offset_minutes()
+                && next.event == anchor.event;
+            if !same_partition
+                || (anchor.event.is_none()
+                    && (next.time.millis() - entries[end - 1].time.millis() > EVENT_GAP
+                        || next.time.millis() - anchor.time.millis() > EVENT_SPAN))
+            {
+                break;
+            }
+            end += 1;
+        }
+        let event = anchor
+            .event
+            .map_or(EventKey::Inferred(anchor.candidate.key), EventKey::Manual);
+        group_event(&entries[first..end], event, settings, &mut result);
+        first = end;
+    }
+    result
+}
+
+struct State {
+    anchor: usize,
+    latest: u32,
+    representative: usize,
+    members: Vec<ItemKey>,
+}
+
+fn group_event(
+    entries: &[TimedCandidate<'_>],
+    event: EventKey,
+    settings: &Settings,
+    result: &mut Grouping,
+) {
+    let mut states: Vec<State> = Vec::new();
+    let mut active: BTreeSet<(u32, usize)> = BTreeSet::new();
+    let mut births: VecDeque<usize> = VecDeque::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let time = entry.time.millis();
+        while let Some(&birth) = births.front() {
+            let state = &states[birth];
+            if time - entries[state.anchor].time.millis() <= BURST_SPAN {
+                break;
+            }
+            active.remove(&(state.latest, birth));
+            births.pop_front();
+        }
+        while active
+            .first()
+            .is_some_and(|entry| time - entry.0 > BURST_GAP)
+        {
+            active.pop_first();
+        }
+
+        let texture = entry.candidate.features.texture.usable();
+        result.stats.low_texture_items += usize::from(!texture);
+        let allow_match = texture && settings.similarity != Similarity::Disabled;
+        let decision = if allow_match {
+            best_match(
+                entries,
+                &states,
+                &active,
+                entry,
+                settings,
+                &mut result.stats,
+            )
+        } else if !texture {
+            Err(GroupReason::LowTexture)
+        } else {
+            Ok(None)
+        };
+        let match_state = match decision {
+            Ok(value) => value,
+            Err(reason) => {
+                result.notes.push(GroupNote {
+                    item: entry.candidate.key,
+                    reason,
+                });
+                None
+            }
+        };
+        if let Some(state_index) = match_state {
+            let state = &mut states[state_index];
+            active.remove(&(state.latest, state_index));
+            state.latest = time;
+            state.members.push(entry.candidate.key);
+            if rank(entry) < rank(&entries[state.representative]) {
+                state.representative = index;
+            }
+            active.insert((time, state_index));
+        } else {
+            let state_index = states.len();
+            states.push(State {
+                anchor: index,
+                latest: time,
+                representative: index,
+                members: vec![entry.candidate.key],
+            });
+            if allow_match {
+                active.insert((time, state_index));
+                births.push_back(state_index);
+            }
+        }
+    }
+    result.bursts.extend(states.into_iter().map(|state| Burst {
+        anchor: entries[state.anchor].candidate.key,
+        event,
+        members: state.members,
+        representative: entries[state.representative].candidate.key,
+    }));
+}
+
+fn rank(entry: &TimedCandidate<'_>) -> (Reverse<u32>, CivilTime, [u8; 32], ItemKey) {
+    (
+        Reverse(entry.candidate.features.quality.weighted()),
+        entry.time,
+        entry.candidate.content.sha256,
+        entry.candidate.key,
+    )
+}
+
+fn best_match(
+    entries: &[TimedCandidate<'_>],
+    states: &[State],
+    active: &BTreeSet<(u32, usize)>,
+    entry: &TimedCandidate<'_>,
+    settings: &Settings,
+    stats: &mut GroupingStats,
+) -> Result<Option<usize>, GroupReason> {
+    let limit = usize::from(settings.max_anchors);
+    let omitted = active.len().saturating_sub(limit);
+    let mut matched = None;
+    let mut ambiguous = false;
+    let mut compared = 0;
+    for &(_, state_index) in active.iter().rev().take(limit) {
+        let anchor = entries[states[state_index].anchor].candidate;
+        if settings
+            .similarity
+            .matches(&entry.candidate.features, &anchor.features)
+        {
+            ambiguous |= matched.replace(state_index).is_some();
+        }
+        compared += 1;
+    }
+    stats.comparisons += u64::from(compared);
+    stats.max_comparisons_per_item = stats.max_comparisons_per_item.max(compared);
+    stats.omitted_anchors += omitted as u64;
+    stats.capped_items += usize::from(omitted != 0);
+    stats.ambiguous_items += usize::from(ambiguous);
+    if omitted != 0 {
+        Err(GroupReason::CandidateLimit { omitted })
+    } else if ambiguous {
+        Err(GroupReason::Ambiguous)
+    } else {
+        Ok(matched)
+    }
+}
