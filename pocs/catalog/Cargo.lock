@@ -253,12 +253,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "momentia-catalog"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "sha2",
+ "windows-sys",
+]
+
+[[package]]
 name = "momentia-catalog-poc"
 version = "0.1.0"
 dependencies = [
+ "momentia-catalog",
  "momentia-image-poc",
  "rusqlite",
- "sha2",
  "windows-sys",
 ]
 
