@@ -35,13 +35,19 @@ $start = [Diagnostics.ProcessStartInfo]::new($file.FullName)
 $start.UseShellExecute = $false
 $start.RedirectStandardError = $true
 $start.WorkingDirectory = $trial.FullName
-# Leave out user profile variables, custom DLL/profiler paths and inherited runtime hooks.
+# Keep the dump-policy inputs and omit inherited DLL/profiler paths and runtime hooks.
 $start.Environment.Clear()
 $windows = [Environment]::GetFolderPath('Windows')
 $start.Environment['SystemRoot'] = $windows
 $start.Environment['WINDIR'] = $windows
 $start.Environment['SystemDrive'] = [IO.Path]::GetPathRoot($windows).TrimEnd('\')
 $start.Environment['PATH'] = Join-Path $windows 'System32'
+foreach ($name in @('LOCALAPPDATA', 'USERPROFILE', 'OneDrive', 'OneDriveCommercial', 'OneDriveConsumer')) {
+    $value = [Environment]::GetEnvironmentVariable($name)
+    if ($value) {
+        $start.Environment[$name] = $value
+    }
+}
 $start.Environment['TEMP'] = $trial.FullName
 $start.Environment['TMP'] = $trial.FullName
 $start.Environment['DOTNET_EnableDiagnostics'] = '0'

@@ -10,6 +10,9 @@ use momentia_image_poc::{
     OffsetStatus, Skip, WORKER_BUDGET_BYTES, WorkerBudget,
 };
 use momentia_selection_poc::{Capture, FEATURE_VERSION, Features};
+#[cfg(test)]
+use momentia_windows_privacy::DumpEnvironment;
+use momentia_windows_privacy::{Image, SYNC_ROOTS, check_local_dumps};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -100,6 +103,8 @@ pub struct MediaWorker {
     executable: PathBuf,
     _lease: File,
     previous: Mutex<Option<Child>>,
+    #[cfg(test)]
+    dump_policy: Option<fn(Image) -> io::Result<DumpEnvironment>>,
 }
 
 impl MediaWorker {
@@ -122,6 +127,8 @@ impl MediaWorker {
             executable,
             _lease: file.file,
             previous: Mutex::new(None),
+            #[cfg(test)]
+            dump_policy: None,
         })
     }
 
@@ -146,11 +153,22 @@ impl MediaWorker {
             return Err(Error::Busy);
         }
         *previous = None;
+        let check = check_local_dumps;
+        #[cfg(test)]
+        let check = self.dump_policy.unwrap_or(check);
+        let folders = check(Image::MediaWorker).map_err(|_| Error::DumpPolicy)?;
         let system_root = std::env::var_os("SystemRoot").ok_or(Error::WorkerFailed)?;
         let mut child = Command::new(&self.executable)
             .env_clear()
             .env("SystemRoot", &system_root)
             .env("PATH", Path::new(&system_root).join("System32"))
+            .env("LOCALAPPDATA", folders.local_app_data)
+            .env("USERPROFILE", folders.user_profile)
+            .envs(
+                SYNC_ROOTS
+                    .into_iter()
+                    .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
+            )
             .env("TEMP", cwd)
             .env("TMP", cwd)
             .current_dir(cwd)
@@ -174,8 +192,8 @@ impl MediaWorker {
             return Err(Error::InvalidRequest);
         }
 
-        // There is no worker-side filesystem activity before it receives this
-        // first request. The job limits are active before we release its input.
+        // The worker checks the dump policy at entry. It receives its first
+        // source path only after the job limits are active.
         thread::spawn(move || {
             let mut input = input;
             let _ = input
@@ -297,6 +315,10 @@ fn bounded<T: DeserializeOwned>(reader: &mut impl BufRead) -> Result<Option<T>> 
 }
 
 pub fn worker_stdio() -> Result<()> {
+    if !Image::MediaWorker.is_running_image() {
+        return Err(Error::DumpPolicy);
+    }
+    check_local_dumps(Image::MediaWorker).map_err(|_| Error::DumpPolicy)?;
     let input = io::stdin();
     let request: Request = bounded(&mut input.lock())?.ok_or(Error::WorkerFailed)?;
     let mut output = io::stdout().lock();
@@ -311,6 +333,33 @@ pub fn worker_stdio() -> Result<()> {
         Err(Error::Unavailable | Error::IneligibleSource) => send(&Response::Unavailable),
         Err(error) => Err(error),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn unsafe_dump_destination_stops_worker_before_spawn() {
+    let own = std::env::current_exe().unwrap();
+    let worker = MediaWorker {
+        executable: own.with_file_name("not-an-installed-test-worker.exe"),
+        _lease: File::open(&own).unwrap(),
+        previous: Mutex::new(None),
+        dump_policy: Some(|image| {
+            assert_eq!(image, Image::MediaWorker);
+            Err(io::ErrorKind::PermissionDenied.into())
+        }),
+    };
+    let request = Request::Identify(path_bytes(&own.with_file_name("synthetic-source")));
+    assert_eq!(
+        worker.run(
+            own.parent().unwrap(),
+            &request,
+            Duration::from_secs(1),
+            &|| false,
+            |_| panic!("rejected worker must not respond")
+        ),
+        Err(Error::DumpPolicy),
+    );
+    assert!(worker.previous.lock().unwrap().is_none());
 }
 
 fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> Result<()> {

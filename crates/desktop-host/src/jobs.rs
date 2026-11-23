@@ -901,6 +901,7 @@ fn render_fault(error: renderer::Error) -> Fault {
         Cancelled => "job_cancelled",
         TimedOut => "export_timed_out",
         UnverifiedEncoder => "encoder_unverified",
+        DumpPolicy => "privacy_policy",
         SourceUnavailable { .. } | SourceChanged { .. } => "source_unavailable",
         Image { .. } => "export_image_failed",
         InvalidManifest => "export_manifest_invalid",

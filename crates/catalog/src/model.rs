@@ -5,6 +5,7 @@ pub type Result<T> = std::result::Result<T, CatalogError>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CatalogError {
     InvalidRequest,
+    DumpPolicy,
     PrivacyGatePending,
     InvalidConfirmation,
     Unavailable,
@@ -22,6 +23,7 @@ impl fmt::Display for CatalogError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         output.write_str(match self {
             Self::InvalidRequest => "invalid_catalog_request",
+            Self::DumpPolicy => "privacy_policy",
             Self::PrivacyGatePending => "source_privacy_gate_pending",
             Self::InvalidConfirmation => "source_confirmation_invalid",
             Self::Unavailable => "source_unavailable",

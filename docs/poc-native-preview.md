@@ -28,6 +28,16 @@ Windows 11 Home x64、OS ビルド 26300、既存の .NET SDK 10.0.401 と Windo
 
 ## 再現手順
 
+### 製品の LocalDumps 起動検査
+
+x64 の WPF、Rust ホスト、メディアワーカー、`ffmpeg.exe`、`ffprobe.exe` それぞれについて、Windows の64ビットレジストリビューの `DumpFolder` を確認する。exe 別の値を優先し、値がなければ全体値、両方なければ既定の `CrashDumps` を評価する。固定ローカルボリュームの `LocalApplicationData` 配下の絶対パスを許可する。展開型の設定では、プロセスの値が Windows の同じユーザーの既知フォルダーと一致する `%LOCALAPPDATA%` と `%USERPROFILE%` を先頭で解決する。それ以外の変数は、検査側と WER 側で展開結果が一致すると確認できないため拒否する。許可先が既知の OneDrive ルートと重なる場合や、既存のパスに再解析点・offline・recall 属性がある場合も拒否する。[WER の設定](https://learn.microsoft.com/en-us/windows/win32/wer/wer-settings)・[ファイル属性](https://learn.microsoft.com/en-us/windows/win32/fileio/file-attribute-constants)
+
+WPF は自身とホストの起動前に確認し、直接起動された Rust ホストはカタログを開く前、直接起動されたワーカーは入力を受け取る前に再確認する。ホストは必要な処理でワーカーを生成する直前、レンダラーは元画像のステージ前と FFmpeg／ffprobe それぞれの生成直前に確認する。エンコーダの設定による拒否は新規の書き出しに適用されるため、保存済みプロジェクトの閲覧や、子を使わない公開済み MP4 の受領記録回復は続けられる。
+
+拒否の試験は合成キーと属性を注入し、OS の設定は書き換えない。起動検査の後で変わる構成、任意の同期ソフト、WER の別プロセスや転送経路は検査範囲外。個人素材の受入には下記の隔離試験が残る。
+
+### 合成プレビュー
+
 PowerShell 7 を使う。SDK／ランタイムは事前に導入し、CLI のテレメトリー停止はこのシェルに限る。exe 直接起動と試験ラッパーは別経路。ラッパーは Windows の必要変数だけを渡し、ビルド済み exe の横に試行専用の作業・一時フォルダーを作る。子も含めて .NET Diagnostics ポートとランタイムの明示ダンプ設定を起動前に無効化する。PID、描画確認までの時間、終了コード、合成例外の有無を出力する。スタックトレースは出力しない。
 
 ```powershell

@@ -36,6 +36,7 @@ use windows_sys::Win32::{
 };
 
 use crate::{Error, Phase, winfs::wide};
+use momentia_windows_privacy::{DumpEnvironment, Image, check_local_dumps};
 
 pub(crate) struct Runner<'a> {
     pub cancel: &'a AtomicBool,
@@ -232,6 +233,14 @@ fn spawn(
     job: HANDLE,
     stdio: [HANDLE; 3],
 ) -> Result<OwnedHandle, Error> {
+    let image = [Image::Ffmpeg, Image::Ffprobe]
+        .into_iter()
+        .find(|image| {
+            exe.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case(image.name()))
+        })
+        .ok_or(Error::Runner)?;
+    let folders = check_local_dumps(image).map_err(|_| Error::DumpPolicy)?;
     // Every argument besides argv[0] is a single ASCII token constructed internally.
     if args.iter().any(|value| {
         value.is_empty()
@@ -251,7 +260,7 @@ fn spawn(
     let mut cmd = wide(&command);
     let exe = wide(exe.as_os_str());
     let cwd = wide(work.as_os_str());
-    let mut environment = local_environment(work)?;
+    let mut environment = local_environment(work, &folders)?;
 
     let jobs = [job];
     let mut attributes = AttributeList::new()?;
@@ -289,7 +298,7 @@ fn spawn(
     Ok(unsafe { OwnedHandle::from_raw_handle(process.hProcess) })
 }
 
-fn local_environment(work: &Path) -> Result<Vec<u16>, Error> {
+fn local_environment(work: &Path, folders: &DumpEnvironment) -> Result<Vec<u16>, Error> {
     let mut buffer = [0; 32768];
     let count = unsafe { GetWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
     if count == 0 || count as usize >= buffer.len() {
@@ -299,10 +308,12 @@ fn local_environment(work: &Path) -> Result<Vec<u16>, Error> {
     let system = windows.join("System32");
     let mut environment = Vec::new();
     for (key, value) in [
+        ("LOCALAPPDATA=", folders.local_app_data.as_os_str()),
         ("PATH=", system.as_os_str()),
         ("SystemRoot=", windows.as_os_str()),
         ("TEMP=", work.as_os_str()),
         ("TMP=", work.as_os_str()),
+        ("USERPROFILE=", folders.user_profile.as_os_str()),
         ("WINDIR=", windows.as_os_str()),
     ] {
         environment.extend(OsStr::new(key).encode_wide());

@@ -270,6 +270,7 @@ version = "0.1.0"
 dependencies = [
  "momentia-image-poc",
  "momentia-selection-poc",
+ "momentia-windows-privacy",
  "rusqlite",
  "serde",
  "serde_json",
@@ -295,6 +296,13 @@ dependencies = [
  "image",
  "momentia-image-poc",
  "sha2",
+]
+
+[[package]]
+name = "momentia-windows-privacy"
+version = "0.1.0"
+dependencies = [
+ "windows-sys",
 ]
 
 [[package]]
