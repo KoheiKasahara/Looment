@@ -86,6 +86,15 @@ internal sealed class HostProcess : IHostSession
         environment["SystemDrive"] = Path.GetPathRoot(windows)?.TrimEnd('\\') ?? throw new HostFault("privacy_policy");
         environment["PATH"] = system;
         environment["LOCALAPPDATA"] = local;
+        environment["USERPROFILE"] = Environment.GetFolderPath(
+            Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify);
+        foreach (string name in ProcessPrivacy.SynchronizationRoots)
+        {
+            if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } synchronized)
+            {
+                environment[name] = synchronized;
+            }
+        }
         environment["TEMP"] = scratch;
         environment["TMP"] = scratch;
     }

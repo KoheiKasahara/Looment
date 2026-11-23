@@ -215,6 +215,35 @@ fn verified_renderer(scratch: &Scratch) -> Renderer {
 
 #[test]
 #[ignore = "requires the Windows P0-B suite explicitly supplied by the operator"]
+fn unsafe_encoder_dump_destination_stops_before_image_resolution() {
+    let scratch = Scratch::new(1);
+    let mut renderer = verified_renderer(&scratch);
+    renderer.dump_policy = Some(|image| match image {
+        Image::Ffprobe => Err(io::ErrorKind::PermissionDenied.into()),
+        Image::Ffmpeg => Ok(momentia_windows_privacy::DumpEnvironment {
+            local_app_data: r"C:\Synthetic\Local".into(),
+            user_profile: r"C:\Synthetic".into(),
+        }),
+        _ => unreachable!(),
+    });
+    let output = scratch.output.join("synthetic.mp4");
+    assert_eq!(
+        renderer.render(
+            plan(31, Preset::Landscape1080p, &scratch.assets),
+            &output,
+            &scratch.protected(),
+            Duration::from_secs(10),
+            &Control::default(),
+            |_| panic!("unsafe encoder policy must not resolve any image"),
+        ),
+        Err(Error::DumpPolicy),
+    );
+    assert!(!scratch.work.join("job-000000000000001f").exists());
+    assert!(!output.exists());
+}
+
+#[test]
+#[ignore = "requires the Windows P0-B suite explicitly supplied by the operator"]
 fn renders_both_orientations_and_checks_source_evidence() {
     let mut scratch = Scratch::new(2);
     for folder in [&mut scratch.source, &mut scratch.output] {

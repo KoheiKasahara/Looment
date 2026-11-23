@@ -5,6 +5,7 @@ mod demo;
 mod jobs;
 mod protocol;
 
+use momentia_windows_privacy::{Image, check_local_dumps};
 use std::io::{self, BufReader};
 use windows_sys::Win32::System::Diagnostics::Debug::{
     GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX,
@@ -19,6 +20,10 @@ fn main() -> std::process::ExitCode {
     const REQUIRED: u32 = SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX;
     if std::env::args_os().len() != 1 || unsafe { GetErrorMode() } & REQUIRED != REQUIRED {
         eprintln!("host_startup_rejected");
+        return std::process::ExitCode::FAILURE;
+    }
+    if !Image::DesktopHost.is_running_image() || check_local_dumps(Image::DesktopHost).is_err() {
+        eprintln!("privacy_policy");
         return std::process::ExitCode::FAILURE;
     }
     let mut host = match jobs::Host::open(NAMESPACE) {

@@ -8,11 +8,12 @@ publish = false
 [features]
 default = ["runtime"]
 probe = []
-runtime = ["dep:momentia-image-poc", "dep:momentia-selection-poc", "dep:serde", "dep:serde_json", "windows-sys/Win32_System_JobObjects", "windows-sys/Win32_System_Threading"]
+runtime = ["dep:momentia-image-poc", "dep:momentia-selection-poc", "dep:momentia-windows-privacy", "dep:serde", "dep:serde_json", "windows-sys/Win32_System_JobObjects", "windows-sys/Win32_System_Threading"]
 
 [dependencies]
 momentia-image-poc = { path = "../../pocs/images", optional = true }
 momentia-selection-poc = { path = "../../pocs/selection", optional = true }
+momentia-windows-privacy = { path = "../windows-privacy", optional = true }
 rusqlite = { version = "=0.43.0", default-features = false, features = ["backup", "bundled", "cache"] }
 sha2 = "=0.11.1"
 serde = { version = "=1.0.229", features = ["derive"], optional = true }

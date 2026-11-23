@@ -21,6 +21,7 @@ use std::{
 pub use encoder::VerifiedEncoder;
 pub use guard::{ProtectedRoot, RootKind};
 use momentia_image_poc::{MAX_ENCODED_BYTES, RENDER_NORMALIZATION_VERSION, WorkerBudget};
+use momentia_windows_privacy::{Image, check_local_dumps};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
@@ -172,6 +173,7 @@ pub enum Error {
     ManifestConflict,
     Busy,
     UnverifiedEncoder,
+    DumpPolicy,
     SourceUnavailable {
         position: u32,
     },
@@ -241,6 +243,8 @@ pub struct Renderer {
     budget: WorkerBudget,
     #[cfg(test)]
     destination_write_limit: Option<usize>,
+    #[cfg(test)]
+    dump_policy: Option<fn(Image) -> io::Result<momentia_windows_privacy::DumpEnvironment>>,
 }
 
 impl Renderer {
@@ -254,6 +258,8 @@ impl Renderer {
             budget: WorkerBudget::default(),
             #[cfg(test)]
             destination_write_limit: None,
+            #[cfg(test)]
+            dump_policy: None,
         })
     }
 
@@ -324,6 +330,12 @@ impl Renderer {
                 recover_publication(&work, &job_name, &manifest, &parent, output_name, &runner)?;
             control.set(Phase::Completed, manifest.frame_count, manifest.frame_count);
             return Ok(completed);
+        }
+        let check = check_local_dumps;
+        #[cfg(test)]
+        let check = self.dump_policy.unwrap_or(check);
+        for image in [Image::Ffmpeg, Image::Ffprobe] {
+            check(image).map_err(|_| Error::DumpPolicy)?;
         }
         let job = work.create_child(&job_name)?;
         let _lock = job.lock()?;

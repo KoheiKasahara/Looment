@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using Momentia.NativePreview;
 
@@ -9,11 +10,13 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length != 0)
+        const string Executable = "Momentia.Desktop.exe";
+        if (args.Length != 0 ||
+            !string.Equals(Path.GetFileName(Environment.ProcessPath), Executable, StringComparison.OrdinalIgnoreCase))
         {
             return 64;
         }
-        if (!ProcessPrivacy.TryApply("Momentia.Desktop.exe", requireInherited: false, testRejectRemoteDestination: false))
+        if (!ProcessPrivacy.TryApply(Executable, requireInherited: false, testRejectRemoteDestination: false))
         {
             MessageBox.Show("ローカル診断の設定を確認できません。アプリを終了します。", "Momentia",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
