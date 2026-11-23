@@ -14,6 +14,8 @@ public partial class MainWindow
     private readonly DispatcherTimer _jobTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
     private string? _sourcesNext;
     private long? _entriesNext;
+    private long? _olderJobs;
+    private bool _loadingJobHistory;
     private JobInfo? _job;
     private EncoderInfo? _encoder;
     private (long JobId, string Location)? _chosenExport;
@@ -229,9 +231,7 @@ public partial class MainWindow
 
     private void SetJob(JobInfo job, string kind)
     {
-        if (job.JobId <= 0 || job.Kind != kind || job.Kind is not ("scan" or "export") ||
-            job.State is not ("queued" or "running" or "cancelling" or "succeeded" or "blocked" or "cancelled" or "failed" or "interrupted") ||
-            job.Total is ulong total && job.Completed > total)
+        if (job.Kind != kind || !job.Valid)
         {
             throw new HostFault("protocol_error");
         }
@@ -241,7 +241,7 @@ public partial class MainWindow
             _chosenExport is { } chosen && chosen.JobId == job.JobId ? chosen.Location : null;
         JobOutputLocation.Text = published ?? "";
         JobOutputPanel.Visibility = published is null ? Visibility.Collapsed : Visibility.Visible;
-        JobTitle.Text = $"{job.Label}　{Labels.Job(job.State)}";
+        JobTitle.Text = job.HistoryLabel;
         JobDetail.Text = job.Total is ulong count
             ? $"{job.Completed.ToString("N0", CultureInfo.CurrentCulture)} / {count.ToString("N0", CultureInfo.CurrentCulture)}"
             : $"処理済み {job.Completed.ToString("N0", CultureInfo.CurrentCulture)}";
@@ -249,6 +249,9 @@ public partial class MainWindow
         {
             JobDetail.Text += $"　{Labels.Error(job.Code)}";
         }
+        OpenJobSourcesButton.Visibility = job.Retryable &&
+            job.Code is "source_unavailable" or "source_eligibility_unverified"
+            ? Visibility.Visible : Visibility.Collapsed;
         JobProgress.IsIndeterminate = job.Running && job.Total is null;
         JobProgress.Value = job.Total is > 0
             ? 100.0 * job.Completed / job.Total.Value
@@ -274,9 +277,79 @@ public partial class MainWindow
     {
         if (_job is JobInfo previous)
         {
-            SetJob(await CallAsync<JobInfo>("job_get", new { previous.Kind, previous.JobId }), previous.Kind);
+            JobInfo current = await CallAsync<JobInfo>("job_get", new { previous.Kind, previous.JobId });
+            SetJob(current, previous.Kind);
+            if (previous.Running && !current.Running && _currentScreen == Screen.Recovery)
+            {
+                await LoadJobHistoryAsync(null);
+            }
         }
     }
+
+    private Task LoadRecoveryAsync() => _job?.Running == true ? RefreshJobCoreAsync() : LoadJobHistoryAsync(null);
+
+    private async Task LoadJobHistoryAsync(long? before)
+    {
+        JobPage page = await CallAsync<JobPage>("jobs_page", new { before, limit = PageSize });
+        ValidateJobPage(page, before);
+        _loadingJobHistory = true;
+        try
+        {
+            JobHistoryList.ItemsSource = page.Items;
+            _olderJobs = page.NextBefore;
+            JobHistoryEmpty.Visibility = page.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            JobInfo? selected = page.Items.FirstOrDefault(job => job.JobId == _job?.JobId)
+                ?? page.Items.FirstOrDefault();
+            JobHistoryList.SelectedItem = selected;
+            if (selected is not null)
+            {
+                SetJob(selected, selected.Kind);
+            }
+        }
+        finally
+        {
+            _loadingJobHistory = false;
+        }
+    }
+
+    private static void ValidateJobPage(JobPage page, long? before)
+    {
+        if (page.Items.Count > PageSize ||
+            page.NextBefore is long next && (page.Items.Count == 0 || page.Items[^1].JobId != next))
+        {
+            throw new HostFault("protocol_error");
+        }
+        foreach (JobInfo job in page.Items)
+        {
+            if (!job.Valid || before is long previous && job.JobId >= previous)
+            {
+                throw new HostFault("protocol_error");
+            }
+            before = job.JobId;
+        }
+    }
+
+    private void JobHistorySelected(object sender, SelectionChangedEventArgs args)
+    {
+        if (_ready && !_busy && !_loadingJobHistory && _job?.Running != true &&
+            JobHistoryList.SelectedItem is JobInfo selected)
+        {
+            SetJob(selected, selected.Kind);
+        }
+    }
+
+    private async void LatestJobs(object sender, RoutedEventArgs args) =>
+        await RunAsync(() => LoadJobHistoryAsync(null));
+
+    private async void OlderJobs(object sender, RoutedEventArgs args)
+    {
+        if (_olderJobs is long before)
+        {
+            await RunAsync(() => LoadJobHistoryAsync(before));
+        }
+    }
+
+    private void OpenJobSources(object sender, RoutedEventArgs args) => Navigate(Screen.Sources);
 
     private async void OnJobTimer(object? sender, EventArgs args) =>
         await RunAsync(RefreshJobCoreAsync, clearStatus: false);

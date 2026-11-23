@@ -22,12 +22,15 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 | `apply_edits`、`undo`、`redo` | #7の編集バッチ、履歴操作を現行版に適用する |
 | `encoder_get`、`encoder_configure` | 状態を確認し、利用者が選択したディレクトリ内の信頼済みバイナリをハッシュ照合する |
 | `export_start`、`job_get`、`job_cancel`、`job_retry` | 確定済みの選別版で書き出しを開始し、走査／書き出しの状態を監視・制御する |
+| `jobs_page` | 起動後も、許可された合成プロジェクトのジョブを新しい順に取得する |
 
 ページは最大100件とし、最初は `after:null`、次は前ページの `next_after` を渡す。末尾は `next_after:null`。採用順と要確認項目は変更されない `selection_revision` を指定する。保存元の項目は `location_id` でページ化し、未対応などで素材キーが未確定ならnullを返す。サムネイル要求は画面上の表示対象だけを行い、最大512KiBのPNGをBase64で返す。受信側は復号後のbyte数と寸法を検証する。日時の `offset_minutes:null` は不明のまま扱い、ファイル変更時刻は撮影時刻と区別する。 `source_mtime_100ns` はUTCのWindows FILETIME（1601年起点）。
 
 `project_candidates_page` は許可された保存元の現在のカタログを `media_id` 順に返す。各行の `selected` と0始まりの `slot` は保存済み選別版の全枠と、素材ID・素材revisionの組で照合する。同じファイルの別revisionや書き出しに使う完全一致コピーは元の採用枠を継承しない。 `filter` は `all`、`selected`、`not_selected`。変更したフィルターや選別版では `after:null` から始める。元の選別版と選別後の保存元利用可否は独立して表示できる。
 
 更新は `project_id` と `expected_revision` を要求する。再選別前の更新応答に `plan:null` があり得る。書き出しは現在版の保存済み計画に対する明示操作であり、要確認が残る場合は `selection_plan_needs_review` を返す。ジョブのキーは `kind` と `job_id`。進捗の母数が未確定なら `total:null`、リトライは実際に使うジョブキーを返す。
+
+`jobs_page` は `before:null` から始め、古い履歴には前回の `next_before` を渡す。件数は最大100件で、対象が一つもない場合や末尾には `next_before:null` を返す。各行は `job_get` と同じ状態、進捗、理由コードを返す。保存先や保存元のパスは含めない。書き出し先は、WPFが今回の起動中に自分で選んだ場合に限って保持する。処理中の履歴要求には `host_busy` を返す。
 
 連写分割は `apply_edits` の `{"SplitBurst":{"anchor":AssetKey,"member":AssetKey}}` を使う。期待版は連写一覧を読み出した現行の保存済み選別版とする。指定素材はその連写に属し、グループには2枚以上が必要。再選別後、指定素材を独立した連写単位として扱い、撮影日時・イベント・各枠制限は維持する。採用枠に現れた場合は `manual.burst_separated:true`。Undo/Redoは通常の編集履歴を使う。
 

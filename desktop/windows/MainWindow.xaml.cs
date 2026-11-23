@@ -240,7 +240,7 @@ public partial class MainWindow : Window
                     await LoadEncoderAsync();
                     break;
                 case Screen.Recovery:
-                    await RefreshJobCoreAsync();
+                    await LoadRecoveryAsync();
                     break;
             }
         }, clearStatus: false);
@@ -297,6 +297,9 @@ public partial class MainWindow : Window
         CancelButton.IsEnabled = active && _job is { Running: true } && _job.State != "cancelling";
         RetryButton.IsEnabled = active && _job is { Retryable: true };
         RefreshJobButton.IsEnabled = active && _job is not null;
+        OpenJobSourcesButton.IsEnabled = active;
+        JobHistoryList.IsEnabled = LatestJobsButton.IsEnabled = active && _job?.Running != true;
+        OlderJobsButton.IsEnabled = LatestJobsButton.IsEnabled && _olderJobs is not null;
     }
 
     private static List<T> Bounded<T>(Page<T> page, int count)

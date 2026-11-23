@@ -115,11 +115,16 @@ internal sealed record Notice(AssetKey Target, JsonElement Kind, bool BlocksExpo
 }
 
 internal sealed record EncoderInfo(string State, string? Code);
+internal sealed record JobPage(List<JobInfo> Items, long? NextBefore);
 internal sealed record JobInfo(string Kind, long JobId, string State, ulong Completed, ulong? Total, string? Code)
 {
+    internal bool Valid => JobId > 0 && Kind is "scan" or "export" &&
+        State is "queued" or "running" or "cancelling" or "succeeded" or "blocked" or "cancelled" or "failed" or "interrupted" &&
+        (Total is null || Completed <= Total);
     internal bool Running => State is "queued" or "running" or "cancelling";
     internal bool Retryable => State is "blocked" or "cancelled" or "failed" or "interrupted";
     internal string Label => $"{(Kind == "scan" ? "索引更新" : "MP4 書き出し")} #{JobId}";
+    public string HistoryLabel => $"{Label}　{Labels.Job(State)}";
 }
 
 internal sealed record ThumbnailReply(AssetKey Asset, string Mime, int Width, int Height, string Bytes)
