@@ -1,8 +1,14 @@
 # Momentia 技術選定・アーキテクチャ決定
 
-更新: 2026-11-23（日本時間） / 状態: **設計として採用。Windows PoC・配布物監査は未実施**
+2026-11-23（日本時間）時点の状態は **合成素材の Windows 開発デモに WPF を採用。私的素材の利用と家族配布は受入待ち**。
+
+現行の Windows x64 デモは WPF、Rust ホスト・メディアワーカー、SQLite、別途用意した検証済み FFmpeg で動く。WebView2 の PoC では外部 HTTPS リクエストと送信イベントを観測した。WPF の合成 PoC、統合デモの操作、実ファイル6件のビルド・監査を実施した結果を参照できる。[WebView2 PoC](poc-webview.md)・[ネイティブ WPF PoC](poc-native-preview.md)・[Windows デスクトップ](desktop.md)・[実ファイル監査](release-audit.md)
+
+私的素材は Issue #1 の受入を待つ。最終 Windows ビルドで、接続を遮断した操作と、オンラインでの通常時・クラッシュ時の TCP／UDP 連続観測を隔離ゲストで確認する。子プロセスと WER による転送・遅延キューも対象。現在の非昇格 Windows 11 Home では、利用できる隔離 Windows ゲストを確認できず、Pktmon の状態照会と限定したプロセス開始イベントの購読もアクセス拒否になった。[Issue #1](https://github.com/KoheiKasahara/Momentia/issues/1)・[隔離側の試験範囲](poc-native-preview.md#独立端末での受入)
 
 既存の [アーキテクチャ仮案](architecture-draft.md) を残し、本書を今回の意思決定記録とする。要件は [product-requirements.md](product-requirements.md)、調査証拠は [research-report.md](research-report.md)、配布条件は [oss-license-matrix.md](oss-license-matrix.md) を参照。
+
+以下は初期設計の履歴。Tauri を第一候補とし、PoC の結果で WPF に切り替える条件付きの判断を当時の記述のまま残す。
 
 ## 1. 決定の要約
 
