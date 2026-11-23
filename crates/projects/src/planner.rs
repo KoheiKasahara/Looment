@@ -9,8 +9,8 @@ use crate::edits::active_edits;
 use crate::store::{append_version, mutate, save_plan};
 use crate::{
     ActiveEdits, ActiveMediaEdit, AssetKey, ContentEvidence, Decision, Error,
-    FEATURE_CONFIGURATION_VERSION, LocalCapture, NoticeKind, PlanHeader, PlanNotice, ProjectId,
-    Quality, Revision, RevisionKind, SavedEvent, SavedSlot, Versions,
+    FEATURE_CONFIGURATION_VERSION, LocalCapture, ManualProvenance, NoticeKind, PlanHeader,
+    PlanNotice, ProjectId, Quality, Revision, RevisionKind, SavedEvent, SavedSlot, Versions,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -166,7 +166,7 @@ pub fn regenerate(
         let mut input = prepare(snapshot, &active);
         let plan = engine::plan(&input.candidates, &input.adjustments, &engine_settings)
             .map_err(|_| Error::CorruptData)?;
-        let (slots, notices) = presented(&plan, &mut input)?;
+        let (slots, notices) = presented(&plan, &mut input, &active)?;
         let counts = status_counts(snapshot, &active, engine_settings.period);
         let hash_gate = settings.hash_gate();
         let settings_payload = serde_json::to_vec(&(settings, hash_gate))?;
@@ -440,19 +440,27 @@ fn engine_adjustment(
 fn presented(
     plan: &engine::Plan,
     input: &mut Prepared,
+    active: &ActiveEdits,
 ) -> Result<(Vec<SavedSlot>, Vec<PlanNotice>), Error> {
     let logical = |key: engine::ItemKey| {
         let source = AssetKey::from(key);
         input.original_keys.get(&source).copied().unwrap_or(source)
     };
+    let manual: BTreeMap<_, _> = active
+        .media
+        .iter()
+        .map(|edit| (edit.base, ManualProvenance::from(edit)))
+        .collect();
     let mut slots = Vec::with_capacity(plan.slots.len());
     for (ordinal, slot) in plan.slots.iter().enumerate() {
+        let selected = logical(slot.key);
         slots.push(SavedSlot {
             slot: count(ordinal)?,
-            selected: logical(slot.key),
+            selected,
             source: slot.key.into(),
             content: slot.content.into(),
             reason: slot.reason.into(),
+            manual: manual.get(&selected).copied(),
             capture: slot.capture.map(LocalCapture::from),
             event: slot.event.map(|event| match event {
                 engine::EventKey::Inferred(key) => SavedEvent::Inferred(logical(key)),

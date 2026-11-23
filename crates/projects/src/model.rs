@@ -262,6 +262,18 @@ pub enum SlotReason {
     RoundRobin,
 }
 
+impl SlotReason {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Pinned => "pinned",
+            Self::Included => "included",
+            Self::ManualOrder => "manual_order",
+            Self::TimeBin => "time_bin",
+            Self::RoundRobin => "round_robin",
+        }
+    }
+}
+
 impl From<engine::SlotReason> for SlotReason {
     fn from(reason: engine::SlotReason) -> Self {
         match reason {
@@ -288,6 +300,25 @@ pub struct Quality {
     pub high_frequency: u16,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ManualProvenance {
+    pub decision: Option<Decision>,
+    pub order: Option<u32>,
+    pub capture_overridden: bool,
+    pub event_overridden: bool,
+}
+
+impl From<&ActiveMediaEdit> for ManualProvenance {
+    fn from(edit: &ActiveMediaEdit) -> Self {
+        Self {
+            decision: edit.decision,
+            order: edit.order,
+            capture_overridden: edit.capture.is_some(),
+            event_overridden: edit.event.is_some(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SavedSlot {
     pub slot: u32,
@@ -295,6 +326,7 @@ pub struct SavedSlot {
     pub source: AssetKey,
     pub content: ContentEvidence,
     pub reason: SlotReason,
+    pub manual: Option<ManualProvenance>,
     pub capture: Option<LocalCapture>,
     pub event: Option<SavedEvent>,
     pub burst_anchor: Option<AssetKey>,
@@ -377,6 +409,8 @@ pub struct ManifestAsset {
     pub selected: AssetKey,
     pub source: AssetKey,
     pub content: ContentEvidence,
+    pub reason: SlotReason,
+    pub manual: Option<ManualProvenance>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

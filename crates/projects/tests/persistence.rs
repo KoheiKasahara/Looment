@@ -361,6 +361,20 @@ fn time_distribution_reselection_and_manifest_keep_manual_order() {
             .collect::<Vec<_>>(),
         slots.iter().map(|slot| slot.selected).collect::<Vec<_>>()
     );
+    assert_eq!(manifest.assets[0].reason.code(), "pinned");
+    assert_eq!(
+        manifest.assets[0].manual,
+        Some(ManualProvenance {
+            decision: Some(Decision::Pin),
+            order: Some(0),
+            capture_overridden: false,
+            event_overridden: true,
+        })
+    );
+    assert!(manifest.assets[1..].iter().all(|asset| {
+        matches!(asset.reason, SlotReason::TimeBin | SlotReason::RoundRobin)
+            && asset.manual.is_none()
+    }));
     rows.reverse();
     let next_snapshot = CatalogSnapshot::new(rows).unwrap();
     let second = transact(&mut db, |tx| {
@@ -436,6 +450,7 @@ fn offline_pin_can_use_verified_alias_and_replaced_asset_is_never_substituted() 
     assert_eq!(manifest.assets[0].selected, original.key);
     assert_eq!(manifest.assets[0].source, alias.key);
     assert_eq!(manifest.assets[0].content, original.content.unwrap());
+    assert!(manifest.assets[0].manual.unwrap().capture_overridden);
     let saved = transact(&mut db, |tx| {
         saved_slots(tx, created.project, copied.revision, None, 1)
     })

@@ -416,6 +416,8 @@ pub fn manifest_seed(
                 selected: slot.selected,
                 source: slot.source,
                 content: slot.content,
+                reason: slot.reason,
+                manual: slot.manual,
             });
         }
     }
