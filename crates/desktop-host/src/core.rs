@@ -1,0 +1,562 @@
+use crate::{
+    demo,
+    protocol::{Fault, Result, page},
+};
+use base64::Engine;
+use momentia_catalog::{
+    CaptureMetadata, ExactContent, FeatureRow, LocationId, MediaId, MediaRow, RevisionId,
+    SelectionRow, SourceEntry, SourceId, SourceRow, TrustedCapture,
+};
+use momentia_catalog::{Catalog, MediaWorker, SourceKind, SyntheticWorkspace};
+use momentia_projects as projects;
+use projects::{
+    AssetKey, CatalogItem, CatalogSnapshot, ContentEvidence, Edit, FeatureRecord, LocalCapture,
+    LocalDay, PlanHeader, ProjectId, ProjectSettings, ProjectState, Quality, Revision,
+};
+use rusqlite::{OptionalExtension, Transaction};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+pub struct Core {
+    pub catalog: Catalog,
+    pub workspace: Arc<SyntheticWorkspace>,
+    pub scope: Option<demo::Scope>,
+}
+
+#[derive(Serialize)]
+struct ProjectView {
+    project: ProjectState,
+    plan: Option<PlanHeader>,
+}
+
+#[derive(Deserialize)]
+pub struct ProjectArgs {
+    pub project_id: ProjectId,
+}
+
+#[derive(Deserialize)]
+pub struct RevisionArgs {
+    pub project_id: ProjectId,
+    pub expected_revision: Revision,
+}
+
+#[derive(Deserialize)]
+struct PageArgs<T> {
+    after: Option<T>,
+    limit: u32,
+}
+
+#[derive(Deserialize)]
+struct PlanPageArgs {
+    project_id: ProjectId,
+    selection_revision: Revision,
+    after: Option<u32>,
+    limit: u32,
+}
+
+#[derive(Deserialize)]
+struct BurstPageArgs {
+    #[serde(flatten)]
+    page: PlanPageArgs,
+    anchor: AssetKey,
+}
+
+#[derive(Deserialize)]
+struct SourceEntryArgs {
+    source_id: String,
+    after: Option<i64>,
+    limit: u32,
+}
+
+#[derive(Deserialize)]
+struct ThumbnailArgs {
+    asset: AssetKey,
+}
+
+#[derive(Deserialize)]
+struct SettingsArgs {
+    project_id: ProjectId,
+    expected_revision: Revision,
+    settings: ProjectSettings,
+}
+
+#[derive(Deserialize)]
+struct EditArgs {
+    project_id: ProjectId,
+    expected_revision: Revision,
+    edits: Vec<Edit>,
+}
+
+impl Core {
+    pub fn open(namespace: &str) -> Result<Self> {
+        let mut catalog = Catalog::open_desktop_sandbox(namespace)?;
+        let workspace = Arc::new(SyntheticWorkspace::open(namespace)?);
+        let scope = catalog.project_transaction(|tx| -> Result<Option<demo::Scope>> {
+            projects::migrate(tx)?;
+            tx.execute_batch(include_str!("host.sql"))?;
+            tx.execute(
+                "UPDATE desktop_jobs SET state='interrupted',code='host_restarted'
+                        WHERE state IN ('queued','running','cancelling')",
+                [],
+            )?;
+            let scope: Option<Vec<u8>> = tx
+                .query_row("SELECT scope FROM desktop_demo WHERE id=1", [], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            scope
+                .map(|scope| Ok(serde_json::from_slice(&scope)?))
+                .transpose()
+        })?;
+        if let Some(scope) = &scope {
+            catalog.bind_synthetic_source(
+                &SourceId(scope.source.clone()),
+                &workspace,
+                &scope.directory,
+                &scope.files,
+            )?;
+        }
+        Ok(Self {
+            catalog,
+            workspace,
+            scope,
+        })
+    }
+
+    pub fn source(&self) -> Result<&demo::Scope> {
+        self.scope
+            .as_ref()
+            .ok_or_else(|| Fault::new("source_missing"))
+    }
+
+    pub fn require_source(&self, id: &str) -> Result<&demo::Scope> {
+        self.scope
+            .as_ref()
+            .filter(|scope| scope.source == id)
+            .ok_or_else(|| Fault::new("source_missing"))
+    }
+
+    pub fn require_project(&self, id: ProjectId) -> Result<()> {
+        if self
+            .scope
+            .as_ref()
+            .is_some_and(|scope| scope.project == id.0)
+        {
+            Ok(())
+        } else {
+            Err(Fault::new("project_missing"))
+        }
+    }
+
+    fn create_demo(&mut self, worker: &MediaWorker) -> Result<Value> {
+        if let Some(scope) = &self.scope {
+            return self.project_view(ProjectId(scope.project));
+        }
+        let directory = self.workspace.create_source_directory()?;
+        let files = demo::create(&self.workspace, &directory)?;
+        let path = self.workspace.source_path(&directory)?;
+        let source = self
+            .catalog
+            .register_source(worker, SourceKind::NativeLocal, &path)?;
+        self.catalog
+            .bind_synthetic_source(&source, &self.workspace, &directory, &files)?;
+        let (scope, project) = self.catalog.project_transaction(|tx| -> Result<_> {
+            let project = projects::create_project(tx, &demo::settings())?;
+            let scope = demo::Scope {
+                source: source.0,
+                project: project.project.0,
+                directory,
+                files,
+            };
+            tx.execute(
+                "INSERT INTO desktop_demo(id,scope) VALUES(1,?1)",
+                [serde_json::to_vec(&scope)?],
+            )?;
+            Ok((scope, project))
+        })?;
+        self.scope = Some(scope);
+        Ok(json!(ProjectView {
+            project,
+            plan: None
+        }))
+    }
+
+    fn project_view(&mut self, id: ProjectId) -> Result<Value> {
+        self.require_project(id)?;
+        self.catalog.project_transaction(|tx| view(tx, id))
+    }
+
+    pub fn source_row(&self) -> Result<SourceRow> {
+        let id = &self.source()?.source;
+        let rows = self.catalog.sources_page(None, 500)?;
+        rows.into_iter()
+            .find(|row| row.id.0 == *id)
+            .ok_or_else(|| Fault::new("source_missing"))
+    }
+
+    fn entries(&self) -> Result<Vec<SourceEntry>> {
+        let id = SourceId(self.source()?.source.clone());
+        let rows = self.catalog.source_entries_page(&id, None, 65)?;
+        if rows.len() > 64 {
+            return Err(Fault::new("demo_scope_invalid"));
+        }
+        Ok(rows)
+    }
+
+    fn scoped_ids(&self) -> Result<BTreeMap<MediaId, RevisionId>> {
+        Ok(self
+            .entries()?
+            .into_iter()
+            .filter_map(|entry| Some((entry.media_id?, entry.revision_id?)))
+            .collect())
+    }
+
+    fn media_rows(&self) -> Result<Vec<MediaRow>> {
+        if self.scope.is_none() {
+            return Ok(Vec::new());
+        }
+        let ids = self.scoped_ids()?;
+        ids.keys()
+            .filter_map(
+                |id| match self.catalog.media_page(Some(MediaId(id.0 - 1)), 1) {
+                    Ok(mut rows) => rows
+                        .pop()
+                        .filter(|row| {
+                            row.media_id == *id && row.revision_id == ids.get(id).copied()
+                        })
+                        .map(Ok),
+                    Err(error) => Some(Err(error.into())),
+                },
+            )
+            .collect()
+    }
+
+    pub fn snapshot(&self) -> Result<CatalogSnapshot> {
+        let scope = self.source()?;
+        let rows = self.scoped_ids()?;
+        let mut snapshot = Vec::with_capacity(rows.len());
+        for (media, revision) in rows {
+            let Some(row) = self
+                .catalog
+                .selection_page(Some(MediaId(media.0 - 1)), 1)?
+                .into_iter()
+                .find(|row| row.media_id == media && row.revision_id == revision)
+            else {
+                continue;
+            };
+            if row.exact_content.is_some_and(|evidence| {
+                !scope
+                    .files
+                    .iter()
+                    .any(|file| file.matches_content(evidence.byte_length, evidence.sha256))
+            }) {
+                return Err(Fault::new("demo_scope_invalid"));
+            }
+            snapshot.push(selection_item(row));
+        }
+        Ok(CatalogSnapshot::new(snapshot)?)
+    }
+
+    fn thumbnail(&mut self, key: AssetKey) -> Result<Value> {
+        let media = MediaId(key.media_id);
+        let Some(revision) = self.scoped_ids()?.get(&media).copied() else {
+            return Err(Fault::new("selection_asset_missing"));
+        };
+        if revision.0 != key.revision_id {
+            return Err(projects::Error::AssetChanged {
+                current: AssetKey {
+                    media_id: key.media_id,
+                    revision_id: revision.0,
+                },
+            }
+            .into());
+        }
+        let scope = self.source()?;
+        let row = self
+            .catalog
+            .selection_page(Some(MediaId(media.0 - 1)), 1)?
+            .into_iter()
+            .find(|row| row.media_id == media && row.revision_id == revision);
+        if !row
+            .and_then(|row| row.exact_content)
+            .is_some_and(|evidence| {
+                scope
+                    .files
+                    .iter()
+                    .any(|file| file.matches_content(evidence.byte_length, evidence.sha256))
+            })
+        {
+            return Err(Fault::new("thumbnail_unavailable"));
+        }
+        let bytes = self
+            .catalog
+            .thumbnail(revision)?
+            .ok_or_else(|| Fault::new("thumbnail_unavailable"))?;
+        let (width, height) = png_dimensions(&bytes)?;
+        Ok(
+            json!({"asset": key, "mime":"image/png", "width":width,"height":height,
+            "bytes": base64::engine::general_purpose::STANDARD.encode(bytes)}),
+        )
+    }
+
+    pub fn dispatch(
+        &mut self,
+        request: &crate::protocol::Request,
+        worker: &MediaWorker,
+    ) -> Result<Value> {
+        match request.op.as_str() {
+            "demo_create" => self.create_demo(worker),
+            "projects_page" => {
+                let args: PageArgs<i64> = request.decode()?;
+                let id = self
+                    .scope
+                    .as_ref()
+                    .map(|scope| scope.project)
+                    .filter(|id| args.after.is_none_or(|after| *id > after));
+                let rows = self
+                    .catalog
+                    .project_transaction(|tx| -> Result<_> {
+                        id.map(|id| projects::current_project(tx, ProjectId(id)))
+                            .transpose()
+                            .map_err(Fault::from)
+                    })?
+                    .into_iter()
+                    .collect();
+                Ok(page(rows, args.limit, |row| row.project.0))
+            }
+            "project_get" => {
+                let args: ProjectArgs = request.decode()?;
+                self.project_view(args.project_id)
+            }
+            "project_settings" => {
+                let args: SettingsArgs = request.decode()?;
+                self.require_project(args.project_id)?;
+                self.catalog.project_transaction(|tx| {
+                    projects::update_settings(
+                        tx,
+                        args.project_id,
+                        args.expected_revision,
+                        &args.settings,
+                    )?;
+                    view(tx, args.project_id)
+                })
+            }
+            "catalog_page" => {
+                let args: PageArgs<i64> = request.decode()?;
+                let rows: Vec<_> = self.media_rows()?.into_iter().filter(|row| {
+                    args.after.is_none_or(|after| row.media_id.0 > after)
+                }).map(|row| json!({
+                    "media_id":row.media_id.0, "revision_id":row.revision_id.map(|id| id.0),
+                    "available":row.available,"pending_analysis":row.pending_analysis,
+                    "thumbnail_ready":row.has_thumbnail,"format":row.format.code(),
+                    "reason":row.reason.map(|issue| issue.code()),"capture":row.capture.wall_time.map(capture)
+                })).collect();
+                Ok(page(rows, args.limit, |row| row["media_id"].as_i64()))
+            }
+            "source_entries_page" => {
+                let args: SourceEntryArgs = request.decode()?;
+                self.require_source(&args.source_id)?;
+                let rows = self.catalog.source_entries_page(
+                    &SourceId(args.source_id),
+                    args.after.map(LocationId),
+                    args.limit + 1,
+                )?;
+                let rows = rows.into_iter().map(source_entry).collect();
+                Ok(page(rows, args.limit, |row| row["location_id"].as_i64()))
+            }
+            "sources_page" => {
+                let args: PageArgs<String> = request.decode()?;
+                let rows = if self.scope.as_ref().is_some_and(|scope| {
+                    args.after
+                        .as_ref()
+                        .is_none_or(|after| &scope.source > after)
+                }) {
+                    let row = self.source_row()?;
+                    vec![json!({"source_id":row.id.0,"kind":format!("{:?}",row.kind),
+                        "guidance":format!("{:?}",row.guidance),"available":row.available,
+                        "observed":row.observed,"pending":row.pending,"unsupported":row.unsupported,"skipped":row.skipped})]
+                } else {
+                    Vec::new()
+                };
+                Ok(page(rows, args.limit, |row| {
+                    row["source_id"].as_str().map(str::to_owned)
+                }))
+            }
+            "thumbnail" => {
+                let args: ThumbnailArgs = request.decode()?;
+                self.thumbnail(args.asset)
+            }
+            "plan_page" | "notices_page" => {
+                let args: PlanPageArgs = request.decode()?;
+                self.require_project(args.project_id)?;
+                self.catalog.project_transaction(|tx| {
+                    if request.op == "plan_page" {
+                        let rows = projects::saved_slots(
+                            tx,
+                            args.project_id,
+                            args.selection_revision,
+                            args.after,
+                            args.limit + 1,
+                        )?;
+                        Ok(page(rows, args.limit, |row| row.slot))
+                    } else {
+                        let rows = projects::review_page(
+                            tx,
+                            args.project_id,
+                            args.selection_revision,
+                            args.after,
+                            args.limit + 1,
+                        )?;
+                        Ok(page(rows, args.limit, |row| row.index))
+                    }
+                })
+            }
+            "burst_members_page" => {
+                let args: BurstPageArgs = request.decode()?;
+                self.require_project(args.page.project_id)?;
+                self.catalog.project_transaction(|tx| {
+                    let rows = projects::burst_members_page(
+                        tx,
+                        args.page.project_id,
+                        args.page.selection_revision,
+                        args.anchor,
+                        args.page.after,
+                        args.page.limit + 1,
+                    )?;
+                    Ok(page(rows, args.page.limit, |row| row.index))
+                })
+            }
+            "reselect" => {
+                let args: RevisionArgs = request.decode()?;
+                self.require_project(args.project_id)?;
+                let snapshot = self.snapshot()?;
+                self.catalog.project_transaction(|tx| {
+                    projects::regenerate(tx, args.project_id, args.expected_revision, &snapshot)?;
+                    view(tx, args.project_id)
+                })
+            }
+            "apply_edits" => {
+                let args: EditArgs = request.decode()?;
+                self.require_project(args.project_id)?;
+                let snapshot = self.snapshot()?;
+                self.catalog.project_transaction(|tx| {
+                    projects::apply_edits(
+                        tx,
+                        args.project_id,
+                        args.expected_revision,
+                        &args.edits,
+                        &snapshot,
+                    )?;
+                    view(tx, args.project_id)
+                })
+            }
+            "undo" | "redo" => {
+                let args: RevisionArgs = request.decode()?;
+                self.require_project(args.project_id)?;
+                self.catalog.project_transaction(|tx| {
+                    let operation = if request.op == "undo" {
+                        projects::undo
+                    } else {
+                        projects::redo
+                    };
+                    operation(tx, args.project_id, args.expected_revision)?;
+                    view(tx, args.project_id)
+                })
+            }
+            _ => Err(Fault::new("unknown_operation")),
+        }
+    }
+}
+
+fn view(tx: &Transaction<'_>, id: ProjectId) -> Result<Value> {
+    let project = projects::current_project(tx, id)?;
+    let plan = match projects::plan_header(tx, id, project.revision) {
+        Ok(plan) => Some(plan),
+        Err(projects::Error::MissingPlan) => None,
+        Err(error) => return Err(error.into()),
+    };
+    Ok(json!(ProjectView { project, plan }))
+}
+
+fn source_entry(row: SourceEntry) -> Value {
+    let CaptureMetadata {
+        provenance,
+        wall_time,
+        offset_status,
+        source_mtime_100ns,
+    } = row.capture;
+    json!({
+        "location_id":row.location_id.0,"source_id":row.source_id.0,
+        "media_id":row.media_id.map(|id| id.0),"revision_id":row.revision_id.map(|id| id.0),
+        "format":row.format.code(),"status":row.status.code(),"reason":row.reason.map(|issue| issue.code()),
+        "capture":{"provenance":provenance.code(),"wall_time":wall_time.map(capture),
+            "offset_status":offset_status.map(|status| status.code()),"source_mtime_100ns":source_mtime_100ns}
+    })
+}
+
+fn capture(time: TrustedCapture) -> LocalCapture {
+    LocalCapture {
+        day: LocalDay {
+            year: time.year,
+            month: time.month,
+            day: time.day,
+        },
+        millis: time.millis,
+        offset_minutes: time.offset_minutes,
+    }
+}
+
+pub fn project_content(evidence: ExactContent) -> ContentEvidence {
+    ContentEvidence {
+        byte_length: evidence.byte_length,
+        sha256: evidence.sha256,
+        byte_variant: evidence.byte_variant,
+    }
+}
+
+fn selection_item(row: SelectionRow) -> CatalogItem {
+    let convert_features = |features: FeatureRow| FeatureRecord {
+        normalization_version: features.normalization_version,
+        image_hash_version: features.image_hash_version,
+        feature_version: features.feature_version,
+        configuration_version: features.configuration_version,
+        dhash: features.dhash,
+        phash: features.phash,
+        quality: Quality {
+            sharpness: features.sharpness,
+            exposure: features.exposure,
+            resolution: features.resolution,
+            high_frequency: features.high_frequency,
+        },
+        interdecile_range: features.interdecile_range,
+        edge_permille: features.edge_permille,
+    };
+    CatalogItem {
+        key: AssetKey {
+            media_id: row.media_id.0,
+            revision_id: row.revision_id.0,
+        },
+        content: row.exact_content.map(project_content),
+        available: row.available,
+        capture: row.capture.map(capture),
+        features: row.features.map(convert_features),
+    }
+}
+
+fn png_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
+    let unavailable = || Fault::new("thumbnail_unavailable");
+    if bytes.len() < 33
+        || bytes.len() > 512 * 1024
+        || &bytes[..16] != b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"
+    {
+        return Err(unavailable());
+    }
+    let width = u32::from_be_bytes(bytes[16..20].try_into().map_err(|_| unavailable())?);
+    let height = u32::from_be_bytes(bytes[20..24].try_into().map_err(|_| unavailable())?);
+    if !(1..=256).contains(&width) || !(1..=256).contains(&height) {
+        return Err(unavailable());
+    }
+    Ok((width, height))
+}

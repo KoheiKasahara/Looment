@@ -1,3 +1,4 @@
+use crate::SyntheticFile;
 use crate::model::{
     CaptureMetadata, CaptureOffsetStatus, CaptureProvenance, CatalogError as Error, FeatureRow,
     MediaFormat, MediaIssue, Result, TrustedCapture,
@@ -36,6 +37,7 @@ pub(crate) struct SourceRef {
     pub root: Vec<u8>,
     pub identity: Identity,
     pub only_file: Option<Vec<u8>>,
+    pub permits: Option<Vec<SyntheticFile>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -49,9 +51,16 @@ pub(crate) struct Observation {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Request {
+    // In v2 source requests carry an enforced native identity and content
+    // allowlist in the synthetic desktop. A v1 worker must reject these
+    // messages rather than silently ignore fields it does not understand.
+    #[serde(rename = "identify_v2")]
     Identify(Vec<u8>),
+    #[serde(rename = "scan_v2")]
     Scan(SourceRef),
+    #[serde(rename = "analyze_v2")]
     Analyze(SourceRef, Observation),
+    #[serde(rename = "compare_v2")]
     Compare(SourceRef, Observation),
 }
 
@@ -307,6 +316,22 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
         }
         Request::Scan(source) => {
             let root = open_root(&source)?;
+            if let Some(permits) = &source.permits {
+                crate::synthetic::validate_files(permits)?;
+                for permit in permits {
+                    let name = Path::new(&permit.name);
+                    let format = MediaFormat::for_path(name).ok_or(Error::IneligibleSource)?;
+                    let file = Guard::at(&root.path.join(name), false, false)
+                        .map_err(|_| Error::Unavailable)?;
+                    windows::plain_single_link(&file.file)?;
+                    if file.id != permit.identity || file.file.metadata()?.len() != permit.bytes {
+                        return Err(Error::Unavailable);
+                    }
+                    send(&Response::Seen(observe(path_bytes(name), format, &file)?))?;
+                }
+                let _revalidated = open_root(&source)?;
+                return Ok(());
+            }
             if let Some(relative) = &source.only_file {
                 let name = relative_file(relative)?;
                 if name.components().count() != 1 {
@@ -373,6 +398,7 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
                 return Err(Error::IneligibleSource);
             }
             let _workspace = verify_work_directory()?;
+            let permit = permit_for(&source, &item)?;
             let (_parent, mut source) = open_observation(&source, &item)?;
             let mut snapshot = OpenOptions::new()
                 .write(true)
@@ -399,14 +425,30 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
             snapshot.sync_all()?;
             drop(snapshot);
             let digest = sha.finalize().into();
+            if let Some(permit) = permit {
+                permit.verify_hash(digest)?;
+            }
             send(&Response::Analyzed(analyze_snapshot(digest, item.mtime)?))?;
         }
         Request::Compare(source, item) => {
             let _workspace = verify_work_directory()?;
+            let permit = permit_for(&source, &item)?;
             let (_parent, mut source) = open_observation(&source, &item)?;
             let file = Guard::at(Path::new(SNAPSHOT), false, true)?;
             windows::plain_single_link(&file.file)?;
-            let equal = equal_bytes(BufReader::new(&mut source.file), BufReader::new(file.file))?;
+            let equal = if let Some(permit) = permit {
+                let mut bytes = Vec::with_capacity(permit.bytes as usize);
+                (&mut source.file)
+                    .take(permit.bytes + 1)
+                    .read_to_end(&mut bytes)?;
+                if bytes.len() as u64 != permit.bytes {
+                    return Err(Error::Unavailable);
+                }
+                permit.verify_hash(Sha256::digest(&bytes).into())?;
+                equal_bytes(bytes.as_slice(), BufReader::new(file.file))?
+            } else {
+                equal_bytes(BufReader::new(&mut source.file), BufReader::new(file.file))?
+            };
             if !matches_observation(&source, &item)? {
                 return Err(Error::Unavailable);
             }
@@ -614,6 +656,23 @@ pub(crate) fn relative_file(bytes: &[u8]) -> Result<PathBuf> {
     Ok(relative)
 }
 
+fn permit_for<'a>(source: &'a SourceRef, item: &Observation) -> Result<Option<&'a SyntheticFile>> {
+    source
+        .permits
+        .as_ref()
+        .map(|permits| {
+            permits
+                .iter()
+                .find(|permit| {
+                    path_bytes(Path::new(&permit.name)) == item.relative
+                        && permit.identity == item.identity
+                        && Some(permit.bytes) == u64::try_from(item.bytes).ok()
+                })
+                .ok_or(Error::IneligibleSource)
+        })
+        .transpose()
+}
+
 fn open_observation(source: &SourceRef, item: &Observation) -> Result<((Root, Root), Guard)> {
     if source
         .only_file
@@ -647,6 +706,9 @@ fn open_observation(source: &SourceRef, item: &Observation) -> Result<((Root, Ro
         return Err(Error::Unavailable);
     }
     let input = Guard::at(&path, false, true).map_err(|_| Error::Unavailable)?;
+    if source.permits.is_some() {
+        windows::plain_single_link(&input.file)?;
+    }
     if !matches_observation(&input, item)? {
         return Err(Error::Unavailable);
     }

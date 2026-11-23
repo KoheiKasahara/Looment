@@ -1,0 +1,42 @@
+#![cfg(target_os = "windows")]
+
+mod core;
+mod demo;
+mod jobs;
+mod protocol;
+
+use std::io::{self, BufReader};
+use windows_sys::Win32::System::Diagnostics::Debug::{
+    GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX,
+};
+
+const NAMESPACE: &str = match option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE") {
+    Some(value) => value,
+    None => "96e8fa1d-453a-4edc-a543-a862d1bf6248",
+};
+
+fn main() -> std::process::ExitCode {
+    const REQUIRED: u32 = SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX;
+    if std::env::args_os().len() != 1 || unsafe { GetErrorMode() } & REQUIRED != REQUIRED {
+        eprintln!("host_startup_rejected");
+        return std::process::ExitCode::FAILURE;
+    }
+    let mut host = match jobs::Host::open(NAMESPACE) {
+        Ok(host) => host,
+        Err(error) => {
+            eprintln!("{}", error.code);
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let run = protocol::serve(
+        BufReader::new(io::stdin().lock()),
+        io::stdout().lock(),
+        |request| host.dispatch(request),
+    );
+    let shutdown = host.shutdown();
+    if run.is_err() || shutdown.is_err() {
+        eprintln!("host_protocol_or_shutdown_error");
+        return std::process::ExitCode::FAILURE;
+    }
+    std::process::ExitCode::SUCCESS
+}

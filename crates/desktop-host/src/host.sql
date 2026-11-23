@@ -1,0 +1,24 @@
+CREATE TABLE IF NOT EXISTS desktop_demo (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    scope BLOB NOT NULL CHECK(length(scope) BETWEEN 2 AND 32768)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS desktop_encoder (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    directory TEXT NOT NULL CHECK(length(directory) BETWEEN 1 AND 32767)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS desktop_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK(kind IN ('scan','export')),
+    state TEXT NOT NULL CHECK(state IN
+        ('queued','running','cancelling','succeeded','blocked','cancelled','failed','interrupted')),
+    completed INTEGER NOT NULL DEFAULT 0 CHECK(completed >= 0),
+    total INTEGER CHECK(total >= completed),
+    code TEXT,
+    source_id TEXT,
+    target TEXT,
+    plan BLOB CHECK(length(plan) <= 262144),
+    CHECK((kind='scan' AND source_id IS NOT NULL AND target IS NULL AND plan IS NULL)
+        OR (kind='export' AND source_id IS NULL AND target IS NOT NULL))
+) STRICT;
