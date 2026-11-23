@@ -13,12 +13,12 @@ pwsh -NoProfile -File tools/dev/Build.ps1
 pwsh -NoProfile -File tools/dev/Launch.ps1
 ```
 
-作業用ツールチェーンの場合は `Build.ps1` に `-CargoHome`、`-RustupHome`、`-GnuBin`（gcc.exe・ar.exe・dlltool.exe のあるフォルダー）、`-RuntimeRoot`（検証済みの .NET x64 ランタイムルート）を指定できます。ビルドのたびに `out/local-demo/` に新しい起動フォルダーを作成します。 `Launch.ps1` はビルド時のハッシュ・ランタイムを確認して起動します。以前のビルドは `-Build` にフォルダー名を指定して起動できます。[ビルド・オフライン受入手順](docs/release-offline.md)
+作業用ツールチェーンの場合は `Build.ps1` に `-CargoHome`、`-RustupHome`、`-GnuBin`（gcc.exe・ar.exe・dlltool.exe のあるフォルダー）、`-DotnetSdk`（SDK の dotnet.exe）、`-RuntimeRoot`（検証済みの .NET x64 ランタイムルート）を指定できます。ビルドのたびに `out/local-demo/` に新しい起動フォルダーを作成します。`Launch.ps1` はビルド時のハッシュとランタイムを確認して起動します。以前のビルドは `-Build` にフォルダー名を指定して起動できます。[ビルド・オフライン受入手順](docs/release-offline.md)
 
 1. **プロジェクト** で **合成デモを作成** を選びます。
 2. **保存元・索引** で合成保存元を選択し、索引を更新します。
 3. **期間・仕上がり** で選別し、**候補レビュー** と **タイムライン** で結果を確認します。
-4. 書き出す場合は、**エンコーダを設定** で別途用意した [検証済みの FFmpeg 一式](docs/poc-encoder.md) を指定します。**出力先を選んで書き出す** からローカルの保存先を選びます。
+4. 書き出す場合は、**エンコーダを設定** で別途用意した FFmpeg 一式を指定します。**出力先を選んで書き出す** からローカルの保存先を選びます。[検証済みの FFmpeg 一式](docs/poc-encoder.md)
 
 ## 設計・検証の記録
 

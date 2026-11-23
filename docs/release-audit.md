@@ -49,3 +49,9 @@ py -3.14 tools/release/collect.py --toolchain 1.100.0-x86_64-pc-windows-gnu `
 Microsoft の Windows x64 Core と Desktop 10.0.15 ZIP を公式 SHA-512 で検証し、双方をタスク専用フォルダーに展開した。ランタイムホストの Authenticode は Valid の Microsoft 署名。合成 WPF PoC を `DOTNET_ROOT_X64` で直接起動し、`coreclr.dll` と `wpfgfx_cor3.dll` が 10.0.15 からロードされ、プレビューから正常終了することを確認した。システムに既存の SDK を使った開発ビルドと、受入でロードする外部ランタイムは別の証拠として残す。[公式リリースメタデータ](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)・[.NET ランタイム探索](https://learn.microsoft.com/en-us/dotnet/core/runtime-discovery/troubleshoot-app-launch)
 
 WindowsDesktop Runtime 10.0.15 x64 オフラインインストーラーは公式 SHA-512 と Microsoft の Authenticode を確認した。別端末でのオフラインインストールは受入に残る。[公式リリースメタデータ](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)
+
+## 統合デモの実ファイル監査
+
+Windows x64 のクリーンな開発ビルド `e7ad2af` で、`Build.ps1 -LinkMaps` の6ファイルを監査した。SHA-256 と PE インポート、`runtimeconfig.json`、ネイティブリンク入力をローカルの `evidence.json` に記録した。WPF は公式 SHA-512 と署名を確認した .NET SDK 10.0.404 で作成。NuGet lock の依存は0件。実行時は別に用意した Core と WindowsDesktop 10.0.15 をロードした。外部ランタイムの再配布を検討する場合は公式配布物の通知を照合する。[WPF のライセンス](https://github.com/dotnet/wpf/blob/v10.0.15/LICENSE.TXT)・[WPF の第三者通知](https://github.com/dotnet/wpf/blob/v10.0.15/THIRD-PARTY-NOTICES.TXT)
+
+候補 SBOM 83件、PoC SBOM 327件は CycloneDX 1.6 スキーマで検証した。実際のホスト/ワーカーのリンクマップで Rust 標準ライブラリ、Rust 同梱の GCC 14.2.0 と MinGW-w64 RT v12、SQLite の静的オブジェクトを確認。SQLite の C コンパイルには別途 w64devkit GCC 16.2.0 を使用した。ホストと catalog の Windows GNU 解決グラフと lock 全体の RustSec は指摘0件。Tauri PoC の全 lock の既知警告3件は報告に残し、npm advisory と Windows GNU の対象グラフは指摘0件だった。FFmpeg 9.1 は実際に使った外部8ファイルを照合した。
