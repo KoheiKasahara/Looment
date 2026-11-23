@@ -322,6 +322,59 @@ fn foreign_database_is_rejected_without_wal_conversion() -> Test {
 }
 
 #[test]
+fn catalog_v1_open_and_restore_preserve_metadata_and_job_identity() -> Test {
+    let (namespace, folder, mut catalog, worker) = setup()?;
+    fs::write(folder.join("old-catalog.jpg"), JPEG)?;
+    let id = catalog.register_source(&worker, SourceKind::NativeLocal, &folder)?;
+    let ticket = scan(&mut catalog, &worker, &id, false)?.id;
+    let retained = catalog.source_entries_page(&id, None, 10)?;
+    catalog.project_transaction::<_, rusqlite::Error>(|tx| {
+        tx.execute_batch("DROP TABLE metadata_only_sources; PRAGMA user_version=1;")
+    })?;
+    let old_backup = catalog.backup()?;
+    drop(catalog);
+    let mut catalog = Catalog::open_synthetic_sandbox(&namespace)?;
+    assert_eq!(catalog.job(ticket)?.unwrap().state, JobState::Succeeded);
+    assert_eq!(catalog.source_entries_page(&id, None, 10)?, retained);
+    catalog.restore(&old_backup)?;
+    assert_eq!(catalog.job(ticket)?.unwrap().state, JobState::Succeeded);
+    assert_eq!(catalog.source_entries_page(&id, None, 10)?, retained);
+    let version = catalog.project_transaction::<_, rusqlite::Error>(|tx| {
+        tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+    })?;
+    assert_eq!(version, 2);
+    Ok(())
+}
+
+#[test]
+fn persisted_metadata_only_source_requires_a_grant_and_cannot_queue_analysis() -> Test {
+    let (namespace, folder, mut catalog, worker) = setup()?;
+    let id = catalog.register_source(&worker, SourceKind::NativeLocal, &folder)?;
+    catalog.project_transaction::<_, rusqlite::Error>(|tx| {
+        tx.execute(
+            "INSERT INTO metadata_only_sources(source_id) VALUES (?1)",
+            [&id.0],
+        )?;
+        Ok(())
+    })?;
+    drop(catalog);
+    let mut catalog = Catalog::open_synthetic_sandbox(&namespace)?;
+    assert_eq!(
+        catalog.queue_scan(&id, true),
+        Err(CatalogError::IneligibleSource)
+    );
+    assert_eq!(
+        catalog.queue_analysis(&id, 1),
+        Err(CatalogError::IneligibleSource)
+    );
+    assert_eq!(
+        catalog.rebind_source(&worker, &id, &folder),
+        Err(CatalogError::IneligibleSource)
+    );
+    Ok(())
+}
+
+#[test]
 fn unsupported_and_skipped_media_are_paged_without_repeated_decode() -> Test {
     let (_, folder, mut catalog, worker) = setup()?;
     let good = folder.join("valid.jpg");

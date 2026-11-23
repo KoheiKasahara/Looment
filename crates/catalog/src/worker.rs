@@ -1,4 +1,5 @@
 use crate::SyntheticFile;
+use crate::local_source::MetadataScope;
 use crate::model::{
     CaptureMetadata, CaptureOffsetStatus, CaptureProvenance, CatalogError as Error, FeatureRow,
     MediaFormat, MediaIssue, Result, TrustedCapture,
@@ -11,6 +12,7 @@ use momentia_image_poc::{
 use momentia_selection_poc::{Capture, FEATURE_VERSION, Features};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::windows::fs::MetadataExt;
@@ -31,13 +33,16 @@ pub(crate) const SNAPSHOT: &str = "input.snapshot";
 pub(crate) const THUMBNAIL: &str = "thumbnail.png";
 const FRAME_BYTES: u64 = 400 * 1024;
 const QUEUE: usize = 32;
+const MAX_FIXTURE_CHECKPOINTS: usize = 16_384;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SourceRef {
     pub root: Vec<u8>,
     pub identity: Identity,
     pub only_file: Option<Vec<u8>>,
     pub permits: Option<Vec<SyntheticFile>>,
+    pub metadata: Option<MetadataScope>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -51,16 +56,15 @@ pub(crate) struct Observation {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Request {
-    // In v2 source requests carry an enforced native identity and content
-    // allowlist in the synthetic desktop. A v1 worker must reject these
-    // messages rather than silently ignore fields it does not understand.
-    #[serde(rename = "identify_v2")]
+    // V3 requires the worker to understand the external metadata-only proof.
+    // Older workers must reject these requests before accessing any source.
+    #[serde(rename = "identify_v3")]
     Identify(Vec<u8>),
-    #[serde(rename = "scan_v2")]
+    #[serde(rename = "scan_v3")]
     Scan(SourceRef),
-    #[serde(rename = "analyze_v2")]
+    #[serde(rename = "analyze_v3")]
     Analyze(SourceRef, Observation),
-    #[serde(rename = "compare_v2")]
+    #[serde(rename = "compare_v3")]
     Compare(SourceRef, Observation),
 }
 
@@ -198,7 +202,7 @@ impl MediaWorker {
         });
         let result = (|| -> Result<()> {
             let mut deadline = Instant::now() + timeout;
-            let mut finished = false;
+            let mut terminal = None;
             let mut disconnected = false;
             loop {
                 if cancelled() {
@@ -212,8 +216,8 @@ impl MediaWorker {
                     .min(Duration::from_millis(20));
                 if disconnected {
                     if let Some(status) = child.try_wait()? {
-                        return if status.success() && finished {
-                            Ok(())
+                        return if status.success() {
+                            terminal.unwrap_or(Err(Error::WorkerFailed))
                         } else {
                             Err(Error::WorkerFailed)
                         };
@@ -222,9 +226,13 @@ impl MediaWorker {
                     continue;
                 }
                 match receiver.recv_timeout(wait) {
-                    Ok(Ok(Response::Finished)) if !finished => finished = true,
-                    Ok(Ok(Response::Unavailable)) => return Err(Error::Unavailable),
-                    Ok(Ok(message)) if !finished => {
+                    Ok(Ok(Response::Finished)) if terminal.is_none() => terminal = Some(Ok(())),
+                    Ok(Ok(Response::Unavailable)) if terminal.is_none() => {
+                        // Unavailable is an expected terminal reply. Reap a
+                        // normal exit before admitting the next confirmation.
+                        terminal = Some(Err(Error::Unavailable));
+                    }
+                    Ok(Ok(message)) if terminal.is_none() => {
                         receive(message)?;
                         deadline = Instant::now() + timeout;
                     }
@@ -300,7 +308,7 @@ pub fn worker_stdio() -> Result<()> {
     };
     match execute(request, &mut send) {
         Ok(()) => send(&Response::Finished),
-        Err(Error::Unavailable) => send(&Response::Unavailable),
+        Err(Error::Unavailable | Error::IneligibleSource) => send(&Response::Unavailable),
         Err(error) => Err(error),
     }
 }
@@ -316,6 +324,21 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
         }
         Request::Scan(source) => {
             let root = open_root(&source)?;
+            let allowed = if let Some(scope) = &source.metadata {
+                if source.permits.is_some() || source.only_file.is_some() {
+                    return Err(Error::IneligibleSource);
+                }
+                scope.validate(source.identity)?;
+                Some(
+                    scope
+                        .files
+                        .iter()
+                        .map(|p| (p.identity, p.bytes))
+                        .collect::<HashMap<_, _>>(),
+                )
+            } else {
+                None
+            };
             if let Some(permits) = &source.permits {
                 crate::synthetic::validate_files(permits)?;
                 for permit in permits {
@@ -355,18 +378,36 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
                 return Ok(());
             }
             let mut next_progress = Instant::now();
+            let mut checkpoints = 0;
             windows::walk_with(
                 &root,
                 |path| MediaFormat::for_path(path).is_some(),
                 |event| -> Result<()> {
                     match event {
-                        WalkItem::Checkpoint(_) if Instant::now() >= next_progress => {
-                            send(&Response::Progress)?;
-                            next_progress = Instant::now() + Duration::from_secs(1);
+                        WalkItem::Checkpoint(_) => {
+                            if allowed.is_some() {
+                                checkpoints += 1;
+                                if checkpoints > MAX_FIXTURE_CHECKPOINTS {
+                                    return Err(Error::IneligibleSource);
+                                }
+                            }
+                            if Instant::now() >= next_progress {
+                                send(&Response::Progress)?;
+                                next_progress = Instant::now() + Duration::from_secs(1);
+                            }
                         }
                         WalkItem::File {
                             relative, guard, ..
                         } => {
+                            if let Some(allowed) = &allowed {
+                                let Some(expected_size) = allowed.get(&guard.id) else {
+                                    return Ok(());
+                                };
+                                windows::plain_single_link(&guard.file)?;
+                                if guard.file.metadata()?.len() != *expected_size {
+                                    return Err(Error::Unavailable);
+                                }
+                            }
                             let format = MediaFormat::for_path(relative).ok_or(Error::Corrupt)?;
                             send(&Response::Seen(observe(
                                 path_bytes(relative),
@@ -375,7 +416,6 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
                             )?))?;
                         }
                         WalkItem::Blocked => send(&Response::Blocked)?,
-                        WalkItem::Checkpoint(_) => (),
                     }
                     Ok(())
                 },
@@ -645,6 +685,9 @@ fn open_root(source: &SourceRef) -> Result<Root> {
     if root.id() != source.identity {
         return Err(Error::Unavailable);
     }
+    if let Some(scope) = &source.metadata {
+        scope.check_parent(&root.ancestors().collect::<Vec<_>>())?;
+    }
     Ok(root)
 }
 
@@ -674,6 +717,9 @@ fn permit_for<'a>(source: &'a SourceRef, item: &Observation) -> Result<Option<&'
 }
 
 fn open_observation(source: &SourceRef, item: &Observation) -> Result<((Root, Root), Guard)> {
+    if source.metadata.is_some() {
+        return Err(Error::IneligibleSource);
+    }
     if source
         .only_file
         .as_ref()

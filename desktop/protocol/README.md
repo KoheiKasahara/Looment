@@ -34,7 +34,9 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 
 連写分割は `apply_edits` の `{"SplitBurst":{"anchor":AssetKey,"member":AssetKey}}` を使う。期待版は連写一覧を読み出した現行の保存済み選別版とする。指定素材はその連写に属し、グループには2枚以上が必要。再選別後、指定素材を独立した連写単位として扱い、撮影日時・イベント・各枠制限は維持する。採用枠に現れた場合は `manual.burst_separated:true`。Undo/Redoは通常の編集履歴を使う。
 
-v1の `mode` は `synthetic_only`。ホストが合成素材の範囲を強制し、任意の写真パス、URL、shell、任意SQLを受け付けない。要求に含めるパスは利用者が明示選択したエンコーダのディレクトリ／MP4出力パスだけ。ホストが実体の確認と配布・上書きの条件を検証し、保存元のパスはUIへ返さない。
+v1の `mode` は `synthetic_only`。ホストが合成素材の範囲を強制し、URL、shell、任意SQLを受け付けない。利用者が明示選択したエンコーダのディレクトリとMP4出力パスを実体と照合し、配布・上書きの条件を検証する。
+
+`local_sources_get` はローカルフォルダーの登録可否と登録済みの `source_id` を返す。通常のホストは `privacy_gate_pending` で、未登録時やゲートが閉じているときのIDはnull。試験専用の `synthetic_test` では `local_source_prepare` にネイティブ選択で得たフォルダーと再接続するUUIDを渡せる。新規登録は `reconnect_source_id:null`。画面で利用者が確認した後、`local_source_confirm` に期限付きの `confirmation_id` を渡す。登録済みのUUIDでメタデータ先行の `scan_start` と既存の保存元ページを使う。保存元のフルパスはUIへ返さない。[ローカル保存元の登録境界](../../docs/local-source-enrollment.md)
 
 ```powershell
 py -B desktop/protocol/check.py

@@ -7,7 +7,10 @@ use momentia_catalog::{
     CaptureMetadata, ExactContent, FeatureRow, LocationId, MediaId, MediaRow, RevisionId,
     SelectionRow, SourceEntry, SourceId, SourceRow, TrustedCapture,
 };
-use momentia_catalog::{Catalog, MediaWorker, SourceKind, SyntheticWorkspace};
+use momentia_catalog::{
+    Catalog, GeneratedLocalProof, LocalSourceEnrollment, LocalSourceIntent, MediaWorker,
+    SourceKind, SyntheticWorkspace,
+};
 use momentia_projects as projects;
 use projects::{
     AssetKey, CatalogItem, CatalogSnapshot, ContentEvidence, Edit, FeatureRecord, LocalCapture,
@@ -17,12 +20,14 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub struct Core {
     pub catalog: Catalog,
     pub workspace: Arc<SyntheticWorkspace>,
     pub scope: Option<demo::Scope>,
+    enrollment: LocalSourceEnrollment,
 }
 
 #[derive(Serialize)]
@@ -123,6 +128,17 @@ struct SourceEntryArgs {
 }
 
 #[derive(Deserialize)]
+struct LocalPrepareArgs {
+    directory: PathBuf,
+    reconnect_source_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LocalConfirmationArgs {
+    confirmation_id: String,
+}
+
+#[derive(Deserialize)]
 struct ThumbnailArgs {
     asset: AssetKey,
 }
@@ -165,10 +181,23 @@ impl Core {
                 &scope.files,
             )?;
         }
+        // Only an explicitly built, isolated test host can carry this grant.
+        // Runtime arguments and environment variables cannot open the gate.
+        let enrollment = if cfg!(feature = "local-source-test")
+            && let (Some(_), Some(json)) = (
+                option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE"),
+                option_env!("MOMENTIA_LOCAL_SOURCE_TEST_SCOPE_JSON"),
+            ) {
+            let proof: GeneratedLocalProof = serde_json::from_str(json)?;
+            LocalSourceEnrollment::generated_test(proof, &mut catalog)?
+        } else {
+            LocalSourceEnrollment::locked()
+        };
         Ok(Self {
             catalog,
             workspace,
             scope,
+            enrollment,
         })
     }
 
@@ -183,6 +212,21 @@ impl Core {
             .as_ref()
             .filter(|scope| scope.source == id)
             .ok_or_else(|| Fault::new("source_missing"))
+    }
+
+    pub fn scans_metadata_only(&self, id: &str) -> bool {
+        self.scope.is_some()
+            && self
+                .enrollment
+                .source()
+                .is_some_and(|source| source.0 == id)
+    }
+
+    pub fn require_scan_source(&self, id: &str) -> Result<()> {
+        if self.scans_metadata_only(id) {
+            return Ok(());
+        }
+        self.require_source(id).map(|_| ())
     }
 
     pub fn require_project(&self, id: ProjectId) -> Result<()> {
@@ -236,10 +280,13 @@ impl Core {
     }
 
     pub fn source_row(&self) -> Result<SourceRow> {
-        let id = &self.source()?.source;
+        self.source_row_by_id(&self.source()?.source)
+    }
+
+    fn source_row_by_id(&self, id: &str) -> Result<SourceRow> {
         let rows = self.catalog.sources_page(None, 500)?;
         rows.into_iter()
-            .find(|row| row.id.0 == *id)
+            .find(|row| row.id.0 == id)
             .ok_or_else(|| Fault::new("source_missing"))
     }
 
@@ -397,6 +444,33 @@ impl Core {
     ) -> Result<Value> {
         match request.op.as_str() {
             "demo_create" => self.create_demo(worker),
+            "local_sources_get" => {
+                let source_id = self
+                    .scope
+                    .as_ref()
+                    .and(self.enrollment.source())
+                    .map(|id| &id.0);
+                Ok(json!({"state":self.enrollment.state(),"source_id":source_id}))
+            }
+            "local_source_prepare" => {
+                let args: LocalPrepareArgs = request.decode()?;
+                if self.enrollment.state() == momentia_catalog::LocalSourceState::SyntheticTest {
+                    self.source()?;
+                }
+                let intent = args
+                    .reconnect_source_id
+                    .map_or(LocalSourceIntent::Register, |id| {
+                        LocalSourceIntent::Reconnect(SourceId(id))
+                    });
+                Ok(json!(self.enrollment.prepare(args.directory, intent)?))
+            }
+            "local_source_confirm" => {
+                let args: LocalConfirmationArgs = request.decode()?;
+                let source =
+                    self.enrollment
+                        .confirm(&mut self.catalog, worker, &args.confirmation_id)?;
+                Ok(json!({"source_id":source.0}))
+            }
             "projects_page" => {
                 let args: PageArgs<i64> = request.decode()?;
                 let id = self
@@ -445,7 +519,7 @@ impl Core {
             "project_candidates_page" => self.candidate_page(request.decode()?),
             "source_entries_page" => {
                 let args: SourceEntryArgs = request.decode()?;
-                self.require_source(&args.source_id)?;
+                self.require_scan_source(&args.source_id)?;
                 let rows = self.catalog.source_entries_page(
                     &SourceId(args.source_id),
                     args.after.map(LocationId),
@@ -456,18 +530,24 @@ impl Core {
             }
             "sources_page" => {
                 let args: PageArgs<String> = request.decode()?;
-                let rows = if self.scope.as_ref().is_some_and(|scope| {
-                    args.after
-                        .as_ref()
-                        .is_none_or(|after| &scope.source > after)
-                }) {
-                    let row = self.source_row()?;
-                    vec![json!({"source_id":row.id.0,"kind":format!("{:?}",row.kind),
+                let mut approved = Vec::new();
+                if let Some(scope) = &self.scope {
+                    approved.push(scope.source.as_str());
+                    if let Some(source) = self.enrollment.source() {
+                        approved.push(source.0.as_str());
+                    }
+                }
+                approved.sort_unstable();
+                let mut rows = Vec::new();
+                for id in approved
+                    .into_iter()
+                    .filter(|id| args.after.as_deref().is_none_or(|after| *id > after))
+                {
+                    let row = self.source_row_by_id(id)?;
+                    rows.push(json!({"source_id":row.id.0,"kind":format!("{:?}",row.kind),
                         "guidance":format!("{:?}",row.guidance),"available":row.available,
-                        "observed":row.observed,"pending":row.pending,"unsupported":row.unsupported,"skipped":row.skipped})]
-                } else {
-                    Vec::new()
-                };
+                        "observed":row.observed,"pending":row.pending,"unsupported":row.unsupported,"skipped":row.skipped}));
+                }
                 Ok(page(rows, args.limit, |row| {
                     row["source_id"].as_str().map(str::to_owned)
                 }))

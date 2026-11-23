@@ -1,4 +1,5 @@
 use crate::cache::{self, Cache, Work};
+use crate::local_source::{GeneratedLocalProof, MetadataScope};
 use crate::model::*;
 use crate::storage;
 use crate::synthetic::{SyntheticFile, SyntheticWorkspace, validate_files};
@@ -12,7 +13,7 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::Duration;
 
 const APPLICATION_ID: i64 = 1_297_040_201;
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 const PAGE: u32 = 500;
 const BATCH: usize = 256;
 const MAX_QUEUED: i64 = 32;
@@ -29,6 +30,7 @@ pub struct Catalog {
     _writer: File,
     synthetic_only: bool,
     synthetic: Option<(SourceId, Vec<SyntheticFile>)>,
+    metadata: Option<(SourceId, Identity, MetadataScope)>,
 }
 
 /// Narrow read-only job polling while the catalog's writer owns a background job.
@@ -113,7 +115,7 @@ impl Catalog {
                 OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
             )?;
             match schema(&previous)? {
-                (APPLICATION_ID, VERSION) => (),
+                (APPLICATION_ID, 1 | VERSION) => (),
                 (0, 0) if no_tables(&previous)? => (),
                 _ => return Err(CatalogError::Corrupt),
             }
@@ -129,9 +131,10 @@ impl Catalog {
                 migration.execute_batch(include_str!("catalog.sql"))?;
                 migration.commit()?;
             }
-            (APPLICATION_ID, VERSION) => (),
+            (APPLICATION_ID, 1 | VERSION) => (),
             _ => return Err(CatalogError::Corrupt),
         }
+        migrate_catalog(&mut db)?;
         let work = storage::subdirectory(&storage, "work")?;
         let backups = storage::subdirectory(&storage, "backups")?;
         let intake = storage::subdirectory(&app, "media-intake")?;
@@ -146,6 +149,7 @@ impl Catalog {
             _writer: writer,
             synthetic_only: false,
             synthetic: None,
+            metadata: None,
         };
         catalog.recover()?;
         Ok(catalog)
@@ -188,45 +192,107 @@ impl Catalog {
         kind: SourceKind,
         path: &Path,
     ) -> Result<SourceId> {
+        if kind == SourceKind::NativeLocal {
+            return self.register_native(worker, path, None);
+        }
         let root = path_bytes(path);
         if root.is_empty() || root.len() > 65_534 {
             return Err(CatalogError::InvalidRequest);
         }
         let id = SourceId(windows::new_id()?);
-        if kind != SourceKind::NativeLocal {
-            let declared = lexical(path);
-            let transaction = self.db.transaction()?;
-            transaction.execute(
-                "INSERT INTO sources(id,kind,root) VALUES (?1,?2,?3)",
-                params![id.0, code(kind), root],
-            )?;
-            {
-                let mut query = transaction
-                    .prepare("SELECT id,root FROM sources WHERE kind=0 AND only_file IS NULL")?;
-                let rows = query.query_map([], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
-                })?;
-                for row in rows {
-                    let (known, root) = row?;
-                    if overlaps_lexically(&declared, &lexical(&windows::stored_path(&root)?)) {
-                        transaction
-                            .execute("UPDATE sources SET available=0 WHERE id=?1", [known])?;
-                    }
+        let declared = lexical(path);
+        let transaction = self.db.transaction()?;
+        transaction.execute(
+            "INSERT INTO sources(id,kind,root) VALUES (?1,?2,?3)",
+            params![id.0, code(kind), root],
+        )?;
+        {
+            let mut query = transaction
+                .prepare("SELECT id,root FROM sources WHERE kind=0 AND only_file IS NULL")?;
+            let rows = query.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+            })?;
+            for row in rows {
+                let (known, root) = row?;
+                if overlaps_lexically(&declared, &lexical(&windows::stored_path(&root)?)) {
+                    transaction.execute("UPDATE sources SET available=0 WHERE id=?1", [known])?;
                 }
             }
-            transaction.commit()?;
-            return Ok(id);
+        }
+        transaction.commit()?;
+        Ok(id)
+    }
+
+    fn register_native(
+        &mut self,
+        worker: &MediaWorker,
+        path: &Path,
+        proof: Option<&GeneratedLocalProof>,
+    ) -> Result<SourceId> {
+        let root = path_bytes(path);
+        if root.is_empty() || root.len() > 65_534 {
+            return Err(CatalogError::InvalidRequest);
         }
         self.verify_provider_scope(path)?;
         let (identity, ancestors) = self.identify(worker, &root)?;
+        if let Some(proof) = proof {
+            if proof.root != identity {
+                return Err(CatalogError::Unavailable);
+            }
+            proof.scope.check_parent(&ancestors)?;
+        }
         self.reject_overlap(&identity, &ancestors, "")?;
+        let id = SourceId(windows::new_id()?);
         let transaction = self.db.transaction()?;
         transaction.execute(
-            "INSERT INTO sources(id,kind,root,identity,available) VALUES (?1,0,?2,?3,1)",
-            params![id.0, root, &identity[..]],
+            "INSERT INTO sources(id,kind,root,identity,available) VALUES (?1,0,?2,?3,?4)",
+            params![id.0, root, &identity[..], proof.is_none()],
         )?;
         record_ancestors(&transaction, &id, ancestors)?;
+        if proof.is_some() {
+            transaction.execute(
+                "INSERT INTO metadata_only_sources(source_id) VALUES (?1)",
+                [&id.0],
+            )?;
+        }
         transaction.commit()?;
+        if let Some(proof) = proof {
+            self.metadata = Some((id.clone(), proof.root, proof.scope.clone()));
+        }
+        Ok(id)
+    }
+
+    pub(crate) fn register_metadata_source(
+        &mut self,
+        worker: &MediaWorker,
+        path: &Path,
+        proof: &GeneratedLocalProof,
+    ) -> Result<SourceId> {
+        if !self.synthetic_only || self.metadata.is_some() {
+            return Err(CatalogError::IneligibleSource);
+        }
+        self.register_native(worker, path, Some(proof))
+    }
+
+    pub(crate) fn restore_metadata_scope(
+        &mut self,
+        proof: &GeneratedLocalProof,
+    ) -> Result<Option<SourceId>> {
+        if !self.synthetic_only || self.metadata.is_some() {
+            return Err(CatalogError::IneligibleSource);
+        }
+        let id = self
+            .db
+            .query_row(
+                "SELECT s.id FROM sources s JOIN metadata_only_sources m ON m.source_id=s.id
+             WHERE s.identity=?1 AND s.kind=0",
+                [&proof.root[..]],
+                |row| row.get::<_, String>(0).map(SourceId),
+            )
+            .optional()?;
+        if let Some(id) = &id {
+            self.metadata = Some((id.clone(), proof.root, proof.scope.clone()));
+        }
         Ok(id)
     }
 
@@ -245,6 +311,9 @@ impl Catalog {
         let (identity, ancestors) = self.identify(worker, &root)?;
         if previous.identity != identity {
             return Err(CatalogError::Unavailable);
+        }
+        if let Some(scope) = previous.metadata {
+            scope.check_parent(&ancestors)?;
         }
         self.reject_overlap(&identity, &ancestors, &id.0)?;
         let transaction = self.db.transaction()?;
@@ -393,28 +462,43 @@ impl Catalog {
         let row = self
             .db
             .query_row(
-                "SELECT root,identity,only_file FROM sources WHERE id=?1",
+                "SELECT root,identity,only_file,
+                        EXISTS(SELECT 1 FROM metadata_only_sources WHERE source_id=sources.id)
+                 FROM sources WHERE id=?1",
                 [&id.0],
                 |r| {
                     Ok((
                         r.get::<_, Vec<u8>>(0)?,
                         r.get::<_, Option<Vec<u8>>>(1)?,
                         r.get::<_, Option<Vec<u8>>>(2)?,
+                        r.get::<_, bool>(3)?,
                     ))
                 },
             )
             .optional()?;
-        let (root, identity, only_file) = row.ok_or(CatalogError::InvalidRequest)?;
+        let (root, identity, only_file, metadata_only) = row.ok_or(CatalogError::InvalidRequest)?;
         identity
             .map(|identity| {
                 if only_file.is_none() {
                     self.verify_provider_scope(&windows::stored_path(&root)?)?;
                 }
+                let (permits, metadata) = if metadata_only {
+                    let scope = self
+                        .metadata
+                        .as_ref()
+                        .filter(|(approved, root, _)| approved == id && identity.as_slice() == root)
+                        .map(|(_, _, scope)| scope.clone())
+                        .ok_or(CatalogError::IneligibleSource)?;
+                    (None, Some(scope))
+                } else {
+                    (self.source_permits(id)?, None)
+                };
                 Ok(SourceRef {
                     root,
                     identity: identity.try_into().map_err(|_| CatalogError::Corrupt)?,
                     only_file,
-                    permits: self.source_permits(id)?,
+                    permits,
+                    metadata,
                 })
             })
             .transpose()
@@ -492,7 +576,18 @@ impl Catalog {
         if limit == 0 || limit > MAX_ANALYSIS_BATCH {
             return Err(CatalogError::InvalidRequest);
         }
+        if self.metadata_only(source)? {
+            return Err(CatalogError::IneligibleSource);
+        }
         self.queue(Some(source), 1, false, limit)
+    }
+
+    fn metadata_only(&self, source: &SourceId) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM metadata_only_sources WHERE source_id=?1)",
+            [&source.0],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn begin_cache_lease(&mut self) -> Result<JobId> {
@@ -585,10 +680,10 @@ impl Catalog {
             Ok(Some(root)) if kind == 0 => {
                 self.run_scan(worker, &source, root, job, verify, timeout, &cancelled)
             }
-            Ok(Some(root)) => {
+            Ok(Some(root)) if root.metadata.is_none() => {
                 self.run_analysis(worker, &source, &root, job, limit, timeout, &cancelled)
             }
-            Ok(None) => Err(CatalogError::IneligibleSource),
+            Ok(_) => Err(CatalogError::IneligibleSource),
             Err(error) => Err(error),
         };
         let state = match outcome {
@@ -899,7 +994,11 @@ impl Catalog {
             {
                 continue;
             }
-            let permits = match self.source_permits(&SourceId(witness_source)) {
+            let witness_source = SourceId(witness_source);
+            if self.metadata_only(&witness_source)? {
+                continue;
+            }
+            let permits = match self.source_permits(&witness_source) {
                 Ok(permits) => permits,
                 Err(CatalogError::IneligibleSource) => continue,
                 Err(error) => return Err(error),
@@ -911,6 +1010,7 @@ impl Catalog {
                     .map_err(|_| CatalogError::Corrupt)?,
                 only_file,
                 permits,
+                metadata: None,
             };
             let item = Observation {
                 relative,
@@ -1186,6 +1286,9 @@ impl Catalog {
             }).optional()?;
         let (source, root, expected, relative, identity, mtime_100ns, only_file) =
             row.ok_or(CatalogError::Unavailable)?;
+        if self.metadata_only(&SourceId(source.clone()))? {
+            return Err(CatalogError::IneligibleSource);
+        }
         if let Some(permits) = self.source_permits(&SourceId(source.clone()))?
             && !permits.iter().any(|permit| {
                 path_bytes(Path::new(&permit.name)) == relative
@@ -1276,12 +1379,14 @@ impl Catalog {
             &path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        if schema(&source)? != (APPLICATION_ID, VERSION) {
+        if !matches!(schema(&source)?, (APPLICATION_ID, 1 | VERSION)) {
             return Err(CatalogError::Corrupt);
         }
         storage::checked(&source)?;
         let previous = self.backup()?;
         storage::copy_db(&source, &mut self.db)?;
+        migrate_catalog(&mut self.db)?;
+        self.metadata = None;
         self.recover()?;
         Ok(previous)
     }
@@ -1299,6 +1404,15 @@ fn schema(db: &Connection) -> Result<(i64, i64)> {
         db.pragma_query_value(None, "application_id", |r| r.get(0))?,
         db.pragma_query_value(None, "user_version", |r| r.get(0))?,
     ))
+}
+
+fn migrate_catalog(db: &mut Connection) -> Result<()> {
+    if schema(db)? == (APPLICATION_ID, 1) {
+        let tx = db.transaction()?;
+        tx.execute_batch(include_str!("catalog_v2.sql"))?;
+        tx.commit()?;
+    }
+    Ok(())
 }
 
 fn no_tables(db: &Connection) -> Result<bool> {

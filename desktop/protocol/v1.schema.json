@@ -264,9 +264,56 @@
         "additionalProperties": false
       },
       "reply": {"$ref":"#/$defs/BurstPage"}
+    },
+    "local_sources_get": {
+      "args": {"type":"object","properties":{},"required":[],"additionalProperties":false},
+      "reply": {"$ref":"#/$defs/LocalSourceState"}
+    },
+    "local_source_prepare": {
+      "args": {
+        "type":"object",
+        "properties":{
+          "directory":{"type":"string","minLength":1,"maxLength":32767},
+          "reconnect_source_id":{"anyOf":[{"type":"string","minLength":1,"maxLength":128},{"type":"null"}]}
+        },
+        "required":["directory","reconnect_source_id"],
+        "additionalProperties":false
+      },
+      "reply":{"$ref":"#/$defs/LocalSourcePrompt"}
+    },
+    "local_source_confirm": {
+      "args":{
+        "type":"object",
+        "properties":{"confirmation_id":{"type":"string","minLength":36,"maxLength":36}},
+        "required":["confirmation_id"],
+        "additionalProperties":false
+      },
+      "reply":{"$ref":"#/$defs/LocalSourceId"}
     }
   },
   "$defs": {
+    "LocalSourceState": {
+      "type":"object",
+      "properties":{
+        "state":{"enum":["privacy_gate_pending","synthetic_test"]},
+        "source_id":{"anyOf":[{"type":"string","minLength":1,"maxLength":128},{"type":"null"}]}
+      },
+      "required":["state","source_id"],"additionalProperties":false
+    },
+    "LocalSourcePrompt": {
+      "type":"object",
+      "properties":{
+        "confirmation_id":{"type":"string","minLength":36,"maxLength":36},
+        "display_name":{"type":"string","minLength":1,"maxLength":255},
+        "intent":{"enum":["register","reconnect"]}
+      },
+      "required":["confirmation_id","display_name","intent"],
+      "additionalProperties":false
+    },
+    "LocalSourceId": {
+      "type":"object","properties":{"source_id":{"type":"string","minLength":1,"maxLength":128}},
+      "required":["source_id"],"additionalProperties":false
+    },
     "AssetKey": {
       "type": "object",
       "properties": {"media_id":{"type":"integer","minimum":1},"revision_id":{"type":"integer","minimum":1}},
@@ -818,7 +865,10 @@
             "job_retry",
             "jobs_page",
             "source_entries_page",
-            "burst_members_page"
+            "burst_members_page",
+            "local_sources_get",
+            "local_source_prepare",
+            "local_source_confirm"
           ]
         },
         "args": {"type":"object"}
@@ -925,6 +975,18 @@
         {
           "if": {"properties":{"op":{"const":"burst_members_page"}}},
           "then": {"properties":{"args":{"$ref":"#/x-operations/burst_members_page/args"}}}
+        },
+        {
+          "if":{"properties":{"op":{"const":"local_sources_get"}}},
+          "then":{"properties":{"args":{"$ref":"#/x-operations/local_sources_get/args"}}}
+        },
+        {
+          "if":{"properties":{"op":{"const":"local_source_prepare"}}},
+          "then":{"properties":{"args":{"$ref":"#/x-operations/local_source_prepare/args"}}}
+        },
+        {
+          "if":{"properties":{"op":{"const":"local_source_confirm"}}},
+          "then":{"properties":{"args":{"$ref":"#/x-operations/local_source_confirm/args"}}}
         }
       ]
     },
