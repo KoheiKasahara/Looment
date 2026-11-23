@@ -222,6 +222,21 @@
         "additionalProperties": false
       },
       "reply": {"$ref":"#/$defs/SourceEntryPage"}
+    },
+    "burst_members_page": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "project_id": {"type":"integer","minimum":1},
+          "selection_revision": {"type":"integer","minimum":1},
+          "anchor": {"$ref":"#/$defs/AssetKey"},
+          "after": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
+          "limit": {"type":"integer","minimum":1,"maximum":100}
+        },
+        "required": ["project_id","selection_revision","anchor","after","limit"],
+        "additionalProperties": false
+      },
+      "reply": {"$ref":"#/$defs/BurstPage"}
     }
   },
   "$defs": {
@@ -721,7 +736,8 @@
             "job_get",
             "job_cancel",
             "job_retry",
-            "source_entries_page"
+            "source_entries_page",
+            "burst_members_page"
           ]
         },
         "args": {"type":"object"}
@@ -816,6 +832,10 @@
         {
           "if": {"properties":{"op":{"const":"source_entries_page"}}},
           "then": {"properties":{"args":{"$ref":"#/x-operations/source_entries_page/args"}}}
+        },
+        {
+          "if": {"properties":{"op":{"const":"burst_members_page"}}},
+          "then": {"properties":{"args":{"$ref":"#/x-operations/burst_members_page/args"}}}
         }
       ]
     },
@@ -876,6 +896,27 @@
       "properties": {
         "items": {"type":"array","items":{"$ref":"#/$defs/SourceEntry"},"maxItems":100},
         "next_after": {"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}
+      },
+      "required": ["items","next_after"],
+      "additionalProperties": false
+    },
+    "BurstMember": {
+      "type": "object",
+      "properties": {
+        "index": {"type":"integer","minimum":0},
+        "asset": {"$ref":"#/$defs/AssetKey"},
+        "source": {"$ref":"#/$defs/AssetKey"},
+        "selected": {"type":"boolean"},
+        "quality": {"$ref":"#/$defs/Quality"}
+      },
+      "required": ["index","asset","source","selected","quality"],
+      "additionalProperties": false
+    },
+    "BurstPage": {
+      "type": "object",
+      "properties": {
+        "items": {"type":"array","items":{"$ref":"#/$defs/BurstMember"},"maxItems":100},
+        "next_after": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]}
       },
       "required": ["items","next_after"],
       "additionalProperties": false

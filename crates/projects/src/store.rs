@@ -2,11 +2,12 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::de::DeserializeOwned;
 
 use crate::{
-    Error, MANIFEST_SEED_VERSION, ManifestAsset, ManifestSeed, PAGE_LIMIT, PagedNotice, PlanHeader,
-    PlanNotice, ProjectId, ProjectSettings, ProjectState, Revision, RevisionKind, SavedSlot,
+    AssetKey, BurstMember, Error, MANIFEST_SEED_VERSION, ManifestAsset, ManifestSeed, PAGE_LIMIT,
+    PagedNotice, PlanHeader, PlanNotice, ProjectId, ProjectSettings, ProjectState, Revision,
+    RevisionKind, SavedSlot,
 };
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 pub fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
     let foreign_keys: bool = tx.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
@@ -31,13 +32,19 @@ pub fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
                 tx.execute_batch(include_str!("schema.sql"))?;
                 tx.execute(
                     "INSERT INTO project_schema(singleton, version) VALUES (1, ?1)",
-                    [SCHEMA_VERSION],
+                    [1],
                 )?;
-                Ok(())
             }
-            Some(SCHEMA_VERSION) => Ok(()),
-            Some(version) => Err(Error::UnsupportedSchema(version)),
+            Some(1) => {}
+            Some(SCHEMA_VERSION) => return Ok(()),
+            Some(version) => return Err(Error::UnsupportedSchema(version)),
         }
+        tx.execute_batch(include_str!("schema_v2.sql"))?;
+        tx.execute(
+            "UPDATE project_schema SET version = ?1 WHERE singleton = 1",
+            [SCHEMA_VERSION],
+        )?;
+        Ok(())
     })
 }
 
@@ -382,6 +389,66 @@ fn page_size(limit: u32) -> Result<(), Error> {
     } else {
         Err(Error::InvalidPage)
     }
+}
+
+pub(crate) fn save_burst_members(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    revision: Revision,
+    rows: impl IntoIterator<Item = (AssetKey, BurstMember)>,
+) -> Result<(), Error> {
+    let mut statement = tx.prepare(
+        "INSERT INTO project_burst_members(project_id,revision,anchor_media,anchor_revision,position,member)
+         VALUES (?1,?2,?3,?4,?5,?6)",
+    )?;
+    for (anchor, member) in rows {
+        statement.execute(params![
+            project.0,
+            revision.0,
+            anchor.media_id,
+            anchor.revision_id,
+            member.index,
+            serde_json::to_vec(&member)?
+        ])?;
+    }
+    Ok(())
+}
+
+/// Pages only the members fixed at plan creation. Pre-v2 plans require reselection.
+pub fn burst_members_page(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    revision: Revision,
+    anchor: AssetKey,
+    after: Option<u32>,
+    limit: u32,
+) -> Result<Vec<BurstMember>, Error> {
+    page_size(limit)?;
+    plan_header(tx, project, revision)?;
+    let mut statement = tx.prepare(
+        "SELECT position,member FROM project_burst_members
+         WHERE project_id=?1 AND revision=?2 AND anchor_media=?3 AND anchor_revision=?4
+           AND position>?5 ORDER BY position LIMIT ?6",
+    )?;
+    let mut rows = statement.query(params![
+        project.0,
+        revision.0,
+        anchor.media_id,
+        anchor.revision_id,
+        after.map_or(-1, i64::from),
+        limit
+    ])?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next()? {
+        let position: u32 = row.get(0)?;
+        let bytes: Vec<u8> = row.get(1)?;
+        let member: BurstMember = serde_json::from_slice(&bytes)?;
+        if member.index != position {
+            return Err(Error::CorruptData);
+        }
+        result.push(member);
+    }
+    Ok(result)
 }
 
 pub fn manifest_seed(

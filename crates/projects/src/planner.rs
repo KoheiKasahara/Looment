@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::edits::active_edits;
-use crate::store::{append_version, mutate, save_plan};
+use crate::store::{append_version, mutate, save_burst_members, save_plan};
 use crate::{
-    ActiveEdits, ActiveMediaEdit, AssetKey, ContentEvidence, Decision, Error,
+    ActiveEdits, ActiveMediaEdit, AssetKey, BurstMember, ContentEvidence, Decision, Error,
     FEATURE_CONFIGURATION_VERSION, LocalCapture, ManualProvenance, NoticeKind, PlanHeader,
     PlanNotice, ProjectId, Quality, Revision, RevisionKind, SavedEvent, SavedSlot, Versions,
 };
@@ -208,8 +208,45 @@ pub fn regenerate(
             RevisionKind::Plan,
         )?;
         save_plan(tx, &header, &slots, &notices)?;
+        save_burst_members(tx, project, next, burst_rows(&plan, &input, &slots)?)?;
         Ok(header)
     })
+}
+
+fn burst_rows(
+    plan: &engine::Plan,
+    input: &Prepared,
+    slots: &[SavedSlot],
+) -> Result<Vec<(AssetKey, BurstMember)>, Error> {
+    let anchors: BTreeSet<_> = slots.iter().filter_map(|slot| slot.burst_anchor).collect();
+    let selected: BTreeSet<_> = slots.iter().map(|slot| slot.selected).collect();
+    let quality: BTreeMap<_, _> = input
+        .candidates
+        .iter()
+        .map(|candidate| (candidate.key, candidate.features.quality))
+        .collect();
+    let logical = |source| input.original_keys.get(&source).copied().unwrap_or(source);
+    let mut rows = Vec::new();
+    for burst in &plan.bursts {
+        let anchor = logical(burst.anchor.into());
+        if anchors.contains(&anchor) {
+            for (index, &key) in burst.members.iter().enumerate() {
+                let source = AssetKey::from(key);
+                let asset = logical(source);
+                rows.push((
+                    anchor,
+                    BurstMember {
+                        index: count(index)?,
+                        asset,
+                        source,
+                        selected: selected.contains(&asset),
+                        quality: quality.get(&key).copied().ok_or(Error::CorruptData)?.into(),
+                    },
+                ));
+            }
+        }
+    }
+    Ok(rows)
 }
 
 fn count(count: usize) -> Result<u32, Error> {
@@ -467,12 +504,7 @@ fn presented(
                 engine::EventKey::Manual(id) => SavedEvent::Manual(id),
             }),
             burst_anchor: slot.burst_anchor.map(logical),
-            quality: Quality {
-                sharpness: slot.quality.sharpness,
-                exposure: slot.quality.exposure,
-                resolution: slot.quality.resolution,
-                high_frequency: slot.quality.high_frequency,
-            },
+            quality: slot.quality.into(),
         });
     }
     let mut notices = std::mem::take(&mut input.notices);

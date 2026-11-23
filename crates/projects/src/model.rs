@@ -300,6 +300,26 @@ pub struct Quality {
     pub high_frequency: u16,
 }
 
+impl From<engine::Metrics> for Quality {
+    fn from(metrics: engine::Metrics) -> Self {
+        Self {
+            sharpness: metrics.sharpness,
+            exposure: metrics.exposure,
+            resolution: metrics.resolution,
+            high_frequency: metrics.high_frequency,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct BurstMember {
+    pub index: u32,
+    pub asset: AssetKey,
+    pub source: AssetKey,
+    pub selected: bool,
+    pub quality: Quality,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ManualProvenance {
     pub decision: Option<Decision>,
