@@ -16,6 +16,7 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 | `hello`、`demo_create` | 合成限定のホストを確認し、実際にカタログとプロジェクトへ合成素材を登録する |
 | `projects_page`、`project_get`、`project_settings` | 保存済みプロジェクトを開き、期間・枠・出力を編集する |
 | `sources_page`、`scan_start`、`source_entries_page`、`catalog_page` | 許可された保存元を確認・再走査し、未対応のHEIC/動画や未取得・利用不能な項目、登録済み素材を読む |
+| `project_candidates_page` | 版指定の候補を全候補・採用・不採用でページ取得する |
 | `thumbnail` | 承認済みの `media_id` と `revision_id` を指定し、PNGを1枚取得する |
 | `reselect`、`plan_page`、`notices_page`、`burst_members_page` | 選別を現行版に保存し、採用順・理由・要確認項目と連写内の候補を版指定で読む |
 | `apply_edits`、`undo`、`redo` | #7の編集バッチ、履歴操作を現行版に適用する |
@@ -23,6 +24,8 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 | `export_start`、`job_get`、`job_cancel`、`job_retry` | 確定済みの選別版で書き出しを開始し、走査／書き出しの状態を監視・制御する |
 
 ページは最大100件とし、最初は `after:null`、次は前ページの `next_after` を渡す。末尾は `next_after:null`。採用順と要確認項目は変更されない `selection_revision` を指定する。保存元の項目は `location_id` でページ化し、未対応などで素材キーが未確定ならnullを返す。サムネイル要求は画面上の表示対象だけを行い、最大512KiBのPNGをBase64で返す。受信側は復号後のbyte数と寸法を検証する。日時の `offset_minutes:null` は不明のまま扱い、ファイル変更時刻は撮影時刻と区別する。 `source_mtime_100ns` はUTCのWindows FILETIME（1601年起点）。
+
+`project_candidates_page` は許可された保存元の現在のカタログを `media_id` 順に返す。各行の `selected` と0始まりの `slot` は保存済み選別版の全枠と、素材ID・素材revisionの組で照合する。同じファイルの別revisionや書き出しに使う完全一致コピーは元の採用枠を継承しない。 `filter` は `all`、`selected`、`not_selected`。変更したフィルターや選別版では `after:null` から始める。元の選別版と選別後の保存元利用可否は独立して表示できる。
 
 更新は `project_id` と `expected_revision` を要求する。再選別前の更新応答に `plan:null` があり得る。書き出しは現在版の保存済み計画に対する明示操作であり、要確認が残る場合は `selection_plan_needs_review` を返す。ジョブのキーは `kind` と `job_id`。進捗の母数が未確定なら `total:null`、リトライは実際に使うジョブキーを返す。
 

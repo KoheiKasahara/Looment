@@ -10,6 +10,8 @@ WPF は隣接する `momentia-desktop-host.exe` を引数なしで起動する�
 
 `demo_create` は保存済みプロジェクトを開くか作成する。初期走査は `scan_start` で開始し、正常終了を確認してから再選別できる。再起動後はプロジェクトと編集履歴を開ける。保存元の利用可否は走査で更新する。未対応・解析不能・撮影日未解決は個々の項目および要確認一覧に反映する。選別版を指定した連写候補とサムネイルを開き、採用差し替え、Undo/Redoを実行できる。手動編集は期待版に一致する場合だけ適用する。
 
+採用・不採用の候補ページは、指定された保存済み選別版の全枠を対象に、論理素材キーで索引照合する。ホストは最大101行分の候補だけを取り出し、最大100行を返す。未対応HEIC・動画は既存の保存元一覧で確認できる。既存の選別版は同じ採用枠を返し、現在のカタログの状態は走査・再起動後に更新される。
+
 ## ジョブとMP4
 
 走査と書き出しはアプリ専用SQLiteの単一writerをバックグラウンドへ移して1件ずつ行う。処理中に `job_get` と `job_cancel` を使える。別のカタログ操作には `host_busy` を返す。走査は観測と解析の件数、書き出しはステージとエンコードの実数に基づいて進捗を返す。MP4は検証と公開が完了して成功となる。有効なワーカーとエンコーダの子プロセスは Windows Job Object で管理する。親の標準入力が閉じた場合は進行中の仕事を取り消して終了する。
@@ -33,6 +35,12 @@ cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --release --manifes
 $env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
 cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml
 py -B crates/desktop-host/tests/windows_host.py --namespace $env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE --host (Join-Path $env:CARGO_TARGET_DIR 'release/momentia-desktop-host.exe') --encoder '<検証済みのP0-B一式>'
+```
+
+40枠を超える候補ページの試験では、新しい試験用GUIDに加えてビルド時に `MOMENTIA_SYNTHETIC_TEST_WIDE=1` を設定し、ホストをビルドする。生成写真を50枚追加して48採用枠を作り、全候補・採用・不採用の全ページを保存済み枠と照合する。日付・イベント補正とUndo、再起動後の採用状態を同じホストで確認する。
+
+```powershell
+py -B crates/desktop-host/tests/windows_candidates.py --host (Join-Path $env:CARGO_TARGET_DIR 'release/momentia-desktop-host.exe')
 ```
 
 2026-11-23のローカルWindows GNU試験ではカタログ7件、ホスト2件、通信例26件が通過した。ホストの結合試験では11件の原本を観測し、対応9件を解析して計20件の進捗を記録した。HEIC・動画は未対応、破損JPEGはスキップとなった。連写候補2枚からの差し替え、再起動とUndo/Redo、ホスト強制終了後の走査リトライ、既定5枚でのH.264 1920×1080・150フレームと連結点の復号を確認した。書き出し中の取り消しと再試行、公開後の中断を模したジョブ行からの受領記録回復も確認した。出力衝突時の既存MP4、および走査・復号・書き出しを通した原本のSHA-256と更新時刻は一致した。同じファイルID・長さ・更新時刻でバイト列だけ変えた合成素材は走査で拒否した。

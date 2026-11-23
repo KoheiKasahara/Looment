@@ -59,10 +59,26 @@ pub fn create(workspace: &SyntheticWorkspace, directory: &str) -> Result<Vec<Syn
             b"\0\0\0\x14ftypqt  \0\0\0\0qt  ".to_vec(),
         ),
     ]);
-    fixtures
+    let mut files = fixtures
         .into_iter()
         .map(|(name, bytes)| Ok(workspace.create_file(directory, name, &bytes)?))
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    if option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE").is_some()
+        && option_env!("MOMENTIA_SYNTHETIC_TEST_WIDE").is_some()
+    {
+        for index in 0..50 {
+            let month = 4 + index / 25;
+            let day = 3 + index % 25;
+            let capture = format!("2025:{month:02}:{day:02} 05:15:00");
+            let bytes = jpeg(index % 6, index % 9, &capture)?;
+            files.push(workspace.create_file(
+                directory,
+                &format!("review-{index:02}.jpg"),
+                &bytes,
+            )?);
+        }
+    }
+    Ok(files)
 }
 
 const WIDTH: u32 = 384;

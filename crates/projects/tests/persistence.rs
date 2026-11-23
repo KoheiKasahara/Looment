@@ -689,14 +689,29 @@ fn retained_burst_members_allow_real_replacement_and_old_plan_survives_migration
         regenerate(tx, project.project, project.revision, &snapshot)
     })
     .unwrap();
-    db.execute_batch("DROP TABLE project_burst_members; UPDATE project_schema SET version=1")
-        .unwrap();
+    db.execute_batch(
+        "DROP INDEX project_slot_selected_asset;
+         ALTER TABLE project_slots DROP COLUMN selected_media_id;
+         ALTER TABLE project_slots DROP COLUMN selected_revision_id;
+         DROP TABLE project_burst_members;
+         UPDATE project_schema SET version=1",
+    )
+    .unwrap();
     transact(&mut db, migrate).unwrap();
     let old_slots = transact(&mut db, |tx| {
         saved_slots(tx, project.project, old_plan.revision, None, 1)
     })
     .unwrap();
     assert_eq!(old_slots[0].selected, sharp.key);
+    let selected: (i64, i64) = db
+        .query_row(
+            "SELECT selected_media_id, selected_revision_id FROM project_slots
+         WHERE project_id=?1 AND revision=?2 AND position=?3",
+            (project.project.0, old_plan.revision.0, old_slots[0].slot),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(selected, (sharp.key.media_id, sharp.key.revision_id));
     assert!(
         transact(&mut db, |tx| burst_members_page(
             tx,

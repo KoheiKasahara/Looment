@@ -13,7 +13,7 @@ use projects::{
     AssetKey, CatalogItem, CatalogSnapshot, ContentEvidence, Edit, FeatureRecord, LocalCapture,
     LocalDay, PlanHeader, ProjectId, ProjectSettings, ProjectState, Quality, Revision,
 };
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -54,6 +54,58 @@ struct PlanPageArgs {
     selection_revision: Revision,
     after: Option<u32>,
     limit: u32,
+}
+
+#[derive(Deserialize)]
+struct CandidatePageArgs {
+    project_id: ProjectId,
+    selection_revision: Revision,
+    after: Option<i64>,
+    limit: u32,
+    filter: CandidateFilter,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CandidateFilter {
+    All,
+    Selected,
+    NotSelected,
+}
+
+#[derive(Serialize)]
+struct CandidateRow {
+    #[serde(flatten)]
+    media: CatalogRow,
+    selected: bool,
+    slot: Option<u32>,
+}
+
+#[derive(Serialize)]
+struct CatalogRow {
+    media_id: i64,
+    revision_id: Option<i64>,
+    available: bool,
+    pending_analysis: bool,
+    thumbnail_ready: bool,
+    format: &'static str,
+    capture: Option<LocalCapture>,
+    reason: Option<&'static str>,
+}
+
+impl From<MediaRow> for CatalogRow {
+    fn from(row: MediaRow) -> Self {
+        Self {
+            media_id: row.media_id.0,
+            revision_id: row.revision_id.map(|id| id.0),
+            available: row.available,
+            pending_analysis: row.pending_analysis,
+            thumbnail_ready: row.has_thumbnail,
+            format: row.format.code(),
+            capture: row.capture.wall_time.map(capture),
+            reason: row.reason.map(|issue| issue.code()),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -233,6 +285,48 @@ impl Core {
             .collect()
     }
 
+    fn candidate_page(&mut self, args: CandidatePageArgs) -> Result<Value> {
+        self.require_project(args.project_id)?;
+        let source = self.source()?.source.clone();
+        let selected = match args.filter {
+            CandidateFilter::All => None,
+            CandidateFilter::Selected => Some(true),
+            CandidateFilter::NotSelected => Some(false),
+        };
+        let identities = self.catalog.project_transaction(|tx| -> Result<Vec<_>> {
+            projects::plan_header(tx, args.project_id, args.selection_revision)?;
+            // Compare logical asset keys against every saved slot before LIMIT.
+            let mut query = tx.prepare(
+                "SELECT m.id,m.current_revision,s.position
+                 FROM locations l JOIN media m ON m.id=l.media_id
+                 LEFT JOIN project_slots s ON s.project_id=?1 AND s.revision=?2
+                    AND s.selected_media_id=l.media_id AND s.selected_revision_id=m.current_revision
+                 WHERE l.source_id=?3 AND l.media_id>?4 AND (?5 IS NULL OR (s.position IS NOT NULL)=?5)
+                 ORDER BY l.media_id LIMIT ?6",
+            )?;
+            let rows = query.query_map(params![
+                args.project_id.0, args.selection_revision.0, source,
+                args.after.unwrap_or(0), selected, args.limit + 1,
+            ], |row| Ok((row.get::<_,i64>(0)?, row.get::<_,Option<i64>>(1)?, row.get::<_,Option<u32>>(2)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })?;
+        let mut rows = Vec::with_capacity(identities.len());
+        for (id, revision, slot) in identities {
+            let media = self
+                .catalog
+                .media_page(Some(MediaId(id - 1)), 1)?
+                .into_iter()
+                .find(|row| row.media_id.0 == id && row.revision_id.map(|id| id.0) == revision)
+                .ok_or_else(|| Fault::new("catalog_integrity_error"))?;
+            rows.push(CandidateRow {
+                media: media.into(),
+                selected: slot.is_some(),
+                slot,
+            });
+        }
+        Ok(page(rows, args.limit, |row| row.media.media_id))
+    }
+
     pub fn snapshot(&self) -> Result<CatalogSnapshot> {
         let scope = self.source()?;
         let rows = self.scoped_ids()?;
@@ -345,16 +439,15 @@ impl Core {
             }
             "catalog_page" => {
                 let args: PageArgs<i64> = request.decode()?;
-                let rows: Vec<_> = self.media_rows()?.into_iter().filter(|row| {
-                    args.after.is_none_or(|after| row.media_id.0 > after)
-                }).map(|row| json!({
-                    "media_id":row.media_id.0, "revision_id":row.revision_id.map(|id| id.0),
-                    "available":row.available,"pending_analysis":row.pending_analysis,
-                    "thumbnail_ready":row.has_thumbnail,"format":row.format.code(),
-                    "reason":row.reason.map(|issue| issue.code()),"capture":row.capture.wall_time.map(capture)
-                })).collect();
-                Ok(page(rows, args.limit, |row| row["media_id"].as_i64()))
+                let rows = self
+                    .media_rows()?
+                    .into_iter()
+                    .filter(|row| args.after.is_none_or(|after| row.media_id.0 > after))
+                    .map(CatalogRow::from)
+                    .collect();
+                Ok(page(rows, args.limit, |row| row.media_id))
             }
+            "project_candidates_page" => self.candidate_page(request.decode()?),
             "source_entries_page" => {
                 let args: SourceEntryArgs = request.decode()?;
                 self.require_source(&args.source_id)?;
