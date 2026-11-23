@@ -1,0 +1,348 @@
+//! Local JPEG/PNG analysis with a shared admission budget. All source access is read-only.
+
+mod header;
+mod inventory;
+mod metadata;
+mod normalize;
+mod source;
+
+use std::fmt;
+use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use header::Header;
+use image::codecs::{jpeg::JpegDecoder, png::PngDecoder};
+use image::{DynamicImage, ImageDecoder, Limits};
+use sha2::{Digest, Sha256};
+
+pub use inventory::{ExtensionCounts, count_extensions};
+pub use metadata::{CaptureTime, ExifSource, ExifStatus, OffsetStatus};
+pub use normalize::{HASH_VERSION, NORMALIZATION_VERSION};
+pub use source::write_new_thumbnail;
+
+pub const MIB: u64 = 1024 * 1024;
+pub const MAX_ENCODED_BYTES: u64 = 100 * MIB;
+pub const MAX_PIXELS: u64 = 60_000_000;
+pub const WORKER_BUDGET_BYTES: u64 = 512 * MIB;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Skip {
+    ReadFailed,
+    UnsafeSource,
+    SourceChanged,
+    EncodedLimit,
+    PixelLimit,
+    MetadataLimit,
+    UnsupportedFormat,
+    UnsupportedBitDepth,
+    UnsupportedColor,
+    Malformed,
+    WorkerBudget,
+    WorkerBusy,
+    DecoderPanic,
+    ThumbnailFailed,
+    InventoryFailed,
+}
+
+impl fmt::Display for Skip {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::ReadFailed => "read_failed",
+            Self::UnsafeSource => "unsafe_source",
+            Self::SourceChanged => "source_changed",
+            Self::EncodedLimit => "encoded_limit",
+            Self::PixelLimit => "pixel_limit",
+            Self::MetadataLimit => "metadata_limit",
+            Self::UnsupportedFormat => "unsupported_format",
+            Self::UnsupportedBitDepth => "unsupported_bit_depth",
+            Self::UnsupportedColor => "unsupported_color",
+            Self::Malformed => "malformed",
+            Self::WorkerBudget => "worker_budget",
+            Self::WorkerBusy => "worker_busy",
+            Self::DecoderPanic => "decoder_panic",
+            Self::ThumbnailFailed => "thumbnail_failed",
+            Self::InventoryFailed => "inventory_failed",
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Format {
+    Jpeg,
+    Png,
+}
+
+impl Format {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Jpeg => "jpeg",
+            Self::Png => "png",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Color {
+    TaggedSrgb,
+    AssumedSrgb,
+}
+
+impl Color {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::TaggedSrgb => "tagged_srgb",
+            Self::AssumedSrgb => "assumed_srgb",
+        }
+    }
+}
+
+/// Share one instance among analysis workers. When the next job fits by itself
+/// but the pool is full, the caller can retry after outstanding results are consumed.
+#[derive(Default)]
+pub struct WorkerBudget {
+    used: AtomicU64,
+    high_water: AtomicU64,
+}
+
+impl WorkerBudget {
+    fn reserve(&self, bytes: u64) -> Result<Reservation<'_>, Skip> {
+        if bytes > WORKER_BUDGET_BYTES {
+            return Err(Skip::WorkerBudget);
+        }
+        let previous = self
+            .used
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                (used + bytes <= WORKER_BUDGET_BYTES).then_some(used + bytes)
+            })
+            .map_err(|_| Skip::WorkerBusy)?;
+        self.high_water
+            .fetch_max(previous + bytes, Ordering::Relaxed);
+        Ok(Reservation {
+            budget: self,
+            bytes,
+        })
+    }
+
+    pub fn reserved_bytes(&self) -> u64 {
+        self.used.load(Ordering::Acquire)
+    }
+
+    pub fn peak_reserved_bytes(&self) -> u64 {
+        self.high_water.load(Ordering::Relaxed)
+    }
+}
+
+struct Reservation<'a> {
+    budget: &'a WorkerBudget,
+    bytes: u64,
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        self.budget.used.fetch_sub(self.bytes, Ordering::Release);
+    }
+}
+
+pub struct Analysis<'a> {
+    pub format: Format,
+    pub encoded_dimensions: (u32, u32),
+    pub oriented_dimensions: (u32, u32),
+    pub thumbnail_dimensions: (u32, u32),
+    pub orientation: u8,
+    pub color: Color,
+    pub exif: ExifStatus,
+    pub capture: CaptureTime,
+    pub sha256: [u8; 32],
+    pub dhash: [u8; 8],
+    pub phash: [u8; 8],
+    thumbnail: Vec<u8>,
+    reservation: Reservation<'a>,
+}
+
+impl Analysis<'_> {
+    pub fn thumbnail_png(&self) -> &[u8] {
+        &self.thumbnail
+    }
+
+    pub fn reserved_bytes(&self) -> u64 {
+        self.reservation.bytes
+    }
+}
+
+fn estimate_bytes(size: u64, header: &Header) -> u64 {
+    let pixels = u64::from(header.width) * u64::from(header.height);
+    let variable = match header.format {
+        // image's JPEG wrapper retains an owned copy beside the input snapshot.
+        Format::Jpeg => 2 * size + 4 * pixels + header.jpeg_coefficients,
+        // 4/pixel for output and up to 4/pixel in the PNG decoder's own allocation allowance.
+        Format::Png => size + 8 * pixels,
+    };
+    variable + 16 * MIB
+}
+
+/// Analyze an explicitly chosen, available local file. Library callers should
+/// keep their platform's source eligibility checks and install their own redacted
+/// panic hook. The CLI installs one before opening any input.
+pub fn analyze<'a>(path: &Path, budget: &'a WorkerBudget) -> Result<Analysis<'a>, Skip> {
+    let file = source::open_source(path)?;
+    let before = file.metadata().map_err(|_| Skip::ReadFailed)?;
+    if !before.is_file() || source::redirected(&before) {
+        return Err(Skip::UnsafeSource);
+    }
+    let size = before.len();
+    if size > MAX_ENCODED_BYTES {
+        return Err(Skip::EncodedLimit);
+    }
+    let modified = before.modified().ok();
+    let mut input = BufReader::new(file);
+    let initial_header = header::probe(&mut input, size)?;
+    let estimated = estimate_bytes(size, &initial_header);
+    let reservation = budget.reserve(estimated)?;
+    input
+        .seek(SeekFrom::Start(0))
+        .map_err(|_| Skip::ReadFailed)?;
+    let mut snapshot = Vec::new();
+    snapshot
+        .try_reserve_exact(size as usize)
+        .map_err(|_| Skip::WorkerBudget)?;
+    snapshot.resize(size as usize, 0);
+    input.read_exact(&mut snapshot).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            Skip::SourceChanged
+        } else {
+            Skip::ReadFailed
+        }
+    })?;
+    let after = input.get_ref().metadata().map_err(|_| Skip::ReadFailed)?;
+    if after.len() != size || after.modified().ok() != modified {
+        return Err(Skip::SourceChanged);
+    }
+    drop(input);
+
+    let owned_header = header::probe(&mut Cursor::new(&snapshot), size)?;
+    if owned_header != initial_header {
+        return Err(Skip::SourceChanged);
+    }
+    validate_container(&snapshot, &owned_header)?;
+    let sha256 = Sha256::digest(&snapshot).into();
+    let decoded = catch_unwind(AssertUnwindSafe(move || {
+        let metadata = metadata::read(&snapshot, &owned_header, modified)?;
+        let pixels = decode(&snapshot, &owned_header)?;
+        Ok::<_, Skip>((pixels, metadata))
+    }))
+    .map_err(|_| Skip::DecoderPanic)??;
+    let (pixels, metadata) = decoded;
+
+    let encoded_dimensions = (pixels.width(), pixels.height());
+    let oriented_dimensions =
+        normalize::oriented_dimensions(encoded_dimensions, metadata.orientation);
+    let thumbnail = normalize::thumbnail(&pixels, metadata.orientation, oriented_dimensions);
+    drop(pixels);
+    let thumbnail_dimensions = thumbnail.dimensions();
+    let (dhash, phash) = normalize::hashes(&thumbnail);
+    Ok(Analysis {
+        format: initial_header.format,
+        encoded_dimensions,
+        oriented_dimensions,
+        thumbnail_dimensions,
+        orientation: metadata.orientation,
+        color: metadata.color,
+        exif: metadata.exif,
+        capture: metadata.capture,
+        sha256,
+        dhash,
+        phash,
+        thumbnail: normalize::encode(thumbnail)?,
+        reservation,
+    })
+}
+
+fn validate_container(snapshot: &[u8], header: &Header) -> Result<(), Skip> {
+    if let Some(entropy) = header.jpeg_entropy {
+        return header::validate_jpeg_scans(&snapshot[entropy..]);
+    }
+    let mut bytes = &snapshot[8..];
+    while let [a, b, c, d, ..] = bytes {
+        let data_end = 8 + u32::from_be_bytes([*a, *b, *c, *d]) as usize;
+        let data = bytes.get(4..data_end).ok_or(Skip::Malformed)?;
+        let checksum: [u8; 4] = bytes
+            .get(data_end..data_end + 4)
+            .ok_or(Skip::Malformed)?
+            .try_into()
+            .map_err(|_| Skip::Malformed)?;
+        if crc32fast::hash(data) != u32::from_be_bytes(checksum) {
+            return Err(Skip::Malformed);
+        }
+        bytes = &bytes[data_end + 4..];
+    }
+    if bytes.is_empty() {
+        Ok(())
+    } else {
+        Err(Skip::Malformed)
+    }
+}
+
+fn decode(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Skip> {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(header.width);
+    limits.max_image_height = Some(header.height);
+    limits.max_alloc = Some(4 * u64::from(header.width) * u64::from(header.height) + 8 * MIB);
+    let cursor = Cursor::new(snapshot);
+    match header.format {
+        Format::Jpeg => {
+            let mut decoder = JpegDecoder::new(cursor).map_err(|_| Skip::Malformed)?;
+            decoder.set_limits(limits).map_err(|_| Skip::Malformed)?;
+            decode_checked(decoder, header)
+        }
+        Format::Png => {
+            let decoder = PngDecoder::with_limits(cursor, limits).map_err(|_| Skip::Malformed)?;
+            decode_checked(decoder, header)
+        }
+    }
+}
+
+fn decode_checked(decoder: impl ImageDecoder, header: &Header) -> Result<DynamicImage, Skip> {
+    if decoder.dimensions() != (header.width, header.height)
+        || decoder.color_type().bytes_per_pixel() > 4
+    {
+        return Err(Skip::Malformed);
+    }
+    DynamicImage::from_decoder(decoder).map_err(|_| Skip::Malformed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    #[test]
+    fn aggregate_reservation_is_atomic_and_recoverable() {
+        let budget = WorkerBudget::default();
+        let enter = Barrier::new(3);
+        let leave = Barrier::new(3);
+        std::thread::scope(|scope| {
+            let attempt = || {
+                enter.wait();
+                let outcome = budget.reserve(300 * MIB);
+                leave.wait();
+                outcome.map(|_| ()).err()
+            };
+            let first = scope.spawn(attempt);
+            let second = scope.spawn(attempt);
+            enter.wait();
+            leave.wait();
+            let outcomes = [first.join().unwrap(), second.join().unwrap()];
+            assert_eq!(outcomes.iter().filter(|result| result.is_none()).count(), 1);
+            assert!(outcomes.contains(&Some(Skip::WorkerBusy)));
+        });
+        assert_eq!(budget.peak_reserved_bytes(), 300 * MIB);
+        assert_eq!(budget.reserved_bytes(), 0);
+        assert!(budget.reserve(WORKER_BUDGET_BYTES).is_ok());
+        assert_eq!(
+            budget.reserve(WORKER_BUDGET_BYTES + 1).err(),
+            Some(Skip::WorkerBudget)
+        );
+    }
+}
