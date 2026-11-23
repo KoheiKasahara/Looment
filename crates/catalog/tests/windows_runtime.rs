@@ -329,7 +329,7 @@ fn catalog_v1_open_and_restore_preserve_metadata_and_job_identity() -> Test {
     let ticket = scan(&mut catalog, &worker, &id, false)?.id;
     let retained = catalog.source_entries_page(&id, None, 10)?;
     catalog.project_transaction::<_, rusqlite::Error>(|tx| {
-        tx.execute_batch("DROP TABLE metadata_only_sources; PRAGMA user_version=1;")
+        tx.execute_batch("DROP INDEX location_media_page; DROP TABLE metadata_only_sources; PRAGMA user_version=1;")
     })?;
     let old_backup = catalog.backup()?;
     drop(catalog);
@@ -342,7 +342,7 @@ fn catalog_v1_open_and_restore_preserve_metadata_and_job_identity() -> Test {
     let version = catalog.project_transaction::<_, rusqlite::Error>(|tx| {
         tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
     })?;
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     Ok(())
 }
 

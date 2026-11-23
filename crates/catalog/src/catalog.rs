@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::Duration;
 
 const APPLICATION_ID: i64 = 1_297_040_201;
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 const PAGE: u32 = 500;
 const BATCH: usize = 256;
 const MAX_QUEUED: i64 = 32;
@@ -116,7 +116,7 @@ impl Catalog {
                 OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
             )?;
             match schema(&previous)? {
-                (APPLICATION_ID, 1 | VERSION) => (),
+                (APPLICATION_ID, 1..=VERSION) => (),
                 (0, 0) if no_tables(&previous)? => (),
                 _ => return Err(CatalogError::Corrupt),
             }
@@ -132,7 +132,7 @@ impl Catalog {
                 migration.execute_batch(include_str!("catalog.sql"))?;
                 migration.commit()?;
             }
-            (APPLICATION_ID, 1 | VERSION) => (),
+            (APPLICATION_ID, 1..=VERSION) => (),
             _ => return Err(CatalogError::Corrupt),
         }
         migrate_catalog(&mut db)?;
@@ -1174,16 +1174,45 @@ impl Catalog {
     }
 
     pub fn media_page(&self, after: Option<MediaId>, limit: u32) -> Result<Vec<MediaRow>> {
-        let mut query = self.db.prepare_cached("SELECT m.id,m.current_revision,
+        self.read_media_page(None, after, limit)
+    }
+
+    pub fn source_media_page(
+        &self,
+        source: &SourceId,
+        after: Option<MediaId>,
+        limit: u32,
+    ) -> Result<Vec<MediaRow>> {
+        self.read_media_page(Some(source), after, limit)
+    }
+
+    fn read_media_page(
+        &self,
+        source: Option<&SourceId>,
+        after: Option<MediaId>,
+        limit: u32,
+    ) -> Result<Vec<MediaRow>> {
+        let keyset = if source.is_some() {
+            "WHERE l.source_id=?4 AND l.media_id>?1 AND m.current_revision IS NOT NULL ORDER BY l.media_id LIMIT ?2"
+        } else {
+            "WHERE l.media_id>?1 AND ?4 IS NULL ORDER BY l.media_id LIMIT ?2"
+        };
+        let sql = format!("SELECT m.id,m.current_revision,
             (s.available=1 AND l.verified=1 AND l.missing=0 AND l.issue IS NULL AND f.revision_id IS NOT NULL), l.pending,
             EXISTS(SELECT 1 FROM cache WHERE revision_id=m.current_revision AND version=?3),
             coalesce(CASE WHEN l.verified=1 THEN r.decoded_format END,l.format),l.issue,
             CASE WHEN l.verified=1 THEN r.capture_details END,l.mtime
             FROM media m JOIN locations l ON l.media_id=m.id JOIN sources s ON s.id=l.source_id
             LEFT JOIN revisions r ON r.id=m.current_revision
-            LEFT JOIN features f ON f.revision_id=m.current_revision AND f.version=?3 WHERE m.id>?1 ORDER BY m.id LIMIT ?2")?;
+            LEFT JOIN features f ON f.revision_id=m.current_revision AND f.version=?3 {keyset}");
+        let mut query = self.db.prepare_cached(&sql)?;
         let rows = query.query_map(
-            params![after.map_or(0, |id| id.0), limit.min(PAGE), version_key()],
+            params![
+                after.map_or(0, |id| id.0),
+                limit.min(PAGE),
+                version_key(),
+                source.map(|source| &source.0)
+            ],
             |r| {
                 Ok((
                     r.get(0)?,
@@ -1287,7 +1316,7 @@ impl Catalog {
         let mut query = self.db.prepare_cached("SELECT m.id,r.id,(s.available=1 AND l.verified=1 AND l.missing=0 AND l.issue IS NULL AND f.revision_id IS NOT NULL),
             g.byte_length,g.sha256,g.byte_variant,r.capture,f.data FROM media m JOIN locations l ON l.media_id=m.id
             JOIN sources s ON s.id=l.source_id JOIN revisions r ON r.id=m.current_revision JOIN content_groups g ON g.id=r.group_id
-            LEFT JOIN features f ON f.revision_id=r.id AND f.version=?3 WHERE m.id>?1 ORDER BY m.id LIMIT ?2")?;
+            LEFT JOIN features f ON f.revision_id=r.id AND f.version=?3 WHERE l.media_id>?1 ORDER BY l.media_id LIMIT ?2")?;
         let rows = query.query_map(
             params![after.map_or(0, |id| id.0), limit.min(PAGE), version_key()],
             |r| {
@@ -1329,12 +1358,25 @@ impl Catalog {
     ) -> Result<Vec<(MediaId, RevisionId)>> {
         let mut query = self.db.prepare_cached(
             "SELECT m.id,m.current_revision FROM locations l JOIN media m ON m.id=l.media_id
-             WHERE l.source_id=?1 AND m.current_revision IS NOT NULL ORDER BY m.id LIMIT ?2",
+             WHERE l.source_id=?1 AND l.media_id IS NOT NULL AND m.current_revision IS NOT NULL ORDER BY l.media_id LIMIT ?2",
         )?;
         let rows = query.query_map(params![source.0, limit.min(513)], |row| {
             Ok((MediaId(row.get(0)?), RevisionId(row.get(1)?)))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Resolve one scoped current revision without materializing the source's other keys.
+    pub fn source_revision(&self, source: &SourceId, media: MediaId) -> Result<Option<RevisionId>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT m.current_revision FROM locations l JOIN media m ON m.id=l.media_id
+             WHERE l.source_id=?1 AND l.media_id=?2 AND m.current_revision IS NOT NULL",
+                params![source.0, media.0],
+                |row| row.get::<_, i64>(0).map(RevisionId),
+            )
+            .optional()?)
     }
 
     pub fn thumbnail(&mut self, revision: RevisionId) -> Result<Option<Vec<u8>>> {
@@ -1466,7 +1508,7 @@ impl Catalog {
             &path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        if !matches!(schema(&source)?, (APPLICATION_ID, 1 | VERSION)) {
+        if !matches!(schema(&source)?, (APPLICATION_ID, 1..=VERSION)) {
             return Err(CatalogError::Corrupt);
         }
         storage::checked(&source)?;
@@ -1495,9 +1537,13 @@ fn schema(db: &Connection) -> Result<(i64, i64)> {
 }
 
 fn migrate_catalog(db: &mut Connection) -> Result<()> {
-    if schema(db)? == (APPLICATION_ID, 1) {
+    let (app_id, version) = schema(db)?;
+    if app_id == APPLICATION_ID && version < VERSION {
         let tx = db.transaction()?;
-        tx.execute_batch(include_str!("catalog_v2.sql"))?;
+        if version == 1 {
+            tx.execute_batch(include_str!("catalog_v2.sql"))?;
+        }
+        tx.execute_batch(include_str!("catalog_v3.sql"))?;
         tx.commit()?;
     }
     Ok(())

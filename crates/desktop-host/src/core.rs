@@ -70,7 +70,7 @@ struct CandidatePageArgs {
     filter: CandidateFilter,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum CandidateFilter {
     All,
@@ -159,6 +159,8 @@ struct EditArgs {
 
 impl Core {
     pub fn open(namespace: &str) -> Result<Self> {
+        #[cfg(feature = "catalog-scale-test")]
+        crate::catalog_scale::check_namespace(namespace)?;
         let mut catalog = Catalog::open_desktop_sandbox(namespace)?;
         let workspace = Arc::new(SyntheticWorkspace::open(namespace)?);
         let scope = catalog.project_transaction(|tx| -> Result<Option<demo::Scope>> {
@@ -173,6 +175,9 @@ impl Core {
                 .map(|scope| Ok(serde_json::from_slice(&scope)?))
                 .transpose()
         })?;
+        #[cfg(feature = "catalog-scale-test")]
+        crate::catalog_scale::check_scope(&mut catalog, &workspace, scope.as_ref())?;
+        #[cfg(not(feature = "catalog-scale-test"))]
         if let Some(scope) = &scope {
             catalog.bind_synthetic_source(
                 &SourceId(scope.source.clone()),
@@ -299,14 +304,6 @@ impl Core {
         Ok(rows)
     }
 
-    fn scoped_ids(&self) -> Result<BTreeMap<MediaId, RevisionId>> {
-        Ok(self
-            .scoped_members()?
-            .into_iter()
-            .map(|(id, (revision, _))| (id, revision))
-            .collect())
-    }
-
     fn scoped_members(&self) -> Result<BTreeMap<MediaId, (RevisionId, SourceId)>> {
         let mut members: BTreeMap<_, _> = self
             .entries()?
@@ -343,30 +340,28 @@ impl Core {
         Ok(self.enrollment.confirm_analysis(&self.catalog, id)?)
     }
 
-    fn media_rows(&self) -> Result<Vec<MediaRow>> {
-        if self.scope.is_none() {
-            return Ok(Vec::new());
+    fn read_sources(&self) -> Vec<SourceId> {
+        let mut sources = Vec::with_capacity(2);
+        if let Some(scope) = &self.scope {
+            sources.push(SourceId(scope.source.clone()));
+            sources.extend(self.enrollment.source().cloned());
         }
-        let ids = self.scoped_ids()?;
-        ids.keys()
-            .filter_map(
-                |id| match self.catalog.media_page(Some(MediaId(id.0 - 1)), 1) {
-                    Ok(mut rows) => rows
-                        .pop()
-                        .filter(|row| {
-                            row.media_id == *id && row.revision_id == ids.get(id).copied()
-                        })
-                        .map(Ok),
-                    Err(error) => Some(Err(error.into())),
-                },
-            )
-            .collect()
+        sources
+    }
+
+    fn media_rows(&self, after: Option<MediaId>, limit: u32) -> Result<Vec<MediaRow>> {
+        let mut rows = Vec::new();
+        for source in self.read_sources() {
+            rows.extend(self.catalog.source_media_page(&source, after, limit)?);
+        }
+        rows.sort_unstable_by_key(|row| row.media_id);
+        rows.truncate(limit as usize);
+        Ok(rows)
     }
 
     fn candidate_page(&mut self, args: CandidatePageArgs) -> Result<Value> {
         self.require_project(args.project_id)?;
-        let source = self.source()?.source.clone();
-        let external = self.enrollment.source().map(|source| source.0.clone());
+        let sources = self.read_sources();
         let selected = match args.filter {
             CandidateFilter::All => None,
             CandidateFilter::Selected => Some(true),
@@ -374,20 +369,34 @@ impl Core {
         };
         let identities = self.catalog.project_transaction(|tx| -> Result<Vec<_>> {
             projects::plan_header(tx, args.project_id, args.selection_revision)?;
-            // Compare logical asset keys against every saved slot before LIMIT.
-            let mut query = tx.prepare(
+            // Seek adopted keys in the saved plan. The other filters seek each
+            // admitted source by media ID, then merge only the bounded pages.
+            let sql = if selected == Some(true) {
+                "SELECT m.id,m.current_revision,s.position FROM project_slots s
+                 JOIN media m ON m.id=s.selected_media_id AND m.current_revision=s.selected_revision_id
+                 JOIN locations l ON l.media_id=m.id
+                 WHERE s.project_id=?1 AND s.revision=?2 AND l.source_id=?3 AND s.selected_media_id>?4
+                    AND ?5=1 ORDER BY s.selected_media_id LIMIT ?6"
+            } else {
                 "SELECT m.id,m.current_revision,s.position
                  FROM locations l JOIN media m ON m.id=l.media_id
                  LEFT JOIN project_slots s ON s.project_id=?1 AND s.revision=?2
                     AND s.selected_media_id=l.media_id AND s.selected_revision_id=m.current_revision
-                 WHERE l.source_id IN (?3,?7) AND l.media_id>?4 AND (?5 IS NULL OR (s.position IS NOT NULL)=?5)
-                 ORDER BY l.media_id LIMIT ?6",
-            )?;
-            let rows = query.query_map(params![
-                args.project_id.0, args.selection_revision.0, source,
-                args.after.unwrap_or(0), selected, args.limit + 1, external,
-            ], |row| Ok((row.get::<_,i64>(0)?, row.get::<_,Option<i64>>(1)?, row.get::<_,Option<u32>>(2)?)))?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
+                 WHERE l.source_id=?3 AND l.media_id>?4 AND (?5 IS NULL OR (s.position IS NOT NULL)=?5)
+                 ORDER BY l.media_id LIMIT ?6"
+            };
+            let mut query = tx.prepare_cached(sql)?;
+            let mut identities = Vec::new();
+            for source in sources {
+                let rows = query.query_map(params![
+                    args.project_id.0, args.selection_revision.0, source.0,
+                    args.after.unwrap_or(0), selected, args.limit + 1,
+                ], |row| Ok((row.get::<_,i64>(0)?, row.get::<_,Option<i64>>(1)?, row.get::<_,Option<u32>>(2)?)))?;
+                identities.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+            }
+            identities.sort_unstable_by_key(|entry| entry.0);
+            identities.truncate((args.limit + 1) as usize);
+            Ok(identities)
         })?;
         let mut rows = Vec::with_capacity(identities.len());
         for (id, revision, slot) in identities {
@@ -431,7 +440,14 @@ impl Core {
 
     fn thumbnail(&mut self, key: AssetKey) -> Result<Value> {
         let media = MediaId(key.media_id);
-        let Some((revision, source)) = self.scoped_members()?.remove(&media) else {
+        let mut member = None;
+        for source in self.read_sources() {
+            if let Some(revision) = self.catalog.source_revision(&source, media)? {
+                member = Some((revision, source));
+                break;
+            }
+        }
+        let Some((revision, source)) = member else {
             return Err(Fault::new("selection_asset_missing"));
         };
         if revision.0 != key.revision_id {
@@ -548,9 +564,8 @@ impl Core {
             "catalog_page" => {
                 let args: PageArgs<i64> = request.decode()?;
                 let rows = self
-                    .media_rows()?
+                    .media_rows(args.after.map(MediaId), args.limit + 1)?
                     .into_iter()
-                    .filter(|row| args.after.is_none_or(|after| row.media_id.0 > after))
                     .map(CatalogRow::from)
                     .collect();
                 Ok(page(rows, args.limit, |row| row.media_id))
@@ -723,7 +738,7 @@ pub fn project_content(evidence: ExactContent) -> ContentEvidence {
     }
 }
 
-fn selection_item(row: SelectionRow) -> CatalogItem {
+pub(crate) fn selection_item(row: SelectionRow) -> CatalogItem {
     let convert_features = |features: FeatureRow| FeatureRecord {
         normalization_version: features.normalization_version,
         image_hash_version: features.image_hash_version,
@@ -767,3 +782,7 @@ fn png_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
     }
     Ok((width, height))
 }
+
+#[cfg(test)]
+#[path = "core_paging_tests.rs"]
+mod paging_tests;

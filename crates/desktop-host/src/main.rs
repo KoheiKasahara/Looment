@@ -1,5 +1,7 @@
 #![cfg(target_os = "windows")]
 
+#[cfg(feature = "catalog-scale-test")]
+mod catalog_scale;
 mod core;
 mod demo;
 mod jobs;
@@ -11,9 +13,10 @@ use windows_sys::Win32::System::Diagnostics::Debug::{
     GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX,
 };
 
+const DEFAULT_NAMESPACE: &str = "96e8fa1d-453a-4edc-a543-a862d1bf6248";
 const NAMESPACE: &str = match option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE") {
     Some(value) => value,
-    None => "96e8fa1d-453a-4edc-a543-a862d1bf6248",
+    None => DEFAULT_NAMESPACE,
 };
 
 fn main() -> std::process::ExitCode {
