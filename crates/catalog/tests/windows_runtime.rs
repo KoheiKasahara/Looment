@@ -3,6 +3,7 @@
 use momentia_catalog::*;
 use sha2::{Digest, Sha256};
 use std::fs::{self, FileTimes, OpenOptions};
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -317,5 +318,148 @@ fn foreign_database_is_rejected_without_wal_conversion() -> Test {
     ));
     assert_eq!(fs::read(&path)?, before);
     assert!(!directory.join("momentia-catalog.sqlite-wal").exists());
+    Ok(())
+}
+
+#[test]
+fn unsupported_and_skipped_media_are_paged_without_repeated_decode() -> Test {
+    let (_, folder, mut catalog, worker) = setup()?;
+    let good = folder.join("valid.jpg");
+    fs::write(&good, JPEG)?;
+    fs::write(
+        folder.join("truncated.JPG"),
+        [0xff, 0xd8, 0xff, 0xe1, 0, 16, b'E'],
+    )?;
+    let heic = folder.join("phone.HEIC");
+    let video = folder.join("clip.MOV");
+    let oversized = folder.join("over-limit.jpeg");
+    fs::write(&heic, b"\0\0\0\x18ftypheic\0\0\0\0heicmif1")?;
+    fs::write(&video, b"\0\0\0\x18ftypqt  \0\0\0\0qt  isom")?;
+    fs::File::create(&oversized)?.set_len(100 * 1024 * 1024 + 1)?;
+    // Attribute-only discovery still works. Any attempt to open these three
+    // files for data reading would fail, so success proves the no-read route.
+    let held = [&heic, &video, &oversized]
+        .into_iter()
+        .map(|path| OpenOptions::new().read(true).share_mode(0).open(path))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let source = catalog.register_source(&worker, SourceKind::NativeLocal, &folder)?;
+    let indexed = scan(&mut catalog, &worker, &source, false)?;
+    assert_eq!(
+        (indexed.state, indexed.observed, indexed.changed),
+        (JobState::Succeeded, 5, 5)
+    );
+    assert_eq!(
+        (
+            catalog.sources_page(None, 10)?[0].pending,
+            catalog.sources_page(None, 10)?[0].unsupported
+        ),
+        (3, Some(2))
+    );
+    let analyzed = analyze(&mut catalog, &worker, &source)?;
+    assert_eq!(
+        (analyzed.state, analyzed.processed),
+        (JobState::Succeeded, 3)
+    );
+    let first_page = catalog.source_entries_page(&source, None, 2)?;
+    let next_page =
+        catalog.source_entries_page(&source, Some(first_page.last().unwrap().location_id), 20)?;
+    assert_eq!((first_page.len(), next_page.len()), (2, 3));
+    let rows: Vec<_> = first_page.into_iter().chain(next_page).collect();
+    for format in [MediaFormat::Heic, MediaFormat::Video] {
+        let row = rows.iter().find(|row| row.format == format).unwrap();
+        assert_eq!(
+            (row.status, row.reason, row.media_id, row.revision_id),
+            (
+                EntryStatus::Unsupported,
+                Some(MediaIssue::UnsupportedFormat),
+                None,
+                None
+            )
+        );
+    }
+    let malformed = rows
+        .iter()
+        .find(|row| row.reason == Some(MediaIssue::Malformed))
+        .unwrap();
+    assert_eq!(malformed.status, EntryStatus::Skipped);
+    let limit = rows
+        .iter()
+        .find(|row| row.reason == Some(MediaIssue::EncodedLimit))
+        .unwrap();
+    assert_eq!(
+        (limit.status, limit.media_id, limit.revision_id),
+        (EntryStatus::Skipped, None, None)
+    );
+    let ready = rows
+        .iter()
+        .find(|row| row.status == EntryStatus::Ready)
+        .unwrap();
+    assert_eq!(ready.capture.provenance, CaptureProvenance::FileMtime);
+    assert_eq!(
+        ready.capture.source_mtime_100ns,
+        Some(fs::metadata(&good)?.last_write_time())
+    );
+    assert!(
+        catalog
+            .selection_page(None, 100)?
+            .into_iter()
+            .find(|row| row.available)
+            .unwrap()
+            .capture
+            .is_none()
+    );
+    let counts = &catalog.sources_page(None, 10)?[0];
+    assert_eq!(
+        (
+            counts.observed,
+            counts.pending,
+            counts.unsupported,
+            counts.skipped
+        ),
+        (5, 0, Some(2), Some(2))
+    );
+    assert_eq!(scan(&mut catalog, &worker, &source, false)?.changed, 0);
+    assert_eq!(analyze(&mut catalog, &worker, &source)?.processed, 0);
+    drop(held);
+    fs::remove_file(oversized)?;
+    Ok(())
+}
+
+#[test]
+fn digitized_exif_is_visible_without_becoming_trusted_capture() -> Test {
+    let (_, folder, mut catalog, worker) = setup()?;
+    // Little-endian TIFF with one ExifIFD pointer and one ASCII DateTimeDigitized tag.
+    let mut exif = b"Exif\0\0II\x2a\0\x08\0\0\0".to_vec();
+    exif.extend_from_slice(&[1, 0, 0x69, 0x87, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0]);
+    exif.extend_from_slice(&[1, 0, 0x04, 0x90, 2, 0, 20, 0, 0, 0, 44, 0, 0, 0, 0, 0, 0, 0]);
+    exif.extend_from_slice(b"2004:06:03 04:05:06\0");
+    let mut tagged = Vec::from(&JPEG[..2]);
+    tagged.extend_from_slice(&[0xff, 0xe1]);
+    tagged.extend_from_slice(&((exif.len() as u16) + 2).to_be_bytes());
+    tagged.extend_from_slice(&exif);
+    tagged.extend_from_slice(&JPEG[2..]);
+    let source_file = folder.join("digitized.jpg");
+    fs::write(&source_file, tagged)?;
+    let source = catalog.register_source(&worker, SourceKind::NativeLocal, &folder)?;
+    scan(&mut catalog, &worker, &source, false)?;
+    assert_eq!(analyze(&mut catalog, &worker, &source)?.processed, 1);
+    let entry = &catalog.source_entries_page(&source, None, 1)?[0];
+    assert_eq!(entry.status, EntryStatus::Ready);
+    assert_eq!(
+        entry.capture,
+        CaptureMetadata {
+            provenance: CaptureProvenance::DigitizedExif,
+            wall_time: Some(TrustedCapture {
+                year: 2004,
+                month: 6,
+                day: 3,
+                millis: 14_706_000,
+                offset_minutes: None
+            }),
+            offset_status: Some(CaptureOffsetStatus::Missing),
+            source_mtime_100ns: Some(fs::metadata(&source_file)?.last_write_time())
+        }
+    );
+    assert!(catalog.selection_page(None, 1)?[0].capture.is_none());
     Ok(())
 }

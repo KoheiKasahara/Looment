@@ -11,6 +11,10 @@
 - 新しい location は確認済みの本文SHA-256を受け取ってから公開する。確認済みのコピーはそれぞれ自分の `MediaId`・改訂を持つ。長さ＋SHA-256で一致候補を引き、参照可能な代表画像と実byteが等しい場合に同じ完全一致groupにする。代表を確認できなければ独立した `byte_variant` とする。単一で曖昧さのない改名は元のfile ID、サイズ、mtime、SHA-256を照合して `MediaId` を継続する。
 - メタデータに変化のない通常走査では画像本文を開かない。明示検証の `verify_all` は同じmtimeとサイズの置換も読み直す。内容が変われば新しい改訂を発行し、以前の改訂と他のコピーを残す。SQLiteトリガーでも既存改訂の変更・削除を拒否する。
 
+HEIC/HEIF、動画、その他の既知の未対応形式は拡張子とファイル属性だけで一覧に含める。本文の読み込み、SHA-256取得、素材IDや改訂の発行を行わない。破損や符号化サイズ・画素数・画像worker予算の上限などの解析スキップは固定の理由コードを保持し、メタデータに変化のない再走査で再試行しない。保留中のプロバイダーの未対応・スキップ件数は不明として返す。
+
+撮影時刻の由来は `original_exif`、`digitized_exif`、`modified_exif`、`file_mtime` または `unknown`。EXIFの壁時計時刻とoffset状態、元ファイルの更新時刻を保持する。既定の選別が使用できる日時は、#4 と同じく信頼済みの EXIF 撮影日時に限る。[選別PoC](poc-selection.md)
+
 ## 保存元の扱い
 
 `DriveMirror`、`DriveStream`、`UnverifiedProvider` は登録時から判定保留として記録し、それぞれの準備案内を返す。列挙、属性取得、本文の読み込みをしない。登録済みのプロバイダー範囲をローカルとして登録し直す要求も、既知パスの比較で拒否する。ネイティブ走査は直接マウントされたローカルNTFSを明示選択したルートに限る。Windowsの属性で把握できない任意の同期プロバイダーを自動識別する機能は提供していない。[Google Drive のミラーとストリーミング](https://support.google.com/drive/answer/13401938)・[Driveのオフライン準備](https://support.google.com/drive/answer/2375012)
@@ -33,7 +37,7 @@
 | 開始 | `Catalog::open`、`MediaWorker::installed`。生成デモは `Catalog::open_synthetic_sandbox` で隔離 |
 | 保存元 | `register_source`、`rebind_source`、`sources_page`、`prepare_local_copy`、`register_confirmed_copy` |
 | 実行 | `queue_scan`、`queue_analysis`、`run_next`、`progress_reader`、`cancel_queued` |
-| 一覧・描画 | `media_page`、`selection_page`、`thumbnail(RevisionId)`、`begin_cache_lease`、`pin_thumbnail`、`release_cache_lease` |
+| 一覧・描画 | `media_page`、`source_entries_page`、`selection_page`、`thumbnail(RevisionId)`、`begin_cache_lease`、`pin_thumbnail`、`release_cache_lease` |
 | プロジェクト | `project_transaction`。信頼済みRustの `project_*` スキーマで同じwriterを使う |
 | 出力 | `approve_render_source` で現在の選択キー・完全一致証拠とlive rootを照合。`protected_roots_page` で出力先除外を得る。未確認プロバイダーのルートは文字列範囲としてのみ扱う |
 
@@ -42,6 +46,8 @@
 ## 確認範囲
 
 Windows 11 Home x64（26300.9974）、内蔵NVMe NTFSで合成素材のみを使用。実子workerでJPEGの索引、正常/明示再走査、親子重複、Unicode長パス、改名、mtime保持変更、同一byteの別コピー、PNGの取得、job期限/取消、停止状態の復旧、バックアップ復元、限定取込を確認した。キャッシュ上限を小さくした試験でpinとLRUの順序を確認した。P0-Eの復旧試験を共有処理に対して再実行した。
+
+未対応の合成HEICとMOV、および符号化サイズ超過の合成JPEGは、本文を開くと共有違反になる状態で走査した。未対応2件、解析スキップ2件、利用可能1件を正しくページ取得し、変更なし再走査では追加解析0件だった。合成 `DateTimeDigitized` と元ファイルmtimeは表示用に保持され、選別用の信頼済み日時には入らなかった。
 
 外付けHDDの途中抜去、実際のDriveプロバイダー、製品UIと子workerを合わせたメモリ、製品パッケージでの配布検証は残る。物理5万枚や真のcold cacheの計測はこの変更で繰り返していない。[P0-Eの既存証跡](poc-catalog.md)
 

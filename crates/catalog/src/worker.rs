@@ -1,7 +1,11 @@
-use crate::model::{CatalogError as Error, FeatureRow, Result, TrustedCapture};
+use crate::model::{
+    CaptureMetadata, CaptureOffsetStatus, CaptureProvenance, CatalogError as Error, FeatureRow,
+    MediaFormat, MediaIssue, Result, TrustedCapture,
+};
 use crate::windows::{self, Guard, Identity, Root, WalkItem, blocked, path_bytes, stored_path};
 use momentia_image_poc::{
-    HASH_VERSION, MAX_ENCODED_BYTES, NORMALIZATION_VERSION, WORKER_BUDGET_BYTES, WorkerBudget,
+    CaptureTime, ExifSource, Format, HASH_VERSION, MAX_ENCODED_BYTES, NORMALIZATION_VERSION,
+    OffsetStatus, Skip, WORKER_BUDGET_BYTES, WorkerBudget,
 };
 use momentia_selection_poc::{Capture, FEATURE_VERSION, Features};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -40,6 +44,7 @@ pub(crate) struct Observation {
     pub identity: Identity,
     pub bytes: i64,
     pub mtime: i64,
+    pub format: MediaFormat,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -54,6 +59,9 @@ pub(crate) enum Request {
 pub(crate) struct Analysis {
     pub digest: [u8; 32],
     pub capture: Option<TrustedCapture>,
+    pub capture_details: CaptureMetadata,
+    pub format: Option<MediaFormat>,
+    pub issue: Option<MediaIssue>,
     pub features: Option<FeatureRow>,
     pub thumbnail_bytes: u64,
 }
@@ -301,9 +309,10 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
             let root = open_root(&source)?;
             if let Some(relative) = &source.only_file {
                 let name = relative_file(relative)?;
-                if !windows::is_candidate(&name) || name.components().count() != 1 {
+                if name.components().count() != 1 {
                     return Err(Error::IneligibleSource);
                 }
+                let format = MediaFormat::for_path(&name).ok_or(Error::IneligibleSource)?;
                 let path = root.path.join(&name);
                 if blocked(
                     fs::symlink_metadata(&path)
@@ -316,27 +325,36 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
                 if file.id[..8] != source.identity[..8] {
                     return Err(Error::Unavailable);
                 }
-                send(&Response::Seen(observe(relative.clone(), &file)?))?;
+                send(&Response::Seen(observe(relative.clone(), format, &file)?))?;
                 let _revalidated = open_root(&source)?;
                 return Ok(());
             }
             let mut next_progress = Instant::now();
-            windows::walk(&root, |event| -> Result<()> {
-                match event {
-                    WalkItem::Checkpoint(_) if Instant::now() >= next_progress => {
-                        send(&Response::Progress)?;
-                        next_progress = Instant::now() + Duration::from_secs(1);
+            windows::walk_with(
+                &root,
+                |path| MediaFormat::for_path(path).is_some(),
+                |event| -> Result<()> {
+                    match event {
+                        WalkItem::Checkpoint(_) if Instant::now() >= next_progress => {
+                            send(&Response::Progress)?;
+                            next_progress = Instant::now() + Duration::from_secs(1);
+                        }
+                        WalkItem::File {
+                            relative, guard, ..
+                        } => {
+                            let format = MediaFormat::for_path(relative).ok_or(Error::Corrupt)?;
+                            send(&Response::Seen(observe(
+                                path_bytes(relative),
+                                format,
+                                guard,
+                            )?))?;
+                        }
+                        WalkItem::Blocked => send(&Response::Blocked)?,
+                        WalkItem::Checkpoint(_) => (),
                     }
-                    WalkItem::File {
-                        relative, guard, ..
-                    } => {
-                        send(&Response::Seen(observe(path_bytes(relative), guard)?))?;
-                    }
-                    WalkItem::Blocked => send(&Response::Blocked)?,
-                    WalkItem::Checkpoint(_) => (),
-                }
-                Ok(())
-            })
+                    Ok(())
+                },
+            )
             .map_err(|error| {
                 if matches!(error, Error::Storage(_)) {
                     Error::Unavailable
@@ -347,12 +365,15 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
             let _revalidated = open_root(&source)?;
         }
         Request::Analyze(source, item) => {
-            let _workspace = verify_work_directory()?;
-            let (_parent, mut source) = open_observation(&source, &item)?;
+            if !item.format.supports_analysis() {
+                return Err(Error::IneligibleSource);
+            }
             let byte_size = u64::try_from(item.bytes).map_err(|_| Error::Unavailable)?;
             if byte_size > MAX_ENCODED_BYTES {
                 return Err(Error::IneligibleSource);
             }
+            let _workspace = verify_work_directory()?;
+            let (_parent, mut source) = open_observation(&source, &item)?;
             let mut snapshot = OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -378,7 +399,7 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
             snapshot.sync_all()?;
             drop(snapshot);
             let digest = sha.finalize().into();
-            send(&Response::Analyzed(analyze_snapshot(digest)?))?;
+            send(&Response::Analyzed(analyze_snapshot(digest, item.mtime)?))?;
         }
         Request::Compare(source, item) => {
             let _workspace = verify_work_directory()?;
@@ -428,30 +449,36 @@ fn verify_work_directory() -> Result<Root> {
     Ok(root)
 }
 
-fn observe(relative: Vec<u8>, guard: &Guard) -> Result<Observation> {
+fn observe(relative: Vec<u8>, format: MediaFormat, guard: &Guard) -> Result<Observation> {
     let metadata = guard.file.metadata()?;
     Ok(Observation {
         relative,
         identity: guard.id,
         bytes: i64::try_from(metadata.len()).map_err(|_| Error::Unavailable)?,
         mtime: i64::try_from(metadata.last_write_time()).map_err(|_| Error::Unavailable)?,
+        format,
     })
 }
 
-fn analyze_snapshot(digest: [u8; 32]) -> Result<Analysis> {
+fn analyze_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
     let budget = WorkerBudget::default();
-    let Ok(analysis) = momentia_image_poc::analyze(Path::new(SNAPSHOT), &budget) else {
-        return Ok(Analysis {
-            digest,
-            capture: None,
-            features: None,
-            thumbnail_bytes: 0,
-        });
+    let analysis = match momentia_image_poc::analyze(Path::new(SNAPSHOT), &budget) {
+        Ok(analysis) => analysis,
+        Err(reason) => {
+            return Ok(Analysis {
+                digest,
+                capture: None,
+                capture_details: CaptureMetadata::from_mtime(source_mtime),
+                format: None,
+                issue: Some(skip_reason(reason)),
+                features: None,
+                thumbnail_bytes: 0,
+            });
+        }
     };
     if analysis.sha256 != digest {
         return Err(Error::Corrupt);
     }
-    let selection = Features::from_analysis(&analysis, false).map_err(|_| Error::WorkerFailed)?;
     let capture = Capture::from_analysis(&analysis).time().map(|time| {
         let (year, month, day) = time.day().ymd();
         TrustedCapture {
@@ -462,10 +489,26 @@ fn analyze_snapshot(digest: [u8; 32]) -> Result<Analysis> {
             offset_minutes: time.offset_minutes(),
         }
     });
+    let capture_details = capture_metadata(&analysis.capture, source_mtime);
+    let format = Some(match analysis.format {
+        Format::Jpeg => MediaFormat::Jpeg,
+        Format::Png => MediaFormat::Png,
+    });
     let thumbnail_bytes = analysis.thumbnail_png().len() as u64;
-    if thumbnail_bytes == 0 || thumbnail_bytes > MAX_THUMBNAIL {
-        return Err(Error::Corrupt);
-    }
+    let selection = match Features::from_analysis(&analysis, false) {
+        Ok(selection) if thumbnail_bytes != 0 && thumbnail_bytes <= MAX_THUMBNAIL => selection,
+        _ => {
+            return Ok(Analysis {
+                digest,
+                capture,
+                capture_details,
+                format,
+                issue: Some(MediaIssue::ThumbnailFailed),
+                features: None,
+                thumbnail_bytes: 0,
+            });
+        }
+    };
     let mut thumbnail = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -475,6 +518,9 @@ fn analyze_snapshot(digest: [u8; 32]) -> Result<Analysis> {
     Ok(Analysis {
         digest,
         capture,
+        capture_details,
+        format,
+        issue: None,
         thumbnail_bytes,
         features: Some(FeatureRow {
             normalization_version: NORMALIZATION_VERSION.into(),
@@ -493,6 +539,63 @@ fn analyze_snapshot(digest: [u8; 32]) -> Result<Analysis> {
             edge_permille: selection.texture.edge_permille,
         }),
     })
+}
+
+fn capture_metadata(capture: &CaptureTime, source_mtime: i64) -> CaptureMetadata {
+    let mut metadata = CaptureMetadata::from_mtime(source_mtime);
+    if let CaptureTime::Exif {
+        source,
+        wall_time,
+        offset_status,
+    } = capture
+    {
+        metadata.provenance = match source {
+            ExifSource::Original => CaptureProvenance::OriginalExif,
+            ExifSource::Digitized => CaptureProvenance::DigitizedExif,
+            ExifSource::Modified => CaptureProvenance::ModifiedExif,
+        };
+        metadata.offset_status = Some(match offset_status {
+            OffsetStatus::Missing => CaptureOffsetStatus::Missing,
+            OffsetStatus::Valid => CaptureOffsetStatus::Valid,
+            OffsetStatus::Invalid => CaptureOffsetStatus::Invalid,
+        });
+        metadata.wall_time = Some(TrustedCapture {
+            year: wall_time.year,
+            month: wall_time.month,
+            day: wall_time.day,
+            millis: (3600 * u32::from(wall_time.hour)
+                + 60 * u32::from(wall_time.minute)
+                + u32::from(wall_time.second))
+                * 1000
+                + wall_time.nanosecond.unwrap_or(0) / 1_000_000,
+            offset_minutes: if *offset_status == OffsetStatus::Valid {
+                wall_time.offset
+            } else {
+                None
+            },
+        });
+    }
+    metadata
+}
+
+fn skip_reason(reason: Skip) -> MediaIssue {
+    match reason {
+        Skip::ReadFailed => MediaIssue::ReadFailed,
+        Skip::UnsafeSource => MediaIssue::UnsafeSource,
+        Skip::SourceChanged => MediaIssue::SourceChanged,
+        Skip::EncodedLimit => MediaIssue::EncodedLimit,
+        Skip::PixelLimit => MediaIssue::PixelLimit,
+        Skip::MetadataLimit => MediaIssue::MetadataLimit,
+        Skip::UnsupportedFormat => MediaIssue::UnsupportedFormat,
+        Skip::UnsupportedBitDepth => MediaIssue::UnsupportedBitDepth,
+        Skip::UnsupportedColor => MediaIssue::UnsupportedColor,
+        Skip::Malformed => MediaIssue::Malformed,
+        Skip::WorkerBudget => MediaIssue::WorkerBudget,
+        Skip::WorkerBusy => MediaIssue::WorkerBusy,
+        Skip::DecoderPanic => MediaIssue::DecoderPanic,
+        Skip::ThumbnailFailed => MediaIssue::ThumbnailFailed,
+        Skip::InventoryFailed => MediaIssue::InventoryFailed,
+    }
 }
 
 fn open_root(source: &SourceRef) -> Result<Root> {

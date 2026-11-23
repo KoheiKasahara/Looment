@@ -227,7 +227,7 @@ impl Catalog {
         provider: &SourceId,
         file: &Path,
     ) -> Result<SourceId> {
-        if self.source_ref(provider)?.is_some() || !windows::is_candidate(file) {
+        if self.source_ref(provider)?.is_some() || MediaFormat::for_path(file).is_none() {
             return Err(CatalogError::InvalidRequest);
         }
         let parent = file.parent().ok_or(CatalogError::InvalidRequest)?;
@@ -374,7 +374,9 @@ impl Catalog {
         let mut query = self.db.prepare_cached(
             "SELECT s.id,s.kind,s.available,
              (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0),
-             (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.pending=1)
+             (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.pending=1),
+             (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.format NOT IN ('jpeg','png')),
+             (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.format IN ('jpeg','png') AND l.issue IS NOT NULL)
              FROM sources s WHERE s.id>?1 ORDER BY s.id LIMIT ?2",
         )?;
         let records = query.query_map(
@@ -386,12 +388,15 @@ impl Catalog {
                     r.get::<_, bool>(2)?,
                     r.get::<_, i64>(3)?,
                     r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
                 ))
             },
         )?;
         records
             .map(|record| {
-                let (id, kind, available, observed, pending) = record?;
+                let (id, kind, available, observed, pending, unsupported, skipped) = record?;
+                let native = kind == 0;
                 let (kind, guidance) = match kind {
                     0 => (
                         SourceKind::NativeLocal,
@@ -422,6 +427,8 @@ impl Catalog {
                     guidance,
                     observed: observed as u64,
                     pending: pending as u64,
+                    unsupported: native.then_some(unsupported as u64),
+                    skipped: native.then_some(skipped as u64),
                 })
             })
             .collect()
@@ -658,8 +665,8 @@ impl Catalog {
             if item.observation.bytes as u64 > MAX_ENCODED_BYTES {
                 let transaction = self.db.transaction()?;
                 transaction.execute(
-                    "UPDATE locations SET pending=0,verified=0 WHERE id=?1",
-                    [item.id],
+                    "UPDATE locations SET pending=0,verified=0,issue=?2 WHERE id=?1",
+                    params![item.id, MediaIssue::EncodedLimit.code()],
                 )?;
                 transaction
                     .execute("UPDATE jobs SET processed=processed+1 WHERE id=?1", [job.0])?;
@@ -729,7 +736,7 @@ impl Catalog {
         let row = self
             .db
             .query_row(
-                "SELECT id,media_id,relative,identity,byte_size,mtime FROM locations
+                "SELECT id,media_id,relative,identity,byte_size,mtime,format FROM locations
             WHERE source_id=?1 AND missing=0 AND pending=1 ORDER BY id LIMIT 1",
                 [&id.0],
                 |r| {
@@ -740,11 +747,12 @@ impl Catalog {
                         r.get::<_, Vec<u8>>(3)?,
                         r.get(4)?,
                         r.get(5)?,
+                        r.get::<_, String>(6)?,
                     ))
                 },
             )
             .optional()?;
-        row.map(|(id, media, relative, identity, bytes, mtime)| {
+        row.map(|(id, media, relative, identity, bytes, mtime, format)| {
             Ok(Pending {
                 id,
                 media: media.map(MediaId),
@@ -753,6 +761,7 @@ impl Catalog {
                     identity: identity.try_into().map_err(|_| CatalogError::Corrupt)?,
                     bytes,
                     mtime,
+                    format: MediaFormat::from_code(&format)?,
                 },
             })
         })
@@ -814,12 +823,13 @@ impl Catalog {
         })?;
         for group in groups {
             let group = group?;
-            let witness = self.db.query_row("SELECT s.root,s.identity,l.relative,l.identity,l.byte_size,l.mtime,s.only_file FROM revisions r
+            let witness = self.db.query_row("SELECT s.root,s.identity,l.relative,l.identity,l.byte_size,l.mtime,s.only_file,l.format FROM revisions r
                 JOIN media m ON m.current_revision=r.id JOIN locations l ON l.media_id=m.id JOIN sources s ON s.id=l.source_id
                 WHERE r.group_id=?1 AND s.available=1 AND l.missing=0 AND l.verified=1 AND l.id<>?2 LIMIT 1", params![group,item.id],
                 |r| Ok((r.get::<_, Vec<u8>>(0)?,r.get::<_, Vec<u8>>(1)?,r.get(2)?,r.get::<_, Vec<u8>>(3)?,
-                    r.get(4)?,r.get(5)?,r.get::<_, Option<Vec<u8>>>(6)?))).optional()?;
-            let Some((root, root_identity, relative, identity, bytes, mtime, only_file)) = witness
+                    r.get(4)?,r.get(5)?,r.get::<_, Option<Vec<u8>>>(6)?,r.get::<_,String>(7)?))).optional()?;
+            let Some((root, root_identity, relative, identity, bytes, mtime, only_file, format)) =
+                witness
             else {
                 continue;
             };
@@ -842,6 +852,7 @@ impl Catalog {
                 identity: identity.try_into().map_err(|_| CatalogError::Corrupt)?,
                 bytes,
                 mtime,
+                format: MediaFormat::from_code(&format)?,
             };
             let mut equal = None;
             match worker.run(
@@ -905,8 +916,11 @@ impl Catalog {
                 .map(|capture| serde_json::to_string(&capture))
                 .transpose()
                 .map_err(|_| CatalogError::Corrupt)?;
-            let revision = transaction.query_row("INSERT INTO revisions(media_id,group_id,capture,analysis_ok) VALUES (?1,?2,?3,?4) RETURNING id",
-                params![media.0,group,capture,result.features.is_some()], |r| r.get(0))?;
+            let details = serde_json::to_string(&result.capture_details)
+                .map_err(|_| CatalogError::Corrupt)?;
+            let revision = transaction.query_row("INSERT INTO revisions(media_id,group_id,capture,capture_details,decoded_format,analysis_ok)
+                VALUES (?1,?2,?3,?4,?5,?6) RETURNING id",
+                params![media.0,group,capture,details,result.format.map(MediaFormat::code),result.features.is_some()], |r| r.get(0))?;
             transaction.execute(
                 "UPDATE media SET current_revision=?2 WHERE id=?1",
                 params![media.0, revision],
@@ -920,8 +934,8 @@ impl Catalog {
             )?;
         }
         transaction.execute(
-            "UPDATE locations SET media_id=?2,pending=0,verified=1 WHERE id=?1",
-            params![item.id, media.0],
+            "UPDATE locations SET media_id=?2,pending=0,verified=1,issue=?3 WHERE id=?1",
+            params![item.id, media.0, result.issue.map(MediaIssue::code)],
         )?;
         if let Some(features) = &result.features {
             let encoded = serde_json::to_string(features).map_err(|_| CatalogError::Corrupt)?;
@@ -937,27 +951,116 @@ impl Catalog {
 
     pub fn media_page(&self, after: Option<MediaId>, limit: u32) -> Result<Vec<MediaRow>> {
         let mut query = self.db.prepare_cached("SELECT m.id,m.current_revision,
-            (s.available=1 AND l.verified=1 AND l.missing=0 AND f.revision_id IS NOT NULL), l.pending,
-            EXISTS(SELECT 1 FROM cache WHERE revision_id=m.current_revision AND version=?3)
+            (s.available=1 AND l.verified=1 AND l.missing=0 AND l.issue IS NULL AND f.revision_id IS NOT NULL), l.pending,
+            EXISTS(SELECT 1 FROM cache WHERE revision_id=m.current_revision AND version=?3),
+            coalesce(CASE WHEN l.verified=1 THEN r.decoded_format END,l.format),l.issue,
+            CASE WHEN l.verified=1 THEN r.capture_details END,l.mtime
             FROM media m JOIN locations l ON l.media_id=m.id JOIN sources s ON s.id=l.source_id
+            LEFT JOIN revisions r ON r.id=m.current_revision
             LEFT JOIN features f ON f.revision_id=m.current_revision AND f.version=?3 WHERE m.id>?1 ORDER BY m.id LIMIT ?2")?;
         let rows = query.query_map(
             params![after.map_or(0, |id| id.0), limit.min(PAGE), version_key()],
             |r| {
-                Ok(MediaRow {
-                    media_id: MediaId(r.get(0)?),
-                    revision_id: r.get::<_, Option<i64>>(1)?.map(RevisionId),
-                    available: r.get(2)?,
-                    pending_analysis: r.get(3)?,
-                    has_thumbnail: r.get(4)?,
-                })
+                Ok((
+                    r.get(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                ))
             },
         )?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        rows.map(|row| {
+            let (media, revision, available, pending, thumbnail, format, issue, details, mtime) =
+                row?;
+            Ok(MediaRow {
+                media_id: MediaId(media),
+                revision_id: revision.map(RevisionId),
+                available,
+                pending_analysis: pending,
+                has_thumbnail: thumbnail,
+                format: MediaFormat::from_code(&format)?,
+                reason: read_issue(issue.as_deref())?,
+                capture: read_capture(details, mtime)?,
+            })
+        })
+        .collect()
+    }
+
+    /// Metadata-only and skipped locations have no invented asset or revision key.
+    pub fn source_entries_page(
+        &self,
+        source: &SourceId,
+        after: Option<LocationId>,
+        limit: u32,
+    ) -> Result<Vec<SourceEntry>> {
+        let mut query = self.db.prepare_cached("SELECT l.id,l.media_id,m.current_revision,
+            coalesce(CASE WHEN l.verified=1 THEN r.decoded_format END,l.format),l.issue,l.missing,l.pending,
+            (s.available=1 AND l.verified=1 AND f.revision_id IS NOT NULL),
+            CASE WHEN l.verified=1 THEN r.capture_details END,l.mtime
+            FROM locations l JOIN sources s ON s.id=l.source_id LEFT JOIN media m ON m.id=l.media_id
+            LEFT JOIN revisions r ON r.id=m.current_revision LEFT JOIN features f ON f.revision_id=r.id AND f.version=?4
+            WHERE l.source_id=?1 AND l.id>?2 ORDER BY l.id LIMIT ?3")?;
+        let rows = query.query_map(
+            params![
+                source.0,
+                after.map_or(0, |id| id.0),
+                limit.min(PAGE),
+                version_key()
+            ],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, bool>(5)?,
+                    r.get::<_, bool>(6)?,
+                    r.get::<_, bool>(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                ))
+            },
+        )?;
+        rows.map(|row| {
+            let (id, media, revision, format, reason, missing, pending, ready, details, mtime) =
+                row?;
+            let format = MediaFormat::from_code(&format)?;
+            let reason = read_issue(reason.as_deref())?;
+            let status = if missing {
+                EntryStatus::Missing
+            } else if !format.supports_analysis() {
+                EntryStatus::Unsupported
+            } else if reason.is_some() {
+                EntryStatus::Skipped
+            } else if pending {
+                EntryStatus::Pending
+            } else if ready {
+                EntryStatus::Ready
+            } else {
+                EntryStatus::Unavailable
+            };
+            Ok(SourceEntry {
+                location_id: LocationId(id),
+                source_id: source.clone(),
+                media_id: media.map(MediaId),
+                revision_id: revision.map(RevisionId),
+                format,
+                status,
+                reason,
+                capture: read_capture(details, mtime)?,
+            })
+        })
+        .collect()
     }
 
     pub fn selection_page(&self, after: Option<MediaId>, limit: u32) -> Result<Vec<SelectionRow>> {
-        let mut query = self.db.prepare_cached("SELECT m.id,r.id,(s.available=1 AND l.verified=1 AND l.missing=0 AND f.revision_id IS NOT NULL),
+        let mut query = self.db.prepare_cached("SELECT m.id,r.id,(s.available=1 AND l.verified=1 AND l.missing=0 AND l.issue IS NULL AND f.revision_id IS NOT NULL),
             g.byte_length,g.sha256,g.byte_variant,r.capture,f.data FROM media m JOIN locations l ON l.media_id=m.id
             JOIN sources s ON s.id=l.source_id JOIN revisions r ON r.id=m.current_revision JOIN content_groups g ON g.id=r.group_id
             LEFT JOIN features f ON f.revision_id=r.id AND f.version=?3 WHERE m.id>?1 ORDER BY m.id LIMIT ?2")?;
@@ -1009,10 +1112,10 @@ impl Catalog {
             i64::try_from(evidence.byte_length).map_err(|_| CatalogError::InvalidRequest)?;
         let row = self.db.query_row("SELECT s.id,s.root,s.identity,l.relative,l.identity,l.mtime,s.only_file FROM media m
             JOIN revisions r ON r.id=m.current_revision JOIN content_groups g ON g.id=r.group_id
-            JOIN locations l ON l.media_id=m.id JOIN sources s ON s.id=l.source_id
+            JOIN locations l ON l.media_id=m.id JOIN sources s ON s.id=l.source_id JOIN features f ON f.revision_id=r.id AND f.version=?6
             WHERE m.id=?1 AND r.id=?2 AND g.byte_length=?3 AND g.sha256=?4 AND g.byte_variant=?5
-            AND l.verified=1 AND l.missing=0 AND s.available=1 AND r.analysis_ok=1",
-            params![media.0,revision.0,length,&evidence.sha256[..],evidence.byte_variant], |r| {
+            AND l.verified=1 AND l.missing=0 AND s.available=1 AND l.issue IS NULL",
+            params![media.0,revision.0,length,&evidence.sha256[..],evidence.byte_variant,version_key()], |r| {
                 Ok((r.get::<_, String>(0)?,r.get::<_,Vec<u8>>(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,Vec<u8>>(3)?,
                     r.get::<_,Vec<u8>>(4)?,r.get::<_,i64>(5)?,r.get::<_,Option<Vec<u8>>>(6)?))
             }).optional()?;
@@ -1161,14 +1264,18 @@ fn write_observations(
     let mut changed = 0;
     let observed = batch.len();
     {
-        let mut update = transaction.prepare_cached("INSERT INTO locations(source_id,relative,identity,byte_size,mtime,seen)
-            VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(source_id,relative) DO UPDATE SET identity=excluded.identity,
-            byte_size=excluded.byte_size,mtime=excluded.mtime,seen=excluded.seen,missing=0,pending=1,verified=0
-            WHERE ?7 OR locations.identity<>excluded.identity OR locations.byte_size<>excluded.byte_size OR locations.mtime<>excluded.mtime
+        let mut update = transaction.prepare_cached("INSERT INTO locations(source_id,relative,identity,byte_size,mtime,seen,format,pending,issue)
+            VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(source_id,relative) DO UPDATE SET identity=excluded.identity,
+            byte_size=excluded.byte_size,mtime=excluded.mtime,seen=excluded.seen,missing=0,pending=excluded.pending,
+            format=excluded.format,issue=excluded.issue,verified=0
+            WHERE (?10 AND excluded.pending=1) OR locations.identity<>excluded.identity
+            OR locations.byte_size<>excluded.byte_size OR locations.mtime<>excluded.mtime OR locations.format<>excluded.format
             OR locations.missing=1")?;
         let mut unchanged = transaction
             .prepare_cached("UPDATE locations SET seen=?3 WHERE source_id=?1 AND relative=?2")?;
         for record in batch.drain(..) {
+            let analyzable = record.format.supports_analysis();
+            let issue = (!analyzable).then_some(MediaIssue::UnsupportedFormat.code());
             let wrote = update.execute(params![
                 source.0,
                 record.relative,
@@ -1176,6 +1283,9 @@ fn write_observations(
                 record.bytes,
                 record.mtime,
                 generation,
+                record.format.code(),
+                analyzable,
+                issue,
                 verify
             ])?;
             changed += wrote;
@@ -1196,6 +1306,21 @@ fn read_json<T: serde::de::DeserializeOwned>(value: Option<String>) -> Result<Op
     value
         .map(|value| serde_json::from_str(&value).map_err(|_| CatalogError::Corrupt))
         .transpose()
+}
+
+fn read_issue(value: Option<&str>) -> Result<Option<MediaIssue>> {
+    value.map(MediaIssue::from_code).transpose()
+}
+
+fn read_capture(value: Option<String>, mtime: i64) -> Result<CaptureMetadata> {
+    let fallback = CaptureMetadata::from_mtime(mtime);
+    Ok(match read_json::<CaptureMetadata>(value)? {
+        Some(mut retained) if retained.wall_time.is_some() => {
+            retained.source_mtime_100ns = fallback.source_mtime_100ns;
+            retained
+        }
+        _ => fallback,
+    })
 }
 
 fn version_key() -> String {

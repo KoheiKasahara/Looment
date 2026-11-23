@@ -57,6 +57,8 @@ CREATE TABLE revisions (
     media_id INTEGER NOT NULL REFERENCES media(id),
     group_id INTEGER NOT NULL REFERENCES content_groups(id),
     capture TEXT,
+    capture_details TEXT,
+    decoded_format TEXT CHECK(decoded_format IN ('jpeg','png')),
     analysis_ok INTEGER NOT NULL CHECK(analysis_ok IN (0, 1))
 ) STRICT;
 CREATE INDEX revision_group ON revisions(group_id);
@@ -81,13 +83,17 @@ CREATE TABLE locations (
     identity BLOB NOT NULL CHECK(length(identity) = 24),
     byte_size INTEGER NOT NULL CHECK(byte_size >= 0),
     mtime INTEGER NOT NULL CHECK(mtime >= 0),
+    format TEXT NOT NULL CHECK(format IN ('jpeg','png','heic','video','other')),
+    issue TEXT,
     seen INTEGER NOT NULL,
     missing INTEGER NOT NULL DEFAULT 0 CHECK(missing IN (0, 1)),
     pending INTEGER NOT NULL DEFAULT 1 CHECK(pending IN (0, 1)),
     verified INTEGER NOT NULL DEFAULT 0 CHECK(verified IN (0, 1)),
+    CHECK(format IN ('jpeg','png') OR (pending=0 AND verified=0 AND media_id IS NULL AND issue IS 'unsupported_format')),
     UNIQUE(source_id, relative)
 ) STRICT;
 CREATE INDEX location_pending ON locations(source_id, pending, missing, id);
+CREATE INDEX location_page ON locations(source_id, id);
 CREATE INDEX location_seen ON locations(source_id, seen) WHERE missing = 0;
 CREATE INDEX location_identity ON locations(source_id, identity);
 

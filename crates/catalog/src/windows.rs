@@ -348,11 +348,27 @@ pub(crate) enum WalkItem<'a> {
     },
 }
 
+#[cfg(feature = "probe")]
 pub(crate) fn walk<E: From<io::Error>>(
     root: &Root,
+    visit: impl FnMut(WalkItem<'_>) -> Result<(), E>,
+) -> Result<(), E> {
+    walk_with(root, is_candidate, visit)
+}
+
+pub(crate) fn walk_with<E: From<io::Error>>(
+    root: &Root,
+    matches: fn(&Path) -> bool,
     mut visit: impl FnMut(WalkItem<'_>) -> Result<(), E>,
 ) -> Result<(), E> {
-    walk_dir(&root.path, Path::new(""), &root.id()[..8], 0, &mut visit)
+    walk_dir(
+        &root.path,
+        Path::new(""),
+        &root.id()[..8],
+        0,
+        matches,
+        &mut visit,
+    )
 }
 
 fn walk_dir<E: From<io::Error>>(
@@ -360,6 +376,7 @@ fn walk_dir<E: From<io::Error>>(
     relative: &Path,
     volume: &[u8],
     depth: usize,
+    matches: fn(&Path) -> bool,
     visit: &mut impl FnMut(WalkItem<'_>) -> Result<(), E>,
 ) -> Result<(), E> {
     if depth >= MAX_DEPTH {
@@ -379,9 +396,9 @@ fn walk_dir<E: From<io::Error>>(
         if metadata.is_dir() {
             let guard = Guard::at(&path, true, false)?;
             same_volume(&guard, volume)?;
-            walk_dir(&path, &relative, volume, depth + 1, visit)?;
+            walk_dir(&path, &relative, volume, depth + 1, matches, visit)?;
             drop(guard);
-        } else if metadata.is_file() && is_candidate(&relative) {
+        } else if metadata.is_file() && matches(&relative) {
             let guard = Guard::at(&path, false, false)?;
             same_volume(&guard, volume)?;
             visit(WalkItem::File {
@@ -404,7 +421,8 @@ fn same_volume(guard: &Guard, volume: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn is_candidate(path: &Path) -> bool {
+#[cfg(feature = "probe")]
+fn is_candidate(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| {
