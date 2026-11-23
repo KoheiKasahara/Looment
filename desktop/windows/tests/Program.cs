@@ -13,7 +13,7 @@ using Momentia.NativePreview;
 
 namespace Momentia.Desktop.Tests;
 
-internal static class Program
+internal static partial class Program
 {
     [STAThread]
     private static int Main(string[] args)
@@ -41,6 +41,10 @@ internal static class Program
             if (args.SequenceEqual(["--capture"]))
             {
                 return RunConnectedWindow();
+            }
+            if (args is ["--native-export", string nativeEncoderDirectory])
+            {
+                return RunNativeExport(Path.GetFullPath(nativeEncoderDirectory));
             }
             if (args.Length != 0)
             {
@@ -200,17 +204,7 @@ internal static class Program
             try
             {
                 window.Show();
-                await UntilAsync(() => Element<Button>(window, "DemoButton").IsEnabled);
-                Click(window, "DemoButton");
-                await UntilAsync(() => Element<Button>(window, "ScanButton").IsEnabled);
-                Click(window, "ScanButton");
-                await UntilAsync(() => Element<TextBlock>(window, "JobTitle").Text.Contains("完了", StringComparison.Ordinal));
-                var navigation = Element<ListBox>(window, "Navigation");
-                navigation.SelectedIndex = 2;
-                await UntilAsync(() => Element<Button>(window, "SaveAndPlanButton").IsEnabled);
-                Click(window, "SaveAndPlanButton");
-                await UntilAsync(() => navigation.SelectedIndex == 3 &&
-                    Element<ListBox>(window, "CatalogList").Items.Count > 0);
+                await OpenSyntheticReviewAsync(window);
                 string output = await CheckConnectedEditsAsync(window);
                 Console.WriteLine($"synthetic_review_capture={output}");
                 status = 0;
@@ -228,6 +222,21 @@ internal static class Program
             }
         };
         return app.Run();
+    }
+
+    private static async Task OpenSyntheticReviewAsync(MainWindow window)
+    {
+        await UntilAsync(() => Element<Button>(window, "DemoButton").IsEnabled);
+        Click(window, "DemoButton");
+        await UntilAsync(() => Element<Button>(window, "ScanButton").IsEnabled);
+        Click(window, "ScanButton");
+        await UntilAsync(() => Element<TextBlock>(window, "JobTitle").Text.Contains("完了", StringComparison.Ordinal));
+        var navigation = Element<ListBox>(window, "Navigation");
+        navigation.SelectedIndex = 2;
+        await UntilAsync(() => Element<Button>(window, "SaveAndPlanButton").IsEnabled);
+        Click(window, "SaveAndPlanButton");
+        await UntilAsync(() => navigation.SelectedIndex == 3 &&
+            Element<ListBox>(window, "CatalogList").Items.Count > 0);
     }
 
     private static async Task<string> CheckConnectedEditsAsync(MainWindow window)

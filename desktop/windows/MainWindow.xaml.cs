@@ -29,9 +29,10 @@ public partial class MainWindow : Window
     private long? _projectsNext;
     private readonly HashSet<long> _knownEdited = [];
 
-    internal MainWindow(IHostSession? testHost = null)
+    internal MainWindow(IHostSession? testHost = null, Func<string?>? chooseExportDestination = null)
     {
         _host = testHost;
+        _chooseExportDestination = chooseExportDestination ?? ChooseExportDestination;
         InitializeComponent();
         _jobTimer.Tick += OnJobTimer;
         UpdateControls();
