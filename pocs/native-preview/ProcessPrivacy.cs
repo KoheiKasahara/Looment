@@ -22,6 +22,35 @@ internal static class ProcessPrivacy
         return errorModeApplied && inheritanceVerified && ValidateDumpDestination(executableName, testRejectRemoteDestination);
     }
 
+    internal static bool TryRunNativeDialog<T>(string executableName, Func<T> show, out T result,
+        bool testRejectRemoteDestination = false)
+    {
+        result = default!;
+        uint previous = GetErrorMode();
+        if ((previous & RequiredErrorMode) != RequiredErrorMode ||
+            !ValidateDumpDestination(executableName, testRejectRemoteDestination))
+        {
+            return false;
+        }
+
+        try
+        {
+            result = show();
+        }
+        finally
+        {
+            // Windows file dialogs can replace the process-wide error mode.
+            SetErrorMode(GetErrorMode() | previous);
+        }
+
+        if (ValidateDumpDestination(executableName, testRejectRemoteDestination) && (GetErrorMode() & previous) == previous)
+        {
+            return true;
+        }
+        result = default!;
+        return false;
+    }
+
     private static bool ValidateDumpDestination(string executableName, bool testRejectRemoteDestination)
     {
         try

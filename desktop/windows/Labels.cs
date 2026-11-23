@@ -97,6 +97,8 @@ internal static class Labels
         "selection_plan_missing" or "selection_plan_empty" => "書き出せる採用枠がありません。期間を確認して再選別してください。",
         "selection_burst_split_invalid" => "この版の連写からは分離できません。再選別して連写を開き直してください。",
         "output_conflict" or "export_output_exists" => "同名の出力があります。別のファイル名を選んでください。",
+        "source_privacy_gate_pending" => "個人フォルダーの登録は無効です。合成デモを利用できます。",
+        "source_confirmation_invalid" => "保存元の確認が期限切れです。フォルダーを選び直してください。",
         "waiting_source" or "source_unavailable" or "source_eligibility_unverified" =>
             "保存元・索引を開き、必要なら保存元を再接続して索引を更新してください。",
         "encoder_unavailable" or "encoder_unconfigured" or "encoder_unverified" => "検証済みエンコーダを設定してください。",

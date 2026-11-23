@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Momentia.NativePreview;
 
 namespace Momentia.Desktop;
 
@@ -74,12 +75,17 @@ public partial class MainWindow : Window
         _canExport = hello.CanExport;
         ConnectionCaption.Text = "ローカル接続済み";
         await LoadProjectsAsync(null);
+        if (_currentScreen == Screen.Sources)
+        {
+            await LoadSourcesAsync(null);
+        }
     }
 
     private async Task DisconnectAsync()
     {
         _ready = false;
         _canExport = false;
+        _localSources = null;
         ConnectionCaption.Text = "接続待ち";
         _jobTimer.Stop();
         ResetImages();
@@ -102,6 +108,15 @@ public partial class MainWindow : Window
             throw new HostFault("host_disconnected");
         }
         return _host.CallAsync<T>(operation, arguments, cancellation);
+    }
+
+    private static T RunNativeDialog<T>(Func<T> show)
+    {
+        if (!ProcessPrivacy.TryRunNativeDialog("Momentia.Desktop.exe", show, out T result))
+        {
+            throw new HostFault("privacy_policy");
+        }
+        return result;
     }
 
     private async Task RunAsync(Func<Task> action, bool clearStatus = true)
@@ -290,7 +305,9 @@ public partial class MainWindow : Window
         PrevSlotsButton.IsEnabled = project && _slotBack.Count > 0;
         NextSourcesButton.IsEnabled = active && _sourcesNext is not null;
         NextEntriesButton.IsEnabled = active && _entriesNext is not null;
+        SourcesList.IsEnabled = active;
         ScanButton.IsEnabled = active && SourcesList.SelectedItem is SourceRow { Kind: "NativeLocal" };
+        UpdateLocalSourceControls(active);
         EncoderButton.IsEnabled = active;
         ExportButton.IsEnabled = project && _canExport && _encoder?.State == "verified" &&
             _view?.Plan is { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } && !(_job?.Running ?? false);

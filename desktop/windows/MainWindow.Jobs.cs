@@ -22,29 +22,37 @@ public partial class MainWindow
     internal string? EncoderDialogDirectory { private get; init; }
     internal string? ExportDialogDirectory { private get; init; }
 
-    private async Task LoadSourcesAsync(string? after)
+    private async Task LoadSourcesAsync(string? after, string? preferSource = null)
     {
+        _localSources = await LocalSourceStateAsync();
+        string? metadataSource = _localSources.SourceId;
         SourcePage page = await CallAsync<SourcePage>("sources_page", new { after, limit = PageSize });
         if (page.Items.Count > PageSize)
         {
             throw new HostFault("protocol_error");
         }
-        SourcesList.ItemsSource = page.Items;
+        string? previous = preferSource ?? (SourcesList.SelectedItem as SourceRow)?.SourceId;
+        var rows = page.Items.Select(row => row with { MetadataOnly = row.SourceId == metadataSource }).ToList();
+        SourcesList.ItemsSource = rows;
         _sourcesNext = page.NextAfter;
-        SourcesList.SelectedIndex = page.Items.Count > 0 ? 0 : -1;
+        SourcesList.SelectedItem = rows.FirstOrDefault(row => row.SourceId == previous) ?? rows.FirstOrDefault();
         await LoadEntriesAsync(null);
     }
 
     private async Task LoadEntriesAsync(long? after)
     {
-        if (SourcesList.SelectedItem is not SourceRow source)
+        if (after is null)
         {
             SourceEntriesList.ItemsSource = null;
-            SourceGuidance.Text = "登録済みの保存元がありません。合成デモを作成してください。";
             _entriesNext = null;
+        }
+        if (SourcesList.SelectedItem is not SourceRow source)
+        {
+            SourceGuidance.Text = "登録済みの保存元がありません。合成デモを作成してください。";
             return;
         }
-        SourceGuidance.Text = Labels.Guidance(source.Guidance);
+        SourceGuidance.Text = Labels.Guidance(source.Guidance) +
+            (source.MetadataOnly ? "\nこの保存元の索引はファイルの形式と属性に限定されます。" : "");
         Page<SourceEntry> page = await CallAsync<Page<SourceEntry>>("source_entries_page", new
         {
             source_id = source.SourceId, after, limit = PageSize
@@ -104,12 +112,12 @@ public partial class MainWindow
             InitialDirectory = EncoderDialogDirectory ?? "",
             Multiselect = false
         };
-        if (dialog.ShowDialog(this) != true)
-        {
-            return;
-        }
         await RunAsync(async () =>
         {
+            if (RunNativeDialog(() => dialog.ShowDialog(this)) != true)
+            {
+                return;
+            }
             _encoder = await CallAsync<EncoderInfo>("encoder_configure", new { directory = dialog.FolderName });
             Hello hello = await CallAsync<Hello>("hello", new { });
             if (hello.Mode != "synthetic_only")
@@ -133,13 +141,13 @@ public partial class MainWindow
         {
             return;
         }
-        string? destination = _chooseExportDestination();
-        if (destination is null)
-        {
-            return;
-        }
         await RunAsync(async () =>
         {
+            string? destination = _chooseExportDestination();
+            if (destination is null)
+            {
+                return;
+            }
             JobInfo job = await CallAsync<JobInfo>("export_start", new
             {
                 project_id = plan.Project, expected_revision = plan.Revision, output_path = destination
@@ -166,7 +174,7 @@ public partial class MainWindow
             RestoreDirectory = true,
             DereferenceLinks = false
         };
-        if (dialog.ShowDialog(this) != true)
+        if (RunNativeDialog(() => dialog.ShowDialog(this)) != true)
         {
             return null;
         }
@@ -180,8 +188,8 @@ public partial class MainWindow
             ? "OneDrive の設定先に含まれます。保存後に OneDrive が MP4 を転送する場合があります。"
             : "この保存先の同期設定は確認できません。同期フォルダーに保存すると、同期サービスが MP4 を転送する場合があります。";
         string summary = $"{destination}\n\n{OutputVolumeSpace(destination)}\n{sync}";
-        return MessageBox.Show(this, summary, "書き出し先の確認", MessageBoxButton.OKCancel,
-            MessageBoxImage.Information, MessageBoxResult.Cancel) == MessageBoxResult.OK ? destination : null;
+        return RunNativeDialog(() => MessageBox.Show(this, summary, "書き出し先の確認", MessageBoxButton.OKCancel,
+            MessageBoxImage.Information, MessageBoxResult.Cancel)) == MessageBoxResult.OK ? destination : null;
     }
 
     internal static bool IsUnderKnownOneDrive(string destination, IEnumerable<string?> roots)
