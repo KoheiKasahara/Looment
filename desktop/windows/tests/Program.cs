@@ -1,0 +1,541 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Momentia.Desktop;
+using Momentia.NativePreview;
+
+namespace Momentia.Desktop.Tests;
+
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        if (!ProcessPrivacy.TryApply("Momentia.Desktop.Tests.exe", requireInherited: false, testRejectRemoteDestination: false))
+        {
+            Console.Error.WriteLine("privacy_policy");
+            return 2;
+        }
+        try
+        {
+            Fixtures fixtures = new();
+            CheckContract(fixtures);
+            CheckFramesAsync().GetAwaiter().GetResult();
+            if (args.SequenceEqual(["--host"]))
+            {
+                CheckRealHostAsync(null).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args is ["--host-export", string encoderDirectory])
+            {
+                CheckRealHostAsync(Path.GetFullPath(encoderDirectory)).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args.SequenceEqual(["--capture"]))
+            {
+                return RunConnectedWindow();
+            }
+            if (args.Length != 0)
+            {
+                return 64;
+            }
+            return RunWindow(fixtures);
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error.Message);
+            return 1;
+        }
+    }
+
+    private static void CheckContract(Fixtures fixtures)
+    {
+        int count = 0;
+        foreach (JsonObject example in fixtures.Cases)
+        {
+            JsonObject request = example["request"]!.AsObject();
+            JsonObject response = example["response"]!.AsObject();
+            uint id = request["id"]!.GetValue<uint>();
+            string operation = request["op"]!.GetValue<string>();
+            byte[] encoded = Protocol.Encode(id, operation, request["args"]!);
+            Check(encoded[^1] == (byte)'\n' && JsonNode.DeepEquals(request, JsonNode.Parse(encoded)), "request roundtrip");
+            byte[] raw = Encoding.UTF8.GetBytes(response.ToJsonString());
+            if (response["ok"]!.GetValue<bool>())
+            {
+                Decode(operation, raw, id);
+            }
+            else
+            {
+                ExpectFault(() => Protocol.Decode<JsonElement>(raw, id), response["error"]!["code"]!.GetValue<string>());
+            }
+            count++;
+        }
+        Check(Protocol.PageItems == 100 && Protocol.ThumbnailBytes == 524288, "shared limits");
+        Check(MainWindow.TryOffset("", out int? empty) && empty is null, "unknown offset retained");
+        Check(MainWindow.TryOffset("-09:30", out int? negative) && negative == -570, "negative offset");
+        Check(!MainWindow.TryOffset("+25:45", out _), "invalid offset rejected");
+        Console.WriteLine($"protocol_fixtures={count}");
+    }
+
+    private static void Decode(string operation, byte[] raw, uint id)
+    {
+        switch (operation)
+        {
+            case "hello": Protocol.Decode<Hello>(raw, id); break;
+            case "projects_page": Protocol.Decode<Page<ProjectInfo>>(raw, id); break;
+            case "sources_page": Protocol.Decode<SourcePage>(raw, id); break;
+            case "source_entries_page": Protocol.Decode<Page<SourceEntry>>(raw, id); break;
+            case "catalog_page": Protocol.Decode<Page<CatalogRow>>(raw, id); break;
+            case "plan_page": Protocol.Decode<Page<SelectionSlot>>(raw, id); break;
+            case "notices_page": Protocol.Decode<Page<NoticeEntry>>(raw, id); break;
+            case "burst_members_page": Protocol.Decode<Page<BurstMember>>(raw, id); break;
+            case "thumbnail":
+                ThumbnailReply image = Protocol.Decode<ThumbnailReply>(raw, id);
+                Check(image.Decode(image.Asset).IsFrozen, "thumbnail decoder");
+                ExpectFault(() => image.Decode(new AssetKey(52, 1)), "thumbnail_invalid");
+                break;
+            case "encoder_get" or "encoder_configure": Protocol.Decode<EncoderInfo>(raw, id); break;
+            case "scan_start" or "export_start" or "job_get" or "job_cancel" or "job_retry":
+                Protocol.Decode<JobInfo>(raw, id); break;
+            default: Protocol.Decode<ProjectView>(raw, id); break;
+        }
+    }
+
+    private static async Task CheckFramesAsync()
+    {
+        string longFrame = new('x', 9000);
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(longFrame + "\r\n{}\n"));
+        var reader = new FramedReader(input, 9000);
+        Check((await reader.ReadAsync(default)).Length == 9000, "fragmented CRLF frame");
+        Check(Encoding.UTF8.GetString(await reader.ReadAsync(default)) == "{}", "second buffered frame");
+        using var oversize = new MemoryStream("12345\n"u8.ToArray());
+        try
+        {
+            await new FramedReader(oversize, 4).ReadAsync(default);
+            throw new InvalidOperationException("oversize frame accepted");
+        }
+        catch (HostFault fault) when (fault.Code == "protocol_error")
+        {
+        }
+        ExpectFault(() => Protocol.Decode<Hello>([0xc3, 0x28], 1), "protocol_error");
+        ExpectFault(() => Protocol.Decode<Hello>("""{"v":1,"id":2,"ok":true,"data":{"mode":"synthetic_only","can_export":false}}"""u8.ToArray(), 1), "protocol_error");
+        ExpectFault(() => Protocol.Encode(1, "open_path", new { }), "invalid_command");
+    }
+
+    private static int RunWindow(Fixtures fixtures)
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var fixtureHost = new FixtureHost(fixtures);
+        var window = new MainWindow(fixtureHost) { Title = "Momentia — 合成通信テスト" };
+        int status = 1;
+        app.Startup += async (_, _) =>
+        {
+            try
+            {
+                window.Show();
+                await UntilAsync(() => Element<Button>(window, "OpenProjectButton").IsEnabled);
+                Click(window, "OpenProjectButton");
+                await UntilAsync(() => Element<ListBox>(window, "CatalogList").Items.Count > 0);
+                var catalog = Element<ListBox>(window, "CatalogList");
+                Check(VirtualizingPanel.GetIsVirtualizing(catalog) && catalog.Items.Count <= Protocol.PageItems,
+                    "bounded virtualizing catalog");
+                await UntilAsync(() => Element<Button>(window, "NextCatalogButton").IsEnabled);
+                Click(window, "NextCatalogButton");
+                await UntilAsync(() => catalog.Items.Count == 1 &&
+                    !Element<Button>(window, "NextCatalogButton").IsEnabled &&
+                    Element<Button>(window, "PinButton").IsEnabled);
+                Check(((PhotoCard)catalog.Items[0]).Asset?.MediaId == 6, "catalog cursor and end-of-page idle state");
+
+                var tabs = Element<TabControl>(window, "ReviewTabs");
+                tabs.SelectedIndex = 1;
+                await UntilAsync(() => Element<Button>(window, "SwapButton").IsEnabled);
+                Check(Element<ListBox>(window, "BurstList").Items.Count == 2, "persisted-burst view DTO");
+                Click(window, "SwapButton");
+                await UntilAsync(() => fixtureHost.LastEdits is not null);
+                JsonArray edits = fixtureHost.LastEdits!["edits"]!.AsArray();
+                Check(edits.Count == 3 && edits[0]!["Media"]!["change"]!["Decision"]!.GetValue<string>() == "Exclude"
+                    && edits[1]!["Media"]!["change"]!["Decision"]!.GetValue<string>() == "Include"
+                    && edits[2]!["Media"]!["change"]!["Order"]!.GetValue<int>() == 0, "swap is one typed edit");
+                var navigation = Element<ListBox>(window, "Navigation");
+                var samples = new List<double>();
+                for (int count = 0; count < 36; count++)
+                {
+                    long started = Stopwatch.GetTimestamp();
+                    navigation.SelectedIndex = count % 6;
+                    window.UpdateLayout();
+                    await Dispatcher.Yield(DispatcherPriority.Render);
+                    samples.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                }
+                Console.WriteLine($"native_views=6 sample_count={samples.Count} fixture_navigation_p95_ms={P95(samples):F2}");
+                status = 0;
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error.Message);
+            }
+            finally
+            {
+                window.Close();
+                await window.CloseHostAsync();
+                app.Shutdown(status);
+            }
+        };
+        return app.Run();
+    }
+
+    private static int RunConnectedWindow()
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var window = new MainWindow();
+        int status = 1;
+        app.Startup += async (_, _) =>
+        {
+            try
+            {
+                window.Show();
+                await UntilAsync(() => Element<Button>(window, "DemoButton").IsEnabled);
+                Click(window, "DemoButton");
+                await UntilAsync(() => Element<Button>(window, "ScanButton").IsEnabled);
+                Click(window, "ScanButton");
+                await UntilAsync(() => Element<TextBlock>(window, "JobTitle").Text.Contains("完了", StringComparison.Ordinal));
+                var navigation = Element<ListBox>(window, "Navigation");
+                navigation.SelectedIndex = 2;
+                await UntilAsync(() => Element<Button>(window, "SaveAndPlanButton").IsEnabled);
+                Click(window, "SaveAndPlanButton");
+                await UntilAsync(() => navigation.SelectedIndex == 3 &&
+                    Element<ListBox>(window, "CatalogList").Items.Count > 0);
+                string output = await CheckConnectedEditsAsync(window);
+                Console.WriteLine($"synthetic_review_capture={output}");
+                status = 0;
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error.Message);
+                Console.Error.WriteLine(Element<TextBlock>(window, "StatusText").Text);
+            }
+            finally
+            {
+                window.Close();
+                await window.CloseHostAsync();
+                app.Shutdown(status);
+            }
+        };
+        return app.Run();
+    }
+
+    private static async Task<string> CheckConnectedEditsAsync(MainWindow window)
+    {
+        var catalog = Element<ListBox>(window, "CatalogList");
+        var picker = Element<ComboBox>(window, "BurstSlotPicker");
+        var ready = Element<Button>(window, "SelectAgainButton");
+        await UntilAsync(() => ready.IsEnabled && Element<Image>(window, "ReviewPreview").Source is not null);
+        SelectionSlot pin = picker.Items.Cast<SelectionSlot>().First(slot => slot.Manual is null);
+        catalog.SelectedItem = catalog.Items.Cast<PhotoCard>().First(photo => photo.Asset == pin.Selected);
+        Check(Element<Button>(window, "PinButton").IsEnabled, "connected pin enabled");
+        Click(window, "PinButton");
+        await UntilAsync(() => ready.IsEnabled && picker.Items.Cast<SelectionSlot>().Any(slot =>
+            slot.Selected == pin.Selected && slot.Manual?.Decision == "Pin"));
+        Click(window, "UndoButton");
+        await UntilAsync(() => ready.IsEnabled && picker.Items.Cast<SelectionSlot>().Any(slot =>
+            slot.Selected == pin.Selected && slot.Manual is null));
+
+        Element<TabControl>(window, "ReviewTabs").SelectedIndex = 1;
+        var burst = Element<ListBox>(window, "BurstList");
+        var swap = Element<Button>(window, "SwapButton");
+        await UntilAsync(() => ready.IsEnabled);
+        foreach (SelectionSlot slot in picker.Items.Cast<SelectionSlot>().Where(slot => slot.BurstAnchor is not null).ToArray())
+        {
+            picker.SelectedItem = slot;
+            await UntilAsync(() => ready.IsEnabled);
+            if (!swap.IsEnabled || burst.SelectedItem is not PhotoCard { Asset: { } replacement })
+            {
+                continue;
+            }
+            await UntilAsync(() => burst.Items.Count >= 2 && burst.Items.Cast<PhotoCard>().All(photo => photo.Thumbnail is not null) &&
+                Element<Image>(window, "ReviewPreview").Source is not null);
+            string output = CaptureReview(window);
+            Click(window, "SwapButton");
+            await UntilAsync(() => ready.IsEnabled && picker.Items.Cast<SelectionSlot>().Any(item =>
+                item.Selected == replacement && item.Slot == slot.Slot) &&
+                picker.Items.Cast<SelectionSlot>().All(item => item.Selected != slot.Selected));
+            Click(window, "UndoButton");
+            await UntilAsync(() => ready.IsEnabled && picker.Items.Cast<SelectionSlot>().Any(item =>
+                item.Selected == slot.Selected && item.Slot == slot.Slot));
+            Console.WriteLine("connected_window_pin_undo=true connected_window_burst_swap_undo=true");
+            return output;
+        }
+        throw new InvalidOperationException("connected window did not display a replaceable burst");
+    }
+
+    private static string CaptureReview(MainWindow window)
+    {
+        window.UpdateLayout();
+        var content = (FrameworkElement)window.Content;
+        var dpi = VisualTreeHelper.GetDpi(content);
+        int width = (int)Math.Ceiling(content.ActualWidth * dpi.DpiScaleX);
+        int height = (int)Math.Ceiling(content.ActualHeight * dpi.DpiScaleY);
+        var bitmap = new RenderTargetBitmap(width, height, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        bitmap.Render(content);
+        byte[] corner = new byte[4];
+        bitmap.CopyPixels(new Int32Rect(width - 1, 0, 1, 1), corner, 4, 0);
+        Check(corner[3] == 255, "opaque review canvas");
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        Check(HostProcess.IsLocalAppDirectory(local), "local capture root");
+        string directory = Path.Combine(local, "MomentiaDesktopSmoke");
+        Directory.CreateDirectory(directory);
+        Check(HostProcess.IsLocalAppDirectory(directory), "local capture directory");
+        string path = Path.Combine(directory, $"review-{Guid.NewGuid():N}.png");
+        using FileStream file = File.Open(path, FileMode.CreateNew, FileAccess.Write);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        encoder.Save(file);
+        return path;
+    }
+
+    private static async Task CheckRealHostAsync(string? encoderDirectory)
+    {
+        long projectId = 0;
+        long? revision = null;
+        try
+        {
+            await using (IHostSession host = HostProcess.Launch())
+            {
+                Hello hello = await host.CallAsync<Hello>("hello", new { });
+                Check(hello.Mode == "synthetic_only", "host scope");
+                ProjectView demo = await host.CallAsync<ProjectView>("demo_create", new { });
+                projectId = demo.Project.Project;
+                SourcePage sources = await host.CallAsync<SourcePage>("sources_page", new { after = (string?)null, limit = 40 });
+                SourceRow source = sources.Items.First(row => row.Kind == "NativeLocal");
+                JobInfo job = await host.CallAsync<JobInfo>("scan_start", new { source_id = source.SourceId });
+                JobInfo settled = await WaitForJobAsync(host, job);
+                Check(settled.State == "succeeded", "real scan failed: " + settled.State);
+                ProjectView planView = await host.CallAsync<ProjectView>("reselect", new
+                {
+                    project_id = projectId, expected_revision = demo.Project.Revision
+                });
+                PlanInfo plan = planView.Plan ?? throw new InvalidOperationException("no persisted real plan");
+                Check(plan.SlotCount > 0, "real plan has no candidates");
+                Page<SelectionSlot> slots = await host.CallAsync<Page<SelectionSlot>>("plan_page", new
+                {
+                    project_id = projectId, selection_revision = plan.Revision, after = (long?)null, limit = 40
+                });
+                foreach (SelectionSlot slot in slots.Items)
+                {
+                    if (slot.BurstAnchor is not AssetKey anchor)
+                    {
+                        continue;
+                    }
+                    Page<BurstMember> memberPage = await host.CallAsync<Page<BurstMember>>("burst_members_page", new
+                    {
+                        project_id = projectId, selection_revision = plan.Revision, anchor, after = (long?)null, limit = 40
+                    });
+                    BurstMember? alternate = memberPage.Items.FirstOrDefault(member => !member.Selected);
+                    if (alternate is null)
+                    {
+                        continue;
+                    }
+                    ThumbnailReply thumb = await host.CallAsync<ThumbnailReply>("thumbnail", new { asset = alternate.Source });
+                    Check(thumb.Decode(alternate.Source).PixelWidth > 0, "real approved thumbnail");
+                    ProjectView changed = await host.CallAsync<ProjectView>("apply_edits", new
+                    {
+                        project_id = projectId, expected_revision = plan.Revision, edits = Edits.Replace(slot, alternate.Asset)
+                    });
+                    revision = changed.Project.Revision;
+                    ProjectView revised = await host.CallAsync<ProjectView>("reselect", new
+                    {
+                        project_id = projectId, expected_revision = changed.Project.Revision
+                    });
+                    revision = revised.Project.Revision;
+                    Page<SelectionSlot> updated = await host.CallAsync<Page<SelectionSlot>>("plan_page", new
+                    {
+                        project_id = projectId, selection_revision = revision, after = (long?)null, limit = 40
+                    });
+                    Check(updated.Items.Any(item => item.Selected == alternate.Asset && item.Slot == slot.Slot)
+                        && updated.Items.All(item => item.Selected != slot.Selected), "real swap did not persist");
+                    Console.WriteLine($"host_scan_state={settled.State} host_plan_slots={plan.SlotCount} real_burst_members={memberPage.Items.Count}");
+                    if (encoderDirectory is not null)
+                    {
+                        await CheckRealExportAsync(host, encoderDirectory, projectId, revised.Project.Revision);
+                    }
+                    break;
+                }
+            }
+
+            Check(revision is not null, "real synthetic demo did not contain a replaceable burst");
+            await using (IHostSession host = HostProcess.Launch())
+            {
+                var durations = new List<double>();
+                for (int count = 0; count < 30; count++)
+                {
+                    long started = Stopwatch.GetTimestamp();
+                    ProjectView persisted = await host.CallAsync<ProjectView>("project_get", new { project_id = projectId });
+                    Check(persisted.Project.Revision == revision && persisted.Plan is not null, "project changed on restart");
+                    durations.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                }
+                Console.WriteLine($"host_reads={durations.Count} host_project_read_p95_ms={P95(durations):F2}");
+            }
+        }
+        finally
+        {
+            if (revision is long expected)
+            {
+                await using IHostSession host = HostProcess.Launch();
+                ProjectView undone = await host.CallAsync<ProjectView>("undo", new
+                {
+                    project_id = projectId, expected_revision = expected
+                });
+                await host.CallAsync<ProjectView>("reselect", new
+                {
+                    project_id = projectId, expected_revision = undone.Project.Revision
+                });
+                Console.WriteLine("synthetic_swap_restored=true");
+            }
+        }
+    }
+
+    private static async Task CheckRealExportAsync(IHostSession host, string encoderDirectory, long projectId, long revision)
+    {
+        EncoderInfo encoder = await host.CallAsync<EncoderInfo>("encoder_configure", new { directory = encoderDirectory });
+        Check(encoder.State == "verified", "encoder not verified");
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        Check(HostProcess.IsLocalAppDirectory(local), "local export test root");
+        string directory = Path.Combine(local, $"MomentiaDesktopSmokeExport-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        Check(HostProcess.IsLocalAppDirectory(directory), "local export test directory");
+        string output = Path.Combine(directory, "synthetic.mp4");
+        JobInfo queued = await host.CallAsync<JobInfo>("export_start", new
+        {
+            project_id = projectId, expected_revision = revision, output_path = output
+        });
+        JobInfo stopping = await host.CallAsync<JobInfo>("job_cancel", new { queued.Kind, queued.JobId });
+        JobInfo cancelled = await WaitForJobAsync(host, stopping);
+        Check(cancelled.State == "cancelled" && !File.Exists(output), "cancelled export published an MP4 or failed to cancel");
+        JobInfo retry = await host.CallAsync<JobInfo>("job_retry", new { cancelled.Kind, cancelled.JobId });
+        JobInfo completed = await WaitForJobAsync(host, retry);
+        Check(completed.State == "succeeded" && completed.JobId != cancelled.JobId, "real export retry failed: " + completed.State);
+        using FileStream file = File.OpenRead(output);
+        byte[] header = new byte[8];
+        file.ReadExactly(header);
+        Check(header.AsSpan(4).SequenceEqual("ftyp"u8), "missing MP4 file type");
+        Console.WriteLine($"host_export_initial={cancelled.State} host_export_retry={completed.State} synthetic_mp4_bytes={file.Length}");
+    }
+
+    private static async Task<JobInfo> WaitForJobAsync(IHostSession host, JobInfo job)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (job.Running)
+        {
+            await Task.Delay(100, deadline.Token);
+            job = await host.CallAsync<JobInfo>("job_get", new { job.Kind, job.JobId }, deadline.Token);
+        }
+        return job;
+    }
+
+    private static double P95(List<double> values)
+    {
+        values.Sort();
+        return values[(int)Math.Ceiling(values.Count * 0.95) - 1];
+    }
+
+    private static T Element<T>(Window window, string name) where T : FrameworkElement =>
+        (T)(window.FindName(name) ?? throw new InvalidOperationException(name));
+
+    private static void Click(Window window, string element) =>
+        Element<Button>(window, element).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        for (int tries = 0; tries < 1000; tries++)
+        {
+            if (condition())
+            {
+                return;
+            }
+            await Task.Delay(20);
+        }
+        throw new InvalidOperationException("window did not reach the expected test state");
+    }
+
+    private static void ExpectFault(Action call, string code)
+    {
+        try
+        {
+            call();
+        }
+        catch (HostFault error) when (error.Code == code)
+        {
+            return;
+        }
+        throw new InvalidOperationException($"expected error {code}");
+    }
+
+    private static void Check(bool condition, string label)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException(label);
+        }
+    }
+
+    private sealed class Fixtures
+    {
+        internal List<JsonObject> Cases { get; }
+        internal Fixtures()
+        {
+            using Stream stream = typeof(Fixtures).Assembly.GetManifestResourceStream("Momentia.Desktop.Tests.Protocol.fixtures.json")
+                ?? throw new InvalidOperationException("missing fixture resource");
+            Cases = JsonNode.Parse(stream)!.AsArray().Select(node => node!.AsObject()).ToList();
+        }
+        internal JsonObject Data(string operation) =>
+            Cases.First(node => node["name"]!.GetValue<string>() == operation)["response"]!["data"]!.DeepClone().AsObject();
+    }
+
+    private sealed class FixtureHost(Fixtures fixtures) : IHostSession
+    {
+        internal JsonObject? LastEdits { get; private set; }
+        public Task<T> CallAsync<T>(string operation, object arguments, CancellationToken cancellation = default)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            JsonObject data = fixtures.Data(operation);
+            if (operation == "thumbnail")
+            {
+                data["asset"] = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!["asset"]!.DeepClone();
+            }
+            if (operation == "catalog_page")
+            {
+                JsonNode request = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!;
+                Check(request["limit"]!.GetValue<int>() == 40, "catalog page size");
+                if (request["after"] is JsonNode after)
+                {
+                    Check(after.GetValue<long>() == 5, "catalog next requested cursor");
+                    data["items"]!.AsArray().RemoveAt(1);
+                    data["items"]![0]!["media_id"] = 6;
+                }
+                else
+                {
+                    data["next_after"] = 5;
+                }
+            }
+            if (operation == "apply_edits")
+            {
+                LastEdits = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!.AsObject();
+            }
+            if (operation == "reselect" && LastEdits is not null)
+            {
+                data["project"]!["revision"] = 5;
+                data["plan"]!["revision"] = 5;
+            }
+            return Task.FromResult(data.Deserialize<T>(Protocol.Json)
+                ?? throw new InvalidOperationException(operation));
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+}

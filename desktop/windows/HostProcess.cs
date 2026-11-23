@@ -1,0 +1,210 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using Momentia.NativePreview;
+
+namespace Momentia.Desktop;
+
+internal sealed class HostProcess : IHostSession
+{
+    internal const string Executable = "momentia-desktop-host.exe";
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
+    private readonly Process _process;
+    private readonly Stream _requests;
+    private readonly FramedReader _replies;
+    private readonly SemaphoreSlim _oneCommand = new(1);
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly Task _drainErrors;
+    private uint _requestId;
+    private bool _failed;
+    private int _disposed;
+
+    private HostProcess(Process process)
+    {
+        _process = process;
+        _requests = process.StandardInput.BaseStream;
+        _replies = new FramedReader(process.StandardOutput.BaseStream, Protocol.ReplyBytes);
+        _drainErrors = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+    }
+
+    internal static HostProcess Launch()
+    {
+        string directory = AppContext.BaseDirectory;
+        string path = Path.Combine(directory, Executable);
+        try
+        {
+            if (!IsLocalAppDirectory(directory))
+            {
+                throw new HostFault("privacy_policy");
+            }
+            if (!File.Exists(path))
+            {
+                throw new HostFault("host_missing");
+            }
+            if (IsRedirected(File.GetAttributes(path)) ||
+                !ProcessPrivacy.TryApply(Executable, requireInherited: true, testRejectRemoteDestination: false))
+            {
+                throw new HostFault("privacy_policy");
+            }
+            var settings = new ProcessStartInfo(path)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = directory
+            };
+            SetLocalEnvironment(settings);
+            return new HostProcess(Process.Start(settings) ?? throw new HostFault("host_unavailable"));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception or ArgumentException)
+        {
+            throw new HostFault("host_unavailable");
+        }
+    }
+
+    private static void SetLocalEnvironment(ProcessStartInfo settings)
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrEmpty(local) || !IsLocalAppDirectory(local))
+        {
+            throw new HostFault("privacy_policy");
+        }
+        string scratch = Path.Combine(local, "MomentiaDesktopScratch");
+        Directory.CreateDirectory(scratch);
+        if (!IsLocalAppDirectory(scratch))
+        {
+            throw new HostFault("privacy_policy");
+        }
+        string system = Environment.SystemDirectory;
+        string windows = Directory.GetParent(system)?.FullName ?? throw new HostFault("privacy_policy");
+        var environment = settings.Environment;
+        environment.Clear();
+        environment["SystemRoot"] = windows;
+        environment["WINDIR"] = windows;
+        environment["SystemDrive"] = Path.GetPathRoot(windows)?.TrimEnd('\\') ?? throw new HostFault("privacy_policy");
+        environment["PATH"] = system;
+        environment["LOCALAPPDATA"] = local;
+        environment["TEMP"] = scratch;
+        environment["TMP"] = scratch;
+    }
+
+    internal static bool IsLocalAppDirectory(string directory)
+    {
+        if (Path.GetPathRoot(directory) is not { Length: 3 } root || root[1] != ':' ||
+            new DriveInfo(root).DriveType != DriveType.Fixed)
+        {
+            return false;
+        }
+        for (DirectoryInfo? current = new(directory); current is not null; current = current.Parent)
+        {
+            if (IsRedirected(current.Attributes))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool IsRedirected(FileAttributes attributes)
+    {
+        // Recall on open/data access may not be named in FileAttributes.
+        const FileAttributes recall = (FileAttributes)(0x40000 | 0x400000);
+        return (attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline | recall)) != 0;
+    }
+
+    public async Task<T> CallAsync<T>(string operation, object arguments, CancellationToken cancellation = default)
+    {
+        await _oneCommand.WaitAsync(cancellation).ConfigureAwait(false);
+        try
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (_failed || _shutdown.IsCancellationRequested)
+            {
+                throw new HostFault("host_disconnected");
+            }
+            if (_requestId == uint.MaxValue)
+            {
+                throw new HostFault("host_reconnect");
+            }
+
+            uint id = ++_requestId;
+            byte[] request = Protocol.Encode(id, operation, arguments);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            deadline.CancelAfter(RequestTimeout);
+            try
+            {
+                // After write, finish this record even if its view changes. Cancelling a
+                // caller mid-record would desynchronize the following response ID.
+                await _requests.WriteAsync(request, deadline.Token).ConfigureAwait(false);
+                await _requests.FlushAsync(deadline.Token).ConfigureAwait(false);
+                byte[] reply = await _replies.ReadAsync(deadline.Token).ConfigureAwait(false);
+                T result = Protocol.Decode<T>(reply, id);
+                cancellation.ThrowIfCancellationRequested();
+                return result;
+            }
+            catch (HostFault fault) when (fault.Code is "protocol_error" or "host_disconnected")
+            {
+                _failed = true;
+                throw;
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+            {
+                _failed = true;
+                throw new HostFault("host_timeout");
+            }
+            catch (IOException)
+            {
+                _failed = true;
+                throw new HostFault("host_disconnected");
+            }
+        }
+        finally
+        {
+            _oneCommand.Release();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+        _shutdown.Cancel();
+        try
+        {
+            await _oneCommand.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await _requests.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                _oneCommand.Release();
+            }
+            await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or TimeoutException)
+        {
+            try
+            {
+                if (!_process.HasExited)
+                {
+                    _process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (Exception stop) when (stop is Win32Exception or InvalidOperationException)
+            {
+                // The owned process may already have stopped.
+            }
+        }
+        finally
+        {
+            _process.Dispose();
+            _shutdown.Dispose();
+            _ = _drainErrors.Exception;
+        }
+    }
+}
