@@ -4,14 +4,14 @@
 
 ## 開発者が用意する
 
-1. WPF の `desktop/windows/Momentia.Desktop.csproj` と製品 Rust ホスト、メディアワーカーを、同じリビジョンの固定 lock から Release ビルドする。WPF は `dotnet restore --locked-mode` の後に `dotnet build -c Release --no-restore`。Rust は実際に選んだツールチェーンで `cargo build --release --locked --offline`。依存キャッシュ準備は接続中に済ませる。
-2. `Momentia.Desktop.exe` と managed DLL、deps.json、runtimeconfig.json、`momentia-desktop-host.exe`、`momentia-media-worker.exe` を同じローカルフォルダーに揃える。実ビルドで必要なファイルを [配布前監査](release-audit.md) の明示的な manifest に記録する。製品ホストが揃う前の試験には [合成 WPF PoC](poc-native-preview.md) を使う。
+1. [README の手順](../README.md) に従い、PowerShell 7.2 以降で `tools/dev/Build.ps1` を実行する。WPF、Rust ホスト、メディアワーカーを、同じリビジョンの固定 lock から Release ビルドする。依存の準備が必要な場合は接続中に済ませる。このスクリプトは NuGet の外部フィードを使わず、Cargo もキャッシュでビルドする。
+2. `out/local-demo/<ビルド>/app/` に WPF の exe と managed DLL、deps.json、runtimeconfig.json、`momentia-desktop-host.exe`、`momentia-media-worker.exe` の6ファイルを揃える。同じビルドの `artifact-manifest.json` と `app/` を [配布前監査](release-audit.md) に渡す。ネイティブのリンクマップが必要なら `Build.ps1 -LinkMaps` で生成する。マップや `build.json` にはローカルパスが含まれるため手元で扱う。
 3. 受入環境に Microsoft 公式 Windows x64 **.NET Desktop Runtime** の最新サポート中の .NET 10 パッチを用意する。2026-11-23 現在は 10.0.15。オフラインの試験機には外部から取得した公式インストーラーを持ち込み、配布前に公式メタデータの SHA-512 と Microsoft Authenticode を確認する。タスク専用フォルダーでの試験には、対応する Core と Desktop の x64 ZIP を双方検証して同じ `dotnet` ルートに展開し、起動シェルでのみ `DOTNET_ROOT_X64` を指定できる。公開や家族への転送用のランタイム束は用意していない。[.NET 10 ダウンロード](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)・[公式 SHA-512](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)
 4. 変換まで試す場合は [P0-B](poc-encoder.md) と同一の検証済み FFmpeg / ffprobe および DLL 一式を、利用者が用意した別のローカルフォルダーに置く。配布前監査で既知ハッシュと一致を確認する。ソースや DLL が異なる FFmpeg ビルドを使う場合は、そのビルドの出力・プライバシー・ライセンスを確認する。
 
 ## オフラインで起動する
 
-必要な環境とファイルを先に導入した Windows x64 で、接続を遮断した試験環境から `Momentia.Desktop.exe` を起動する。最初は合成 JPEG/PNG 用の入力フォルダーと、別のローカル作業・出力フォルダーを指定する。候補のプレビュー、手動修正、プラン保存と再起動、横・縦 MP4 の生成と既定プレーヤーでの再生を確認する。入力の SHA-256 と mtime、生成された MP4 のハッシュ、実際にロードした `coreclr.dll` と `wpfgfx_cor3.dll` のパッチ版を控える。製品で確認した事実だけを記録してステージと同じハッシュへ結び付ける。
+必要な環境とファイルを先に導入した Windows x64 で、接続を遮断した試験環境から `tools/dev/Launch.ps1` を実行する。起動後に **合成デモを作成** を選び、内蔵の合成保存元を索引する。候補のプレビュー、手動修正、プラン保存と再起動、横・縦 MP4 の生成と既定プレーヤーでの再生を確認する。出力先は同期対象外の別のローカルフォルダーを選ぶ。入力の SHA-256 と mtime、生成された MP4 のハッシュ、実際にロードした `coreclr.dll` と `wpfgfx_cor3.dll` のパッチ版を控える。確認結果を試験に使ったステージのハッシュへ結び付ける。
 
 通常の PR チェックは [配布前監査](release-audit.md) のローカル `check.py` を使う。重い試験は必要時に個別実行する。50,000件は [カタログ PoC の合成ベンチマーク](poc-catalog.md)、MFT と Windows の再生は [エンコーダー PoC](poc-encoder.md)、プロセス別通信と通常終了・クラッシュは [ネイティブプレビューの合成試験](poc-native-preview.md) に手順がある。結果は集計値を記録し、原本、raw trace、巨大な動画やビルド成果物は Git/Issue/CI に追加しない。
 

@@ -1,8 +1,28 @@
 # Momentia
 
-## OSS調査・MVP設計の結果（2026-11-23）
+Momentia は、写真を選別して1枚1秒の振り返り動画を作る Windows 向けローカルアプリです。
 
-指定6件と追加候補のソース・許諾・保守状況を調査し、**Tauri 2 + React/TypeScript + Rust + SQLite + FFmpeg CLI** を推奨構成としました。Windows実機PoC・全依存/配布バイナリの監査は今後のゲートです。本体はまだ実装していません。
+## 合成素材の開発デモを起動する
+
+Windows x64 の WPF 画面、Rust ホスト、SQLite カタログ、メディアワーカーを使います。デモは内蔵の合成素材で索引、候補レビュー、並べ替え、MP4 書き出しを試せます。私的な写真の登録と家族配布には [残る受入条件](docs/release-offline.md) があります。
+
+開発時は Windows x64、PowerShell 7.2 以降、Git、.NET 10 SDK、Rust 1.100.0 Windows GNU と x64 の MinGW-w64 コンパイラ一式を用意します。Cargo の固定依存は事前にキャッシュします。起動には現在のセキュリティパッチが入った Windows x64 .NET 10 Desktop Runtime が必要です。[.NET 10 の公式配布](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
+
+```powershell
+pwsh -NoProfile -File tools/dev/Build.ps1
+pwsh -NoProfile -File tools/dev/Launch.ps1
+```
+
+作業用ツールチェーンの場合は `Build.ps1` に `-CargoHome`、`-RustupHome`、`-GnuBin`（gcc.exe・ar.exe・dlltool.exe のあるフォルダー）、`-RuntimeRoot`（検証済みの .NET x64 ランタイムルート）を指定できます。ビルドのたびに `out/local-demo/` に新しい起動フォルダーを作成します。 `Launch.ps1` はビルド時のハッシュ・ランタイムを確認して起動します。以前のビルドは `-Build` にフォルダー名を指定して起動できます。[ビルド・オフライン受入手順](docs/release-offline.md)
+
+1. **プロジェクト** で **合成デモを作成** を選びます。
+2. **保存元・索引** で合成保存元を選択し、索引を更新します。
+3. **期間・仕上がり** で選別し、**候補レビュー** と **タイムライン** で結果を確認します。
+4. 書き出す場合は、**エンコーダを設定** で別途用意した [検証済みの FFmpeg 一式](docs/poc-encoder.md) を指定します。**出力先を選んで書き出す** からローカルの保存先を選びます。
+
+## 設計・検証の記録
+
+初期の OSS 調査では Tauri 2 を候補にしました。Windows PoC の観測を受け、デモには WPF を採用しました。[WebView2 PoC](docs/poc-webview.md)・[WPF PoC](docs/poc-native-preview.md)
 
 - [調査報告・一次ソース](docs/research-report.md)
 - [OSSライセンス・配布条件](docs/oss-license-matrix.md)
@@ -10,7 +30,7 @@
 - [MVP画面・データモデル・PoC・開発Issue](docs/mvp-plan.md)
 - [未解決事項・採用ゲート](docs/open-questions.md)
 
-開発タスク: [先行PoC #1～#5 とMVP実装 #6～#10](https://github.com/KoheiKasahara/Momentia/issues)。以下の本文と従来の4資料は初期構想の記録として残しています。今回の決定事項は上の5資料を参照してください。
+開発タスクは [先行PoC #1～#5 とMVP実装 #6～#10](https://github.com/KoheiKasahara/Momentia/issues) にまとめています。次の節とそこで参照する4資料は初期構想の記録です。
 
 ## 初期構想
 
