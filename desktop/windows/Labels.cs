@@ -85,6 +85,7 @@ internal static class Labels
         "host_missing" => "同じフォルダーにローカルホストがありません。",
         "host_unavailable" or "host_disconnected" => "ローカルホストに接続できません。再接続してください。",
         "host_timeout" => "ホストの応答がありません。処理状態を確認してから再接続してください。",
+        "host_restart_required" => "診断ポリシーを確認できなくなりました。Momentiaを終了し、起動し直してください。",
         "host_busy" => "走査または書き出し中です。完了画面で進捗を確認してください。",
         "host_restarted" => "前回の処理は中断されました。再試行で同じ処理を続けられます。",
         "job_cancelled" => "この処理はキャンセルされました。",
