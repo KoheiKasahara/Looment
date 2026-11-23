@@ -349,7 +349,7 @@ impl Host {
             }
             "scan_start" => {
                 let arg: ScanArg = request.decode()?;
-                self.core()?.require_source(&arg.source_id)?;
+                self.core()?.require_scan_source(&arg.source_id)?;
                 self.queue(
                     Work::Scan {
                         source: SourceId(arg.source_id),
@@ -425,7 +425,7 @@ impl Host {
                 })?;
                 match &work {
                     Work::Scan { source } => {
-                        self.core()?.require_source(&source.0)?;
+                        self.core()?.require_scan_source(&source.0)?;
                     }
                     Work::Export { .. } => {
                         if !self.encoder.verified {
@@ -723,6 +723,14 @@ fn run_catalog_job(
 
 fn scan(core: &mut Core, worker: &MediaWorker, source: &SourceId, signal: &Signal) -> Result<()> {
     let deadline = Instant::now() + SCAN_TIME;
+    if core.scans_metadata_only(&source.0) {
+        let id = core.catalog.queue_scan(source, false)?;
+        let report = run_catalog_job(core, worker, id, deadline, signal)?;
+        let observed =
+            u32::try_from(report.observed).map_err(|_| Fault::new("catalog_integrity_error"))?;
+        signal.set_scan(observed, Some(observed));
+        return Ok(());
+    }
     let scope = core.require_source(&source.0)?;
     let lease = core
         .workspace

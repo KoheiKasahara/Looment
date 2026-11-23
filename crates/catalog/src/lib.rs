@@ -10,6 +10,8 @@ pub mod probe;
 mod cache;
 #[cfg(feature = "runtime")]
 mod catalog;
+#[cfg(feature = "runtime")]
+mod local_source;
 mod model;
 #[cfg(feature = "runtime")]
 mod synthetic;
@@ -20,6 +22,11 @@ pub use synthetic::{SyntheticFile, SyntheticLease, SyntheticWorkspace};
 
 #[cfg(feature = "runtime")]
 pub use catalog::{Catalog, ProgressReader};
+#[cfg(feature = "runtime")]
+pub use local_source::{
+    GeneratedLocalProof, LocalSourceEnrollment, LocalSourceIntent, LocalSourceOperation,
+    LocalSourcePrompt, LocalSourceState,
+};
 pub use model::*;
 #[cfg(feature = "runtime")]
 pub use worker::MediaWorker;
