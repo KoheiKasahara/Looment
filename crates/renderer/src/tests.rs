@@ -4,6 +4,10 @@ use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 
 use super::*;
 
+#[path = "release_acceptance.rs"]
+mod release_acceptance;
+pub(super) use release_acceptance::DestinationWriter;
+
 fn synthetic(red: u8) -> Vec<u8> {
     let mut encoded = Vec::new();
     PngEncoder::new(&mut encoded)
