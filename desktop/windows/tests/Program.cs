@@ -83,6 +83,14 @@ internal static partial class Program
             {
                 return RunSourceDialogModeProbe(Path.GetFullPath(probeDirectory));
             }
+            if (args.SequenceEqual(["--local-source-analysis-locked"]))
+            {
+                return RunLocalAnalysisAcceptance(null, null);
+            }
+            if (args is ["--local-source-analysis", string generatedDirectory, string analysisEncoderDirectory])
+            {
+                return RunLocalAnalysisAcceptance(Path.GetFullPath(generatedDirectory), Path.GetFullPath(analysisEncoderDirectory));
+            }
             if (args.Length != 0)
             {
                 return 64;

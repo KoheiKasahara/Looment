@@ -81,7 +81,7 @@ internal sealed record CatalogRow(
 internal sealed record SourceRow(string SourceId, string Kind, bool Available, string Guidance, ulong Observed,
     ulong Pending, ulong? Unsupported, ulong? Skipped, bool MetadataOnly = false)
 {
-    public string Label => MetadataOnly ? "合成保存元・メタデータのみ" : Labels.Source(Kind);
+    public string Label => MetadataOnly ? "登録した合成保存元" : Labels.Source(Kind);
     public string Status => $"{(Available ? "利用可能" : "接続待ち")}　{Observed} 件　{(MetadataOnly ? "本文未解析" : "未取得")} {Pending}";
     public string Counts => $"未対応 {Labels.Count(Unsupported)}　スキップ {Labels.Count(Skipped)}";
 }

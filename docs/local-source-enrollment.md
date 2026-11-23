@@ -52,4 +52,10 @@ py -B crates/desktop-host/tests/windows_local_source.py run --host $hostExe --na
 py -B crates/desktop-host/tests/windows_local_analysis.py run --host $hostExe --namespace $env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE --container $fixture --encoder '<検証済みP0-Bの絶対パス>'
 ```
 
-試験はメタデータから明示解析へ遷移し、PNGサムネイル、重複のバイト比較、固定と再選別、1080p・90フレームのH.264 MP4のフルデコードを検証する。固定したPNGを改名しても同じ素材ID・revisionを保つ。同一ID・長さ・変更時刻でバイトを変えると、旧計画は再走査前も再解析後も `source_unavailable` で停止する。再選別は固定素材に書き出しを阻止する要確認項目を返す。復元と再解析後は同じ素材ID・revisionが再び候補になり、旧選別版とジョブ履歴を再起動後も読み出せる。WPFの画像解析の確認画面は別の接続段階。
+試験はメタデータから明示解析へ遷移し、PNGサムネイル、重複のバイト比較、固定と再選別、1080p・90フレームのH.264 MP4のフルデコードを検証する。固定したPNGを改名しても同じ素材ID・revisionを保つ。同一ID・長さ・変更時刻でバイトを変えると、旧計画は再走査前も再解析後も `source_unavailable` で停止する。再選別は固定素材に書き出しを阻止する要確認項目を返す。復元と再解析後は同じ素材ID・revisionが再び候補になり、旧選別版とジョブ履歴を再起動後も読み出せる。
+
+## WPFの画像解析確認
+
+登録済みの合成保存元のメタデータ走査後に「画像解析を確認」を押す。確認画面はホストが返したJPEG・PNGの対象件数と、比較情報・サムネイルの作成を説明する。既定の選択は「取り消す」。開始したジョブを中止した場合は保存元に戻り、新たな確認から再開する。完了画面から候補レビューを開き、再選別と書き出しへ進める。通常ビルドではボタンは無効。
+
+実WPFの受入では、v4ホストとworkerを `Momentia.Desktop.Tests.exe` に隣接配置する。隔離試験ビルドには新しいGUIDと、`windows_local_analysis.py seed` で `external-fixture` に生成した認可情報を使う。`--local-source-analysis <external-fixtureの絶対パス> <検証済みP0-Bの絶対パス>` が事前登録後の実UIを操作し、取消時に解析ジョブ・素材revision・サムネイルが作られないこと、中止後の再承認、レビューとMP4作成を確認する。通常ビルドは、合成専用の別GUIDを使って `--local-source-analysis-locked` で確認できる。受入では試験ハーネスが合成出力先を指定する。
