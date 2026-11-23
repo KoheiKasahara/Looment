@@ -2,31 +2,36 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace Momentia.Desktop;
 
 internal sealed record KnownFolderChoice(string Label, string Directory);
 
-public partial class LocalPathDialog : Window
+public partial class LocalPathDialog : UserControl
 {
     private readonly bool _output;
     private readonly bool _confirming;
+    private readonly TaskCompletionSource<bool> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal Task<bool> Completion => _completion.Task;
+    internal string Title => Heading.Text;
     internal string? ChosenPath { get; private set; }
 
     internal LocalPathDialog(string title, string guidance,
-        bool output, IReadOnlyList<KnownFolderChoice>? choices)
+        bool output, IReadOnlyList<KnownFolderChoice>? choices,
+        string accept = "この場所を使う", string cancel = "キャンセル")
     {
         _output = output;
         _confirming = choices is null;
         InitializeComponent();
-        Title = Heading.Text = title;
+        Heading.Text = title;
+        AutomationProperties.SetName(this, title);
         DialogGuidance.Text = guidance;
+        AcceptPath.Content = accept;
+        CancelDialog.Content = cancel;
         if (_confirming)
         {
             PathFields.Visibility = Visibility.Collapsed;
-            AcceptPath.Content = "確認して続ける";
-            AcceptPath.IsDefault = false;
-            CancelDialog.IsDefault = true;
             Loaded += (_, _) => CancelDialog.Focus();
             return;
         }
@@ -74,16 +79,57 @@ public partial class LocalPathDialog : Window
                 : @"ドライブ名から始まるフォルダーのフルパスを入力してください（例 C:\Video）。");
     }
 
-    private void Accept(object sender, RoutedEventArgs args)
+    internal void Cancel() => _completion.TrySetResult(false);
+
+    private void CancelClicked(object sender, RoutedEventArgs args) => Cancel();
+
+    private void OnDialogKey(object sender, KeyEventArgs args)
+    {
+        if (args.Key == Key.Tab && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift)
+        {
+            args.Handled = true;
+            MoveFocusInPanel(Keyboard.Modifiers == ModifierKeys.Shift);
+        }
+        else if (args.Key == Key.Escape)
+        {
+            args.Handled = true;
+            Cancel();
+        }
+        else if (args.Key == Key.Enter)
+        {
+            args.Handled = true;
+            if (CancelDialog.IsKeyboardFocusWithin)
+            {
+                Cancel();
+            }
+            else if (AcceptPath.IsEnabled)
+            {
+                Complete();
+            }
+        }
+    }
+
+    private void MoveFocusInPanel(bool backward)
+    {
+        Control[] controls = [SuggestedPaths, PathText, AcceptPath, CancelDialog];
+        Control[] available = controls.Where(control => control.IsVisible && control.IsEnabled).ToArray();
+        int current = Array.FindIndex(available, control => control.IsKeyboardFocusWithin);
+        int next = current < 0 ? 0 : (current + (backward ? -1 : 1) + available.Length) % available.Length;
+        available[next].Focus();
+    }
+
+    private void Accept(object sender, RoutedEventArgs args) => Complete();
+
+    private void Complete()
     {
         if (_confirming)
         {
-            DialogResult = true;
+            _completion.TrySetResult(true);
         }
         else if (LocalPathInput.TryNormalize(PathText.Text, _output, out string? path))
         {
             ChosenPath = path;
-            DialogResult = true;
+            _completion.TrySetResult(true);
         }
     }
 }

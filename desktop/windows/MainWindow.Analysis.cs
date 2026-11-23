@@ -1,6 +1,4 @@
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media;
 
 namespace Momentia.Desktop;
 
@@ -31,7 +29,7 @@ public partial class MainWindow
                 throw new HostFault("protocol_error");
             }
 
-            if (!ConfirmSourceAnalysis(proposal.EligibleCount) || _closing)
+            if (!await ConfirmSourceAnalysisAsync(proposal.EligibleCount) || _closing)
             {
                 ShowStatus("画像解析を取り消しました。");
                 return;
@@ -56,44 +54,8 @@ public partial class MainWindow
         });
     }
 
-    private bool ConfirmSourceAnalysis(uint count)
-    {
-        var dialog = new Window
-        {
-            Owner = this, Title = "画像解析の確認", Width = 460, SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
-            ShowInTaskbar = false, Background = (Brush)FindResource("Paper")
-        };
-        var summary = new TextBlock
-        {
-            Name = "AnalysisSummary", Style = (Style)FindResource("Body"),
-            Text = $"JPEG・PNG {count:N0} 件を読み取り、候補の比較情報とサムネイルを作ります。\n原本は読み取り専用で扱います。"
-        };
-        var cancel = new Button
-        {
-            Name = "CancelAnalysisConfirmation", Content = "取り消す", IsCancel = true, IsDefault = true,
-            Style = (Style)FindResource(typeof(Button))
-        };
-        var confirm = new Button
-        {
-            Name = "ConfirmAnalysisButton", Content = "解析を開始", Style = (Style)FindResource("Primary")
-        };
-        cancel.Click += (_, _) => dialog.DialogResult = false;
-        confirm.Click += (_, _) => dialog.DialogResult = true;
-        dialog.Loaded += (_, _) => cancel.Focus();
-        dialog.Content = new StackPanel
-        {
-            Margin = new Thickness(22),
-            Children =
-            {
-                summary,
-                new WrapPanel
-                {
-                    Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Right,
-                    Children = { cancel, confirm }
-                }
-            }
-        };
-        return RunNativeDialog(dialog.ShowDialog) == true;
-    }
+    private Task<bool> ConfirmSourceAnalysisAsync(uint count) =>
+        ConfirmInWindowAsync("画像解析の確認",
+            $"JPEG・PNG {count:N0} 件を読み取り、候補の比較情報とサムネイルを作ります。\n原本は読み取り専用で扱います。",
+            "解析を開始", "取り消す");
 }

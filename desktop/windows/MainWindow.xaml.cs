@@ -29,13 +29,12 @@ public partial class MainWindow : Window
     private bool _canExport;
     private long? _projectsNext;
     private readonly HashSet<long> _knownEdited = [];
-    internal bool ExposeDialogsForTest { private get; init; }
-    internal Action<string>? PathPhaseForTest { private get; set; }
+    internal Action<bool>? ObserveModalForTest { private get; set; }
 
     internal MainWindow(IHostSession? testHost = null, Func<string?>? chooseExportDestination = null)
     {
         _host = testHost;
-        _chooseExportDestination = chooseExportDestination ?? ChooseExportDestination;
+        _chooseExportDestination = chooseExportDestination;
         InitializeComponent();
         _jobTimer.Tick += OnJobTimer;
         UpdateControls();
@@ -44,6 +43,7 @@ public partial class MainWindow : Window
     internal async Task CloseHostAsync()
     {
         _closing = true;
+        (PathModalContent.Content as LocalPathDialog)?.Cancel();
         _jobTimer.Stop();
         _imageGeneration.Cancel();
         if (_host is not null)
@@ -112,57 +112,56 @@ public partial class MainWindow : Window
         return _host.CallAsync<T>(operation, arguments, cancellation);
     }
 
-    private static T RunNativeDialog<T>(Func<T> show)
+    private async Task<string?> ChooseLocalPathAsync(string title, string guidance, bool output, params KnownFolderChoice?[] choices)
     {
-        if (!ProcessPrivacy.TryRunNativeDialog("Momentia.Desktop.exe", show, out T result))
+        var dialog = new LocalPathDialog(title, guidance, output, choices.OfType<KnownFolderChoice>().ToArray());
+        return await ShowModalAsync(dialog) ? dialog.ChosenPath : null;
+    }
+
+    private Task<bool> ConfirmInWindowAsync(string title, string message,
+        string accept = "確認して続ける", string cancel = "キャンセル") =>
+        ShowModalAsync(new LocalPathDialog(title, message, output: false, choices: null, accept, cancel));
+
+    private async Task<bool> ShowModalAsync(LocalPathDialog dialog)
+    {
+        const string executable = "Momentia.Desktop.exe";
+        uint before = ProcessPrivacy.ReadErrorMode();
+        if (!ProcessPrivacy.CheckPreservedErrorMode(executable, before))
         {
             throw new HostFault("privacy_policy");
         }
-        return result;
-    }
 
-    private string? ChooseLocalPath(string title, string guidance, bool output, params KnownFolderChoice?[] choices)
-    {
-        PathPhaseForTest?.Invoke("create-picker");
-        var dialog = CreateLocalPathDialog(title, guidance, output, choices.OfType<KnownFolderChoice>().ToArray());
-        PathPhaseForTest?.Invoke("picker-check");
-        return RunNativeDialog(() =>
+        IInputElement? previous = Keyboard.FocusedElement;
+        ObserveModalForTest?.Invoke(true);
+        NavigationPane.IsEnabled = ShellBody.IsEnabled = false;
+        PathModalContent.Content = dialog;
+        PathModalOverlay.Visibility = Visibility.Visible;
+        try
         {
-            PathPhaseForTest?.Invoke("picker-modal");
-            bool? result = dialog.ShowDialog();
-            PathPhaseForTest?.Invoke("picker-readback");
-            return result;
-        }) == true ? dialog.ChosenPath : null;
-    }
-
-    private bool ConfirmLocalPath(string title, string message)
-    {
-        var dialog = CreateLocalPathDialog(title, message, output: false, choices: null);
-        PathPhaseForTest?.Invoke("confirm-check");
-        return RunNativeDialog(() =>
-        {
-            PathPhaseForTest?.Invoke("confirm-modal");
-            bool? result = dialog.ShowDialog();
-            PathPhaseForTest?.Invoke("confirm-readback");
-            return result;
-        }) == true;
-    }
-
-    private LocalPathDialog CreateLocalPathDialog(string title, string guidance, bool output,
-        IReadOnlyList<KnownFolderChoice>? choices)
-    {
-        var dialog = new LocalPathDialog(title, guidance, output, choices);
-        if (ExposeDialogsForTest)
-        {
-            // Give the isolated input tool a distinct window target.
-            dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            dialog.ShowInTaskbar = true;
+            bool accepted = await dialog.Completion;
+            if (!ProcessPrivacy.CheckPreservedErrorMode(executable, before))
+            {
+                throw new HostFault("privacy_policy");
+            }
+            return accepted && !_closing;
         }
-        else
+        finally
         {
-            dialog.Owner = this;
+            PathModalOverlay.Visibility = Visibility.Collapsed;
+            PathModalContent.Content = null;
+            NavigationPane.IsEnabled = ShellBody.IsEnabled = true;
+            ObserveModalForTest?.Invoke(false);
+            if (previous is UIElement focus)
+            {
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+                {
+                    if (!_closing && focus.IsEnabled && focus.IsVisible)
+                    {
+                        focus.Focus();
+                    }
+                });
+            }
         }
-        return dialog;
     }
 
     private static KnownFolderChoice? FolderChoice(string label, string? directory) =>
@@ -528,6 +527,10 @@ public partial class MainWindow : Window
 
     private async void OnWindowKey(object sender, KeyEventArgs args)
     {
+        if (PathModalOverlay.Visibility == Visibility.Visible)
+        {
+            return;
+        }
         Key key = args.Key == Key.System ? args.SystemKey : args.Key;
         ModifierKeys modifiers = Keyboard.Modifiers;
         if (modifiers == ModifierKeys.Alt && key is >= Key.D1 and <= Key.D6)

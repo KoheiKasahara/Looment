@@ -10,7 +10,7 @@ namespace Momentia.Desktop;
 public partial class MainWindow
 {
     private const int ExportSlotLimit = 120;
-    private readonly Func<string?> _chooseExportDestination;
+    private readonly Func<string?>? _chooseExportDestination;
     private readonly DispatcherTimer _jobTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
     private string? _sourcesNext;
     private long? _entriesNext;
@@ -110,7 +110,7 @@ public partial class MainWindow
     {
         await RunAsync(async () =>
         {
-            string? directory = ChooseLocalPath("エンコーダのフォルダーを選択",
+            string? directory = await ChooseLocalPathAsync("エンコーダのフォルダーを選択",
                 "FFmpegとffprobeのあるフォルダーを指定すると、ホストがエンコーダを検証します。",
                 output: false, FolderChoice("今回検証したエンコーダのフォルダー", _previousEncoderFolder),
                 FolderChoice("合成試験のエンコーダフォルダー", EncoderDialogDirectory));
@@ -144,29 +144,27 @@ public partial class MainWindow
         }
         await RunAsync(async () =>
         {
-            string? destination = _chooseExportDestination();
+            string? destination = _chooseExportDestination is { } chooseForTest
+                ? chooseForTest()
+                : await ChooseExportDestinationAsync();
             if (destination is null)
             {
                 ShowStatus("書き出し先の選択を取り消しました。");
                 return;
             }
-            PathPhaseForTest?.Invoke("export-ipc");
             JobInfo job = await CallAsync<JobInfo>("export_start", new
             {
                 project_id = plan.Project, expected_revision = plan.Revision, output_path = destination
             });
-            PathPhaseForTest?.Invoke("export-reply");
             _chosenExport = (job.JobId, destination);
             SetJob(job, "export");
-            PathPhaseForTest?.Invoke("export-navigation");
             Navigate(Screen.Recovery);
         });
     }
 
-    private string? ChooseExportDestination()
+    private async Task<string?> ChooseExportDestinationAsync()
     {
-        PathPhaseForTest?.Invoke("videos-setting");
-        string? destination = ChooseLocalPath("書き出すMP4の保存先を選択",
+        string? destination = await ChooseLocalPathAsync("書き出すMP4の保存先を選択",
             "候補フォルダーを選んでファイル名を変更するか、MP4のフルパスを入力してください。",
             output: true, FolderChoice("今回完成したMP4のフォルダー", _previousExportFolder),
             FolderChoice("合成試験の出力フォルダー", ExportDialogDirectory),
@@ -176,7 +174,6 @@ public partial class MainWindow
         {
             return null;
         }
-        PathPhaseForTest?.Invoke("output-capacity");
         bool knownOneDrive = IsUnderKnownOneDrive(destination, [
             Environment.GetEnvironmentVariable("OneDrive"),
             Environment.GetEnvironmentVariable("OneDriveConsumer"),
@@ -186,7 +183,7 @@ public partial class MainWindow
             ? "OneDrive の設定先に含まれます。保存後に OneDrive が MP4 を転送する場合があります。"
             : "この保存先の同期設定は確認できません。同期フォルダーに保存すると、同期サービスが MP4 を転送する場合があります。";
         string summary = $"{destination}\n\n{OutputVolumeSpace(destination)}\n{sync}";
-        return ConfirmLocalPath("書き出し先の確認", summary) ? destination : null;
+        return await ConfirmInWindowAsync("書き出し先の確認", summary) ? destination : null;
     }
 
     internal static bool IsUnderKnownOneDrive(string destination, IEnumerable<string?> roots)
@@ -302,15 +299,7 @@ public partial class MainWindow
     {
         if (_job is JobInfo previous)
         {
-            if (previous.Kind == "export")
-            {
-                PathPhaseForTest?.Invoke("export-progress-request");
-            }
             JobInfo current = await CallAsync<JobInfo>("job_get", new { previous.Kind, previous.JobId });
-            if (previous.Kind == "export")
-            {
-                PathPhaseForTest?.Invoke("export-progress-" + current.State);
-            }
             SetJob(current, previous.Kind);
             if (previous.Running && !current.Running && _currentScreen == Screen.Recovery)
             {

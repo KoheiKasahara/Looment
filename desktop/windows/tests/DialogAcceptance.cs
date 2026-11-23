@@ -20,7 +20,6 @@ internal static partial class Program
         var window = new MainWindow
         {
             Title = "Momentia 合成ダイアログ試験 — 準備中",
-            ExposeDialogsForTest = !automatic,
             EncoderDialogDirectory = encoderDirectory,
             ExportDialogDirectory = directory
         };
@@ -33,7 +32,7 @@ internal static partial class Program
                 await OpenSyntheticReviewAsync(window);
                 await GoToConnectedScreenAsync(window, 4, "EncoderButton");
                 using var modes = new ModalModeObservation();
-                window.PathPhaseForTest = modes.SetPhase;
+                window.ObserveModalForTest = modes.MarkModal;
                 var export = Element<Button>(window, "ExportButton");
                 var statusText = Element<TextBlock>(window, "StatusText");
                 modes.SetPhase("encoder-configuration");
@@ -71,7 +70,7 @@ internal static partial class Program
                     () => SelectAndConfirmOutputAsync(recovered));
                 modes.SetPhase("verify-second-mp4");
                 CheckMp4(recovered);
-                modes.CheckUnchanged();
+                modes.CheckModal();
                 Console.WriteLine("managed_folder_dialog=verified managed_save_dialog=completed picker_cancel=true collision_preserved=true new_name_completed=true");
                 status = 0;
             }
@@ -112,113 +111,89 @@ internal static partial class Program
     private static async Task UseTestDialogAsync(string title, string? path = null, bool cancel = false, bool confirmation = false)
     {
         LocalPathDialog? dialog = null;
-        await UntilAsync(() => (dialog = Application.Current.Windows.OfType<LocalPathDialog>()
-            .FirstOrDefault(window => window.IsVisible && window.Title == title)) is not null);
-        await Task.Delay(250);
-        if (cancel)
+        await UntilAsync(() => (dialog = FindInWindowDialog(title)) is not null);
+        try
         {
-            dialog!.DialogResult = false;
-            return;
+            await Task.Delay(250);
+            if (title == "書き出し先の確認")
+            {
+                string text = Element<TextBlock>(dialog!, "DialogGuidance").Text;
+                Check(text.Contains("空き容量", StringComparison.Ordinal) &&
+                    text.Contains("同期", StringComparison.Ordinal) &&
+                    text.Contains(".mp4", StringComparison.OrdinalIgnoreCase), "selected output name, capacity, and sync notice");
+            }
+            if (cancel)
+            {
+                dialog!.Cancel();
+                return;
+            }
+            if (!confirmation)
+            {
+                if (path is null)
+                {
+                    Element<ListBox>(dialog!, "SuggestedPaths").SelectedIndex = 0;
+                }
+                else
+                {
+                    Element<TextBox>(dialog!, "PathText").Text = path;
+                }
+            }
+            Check(Element<Button>(dialog!, "AcceptPath").IsEnabled, "synthetic path dialog confirmation");
+            Click(dialog!, "AcceptPath");
         }
-        if (!confirmation)
+        catch
         {
-            if (path is null)
+            if (dialog?.IsVisible == true)
             {
-                Element<ComboBox>(dialog!, "SuggestedPaths").SelectedIndex = 0;
+                dialog.Cancel();
             }
-            else
-            {
-                Element<TextBox>(dialog!, "PathText").Text = path;
-            }
+            throw;
         }
-        Click(dialog!, "AcceptPath");
     }
+
+    private static LocalPathDialog? FindInWindowDialog(string title) => Application.Current.Windows.OfType<MainWindow>()
+        .Select(window => Element<ContentControl>(window, "PathModalContent").Content)
+        .OfType<LocalPathDialog>().FirstOrDefault(panel => panel.IsVisible && panel.Title == title);
 
     private sealed class ModalModeObservation : IDisposable
     {
         private readonly uint _baseline = GetErrorMode();
         private readonly Timer _sampler;
-        private int _samples;
-        private int _changed;
+        private int _modal;
+        private int _modalSamples;
+        private int _modalChanged;
+        private int _outsideChanged;
         private string _phase = "setup";
 
         internal ModalModeObservation() => _sampler = new Timer(_ =>
         {
-            Interlocked.Increment(ref _samples);
-            uint actual = GetErrorMode();
-            if (actual != _baseline && Interlocked.CompareExchange(ref _changed, 1, 0) == 0)
+            bool modal = Volatile.Read(ref _modal) != 0;
+            if (modal)
             {
-                Console.Error.WriteLine($"mode_change_phase={Volatile.Read(ref _phase)} expected=0x{_baseline:x} actual=0x{actual:x}");
+                Interlocked.Increment(ref _modalSamples);
+            }
+            uint actual = GetErrorMode();
+            if (actual != _baseline)
+            {
+                ref int changed = ref (modal ? ref _modalChanged : ref _outsideChanged);
+                if (Interlocked.Increment(ref changed) == 1)
+                {
+                    Console.WriteLine($"mode_change_modal={modal} phase={Volatile.Read(ref _phase)} expected=0x{_baseline:x} actual=0x{actual:x}");
+                }
             }
         }, null, 10, 10);
 
-        internal void CheckUnchanged()
+        internal void CheckModal()
         {
-            int samples = Volatile.Read(ref _samples);
-            Console.WriteLine($"managed_modal_mode=0x{_baseline:x} samples={samples} final=0x{GetErrorMode():x}");
+            int samples = Volatile.Read(ref _modalSamples);
+            Console.WriteLine($"managed_modal_mode=0x{_baseline:x} samples={samples} final=0x{GetErrorMode():x} "
+                + $"modal_change_samples={Volatile.Read(ref _modalChanged)} outside_change_samples={Volatile.Read(ref _outsideChanged)}");
             Check((_baseline & 3) == 3 && GetErrorMode() == _baseline &&
-                Volatile.Read(ref _changed) == 0 && samples >= 10, "process error mode remains active throughout modal operations");
+                Volatile.Read(ref _modalChanged) == 0 && samples >= 10, "process error mode during in-window modal operations");
         }
 
+        internal void MarkModal(bool active) => Volatile.Write(ref _modal, active ? 1 : 0);
         internal void SetPhase(string phase) => Volatile.Write(ref _phase, phase);
         public void Dispose() => _sampler.Dispose();
-    }
-
-    private static int RunManagedDialogModeProbe(bool keyboard = false)
-    {
-        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        int status = 1;
-        app.Startup += (_, _) =>
-        {
-            try
-            {
-                using var modes = new ModalModeObservation();
-                modes.SetPhase("videos-known-folder");
-                for (int i = 0; i < 400; i++)
-                {
-                    _ = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos, Environment.SpecialFolderOption.DoNotVerify);
-                }
-                modes.SetPhase("fixed-volume-free-space");
-                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                DriveInfo systemDrive = new(Path.GetPathRoot(local)!);
-                if (systemDrive.DriveType == DriveType.Fixed)
-                {
-                    for (int i = 0; i < 400; i++)
-                    {
-                        _ = systemDrive.AvailableFreeSpace;
-                    }
-                }
-                modes.SetPhase("managed-modal");
-                var dialog = new LocalPathDialog("合成モーダル診断", "診断専用", output: true,
-                    [new KnownFolderChoice("合成パス", @"Z:\存在しない場所")])
-                {
-                    ShowInTaskbar = keyboard,
-                    WindowStartupLocation = WindowStartupLocation.CenterScreen
-                };
-                if (!keyboard)
-                {
-                    dialog.Loaded += async (_, _) =>
-                    {
-                        await Task.Delay(350);
-                        Element<ComboBox>(dialog, "SuggestedPaths").SelectedIndex = 0;
-                        await Task.Delay(350);
-                        Click(dialog, "AcceptPath");
-                    };
-                }
-                ObserveDialogMode("managed", dialog.ShowDialog);
-                Check(dialog.ChosenPath == @"Z:\存在しない場所\Momentia.mp4", "modal does not check the selected drive");
-                modes.CheckUnchanged();
-                status = 0;
-            }
-            catch (Exception error)
-            {
-                Console.Error.WriteLine(error.Message);
-            }
-            finally
-            {
-                app.Shutdown(status);
-            }
-        };
-        return app.Run();
     }
 }

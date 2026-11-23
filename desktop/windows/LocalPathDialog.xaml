@@ -1,31 +1,38 @@
-<Window x:Class="Momentia.Desktop.LocalPathDialog"
+<UserControl x:Class="Momentia.Desktop.LocalPathDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="594" MaxHeight="520" ResizeMode="NoResize" SizeToContent="Height" ShowInTaskbar="False"
-        WindowStartupLocation="CenterOwner" FontFamily="Yu Gothic UI, Meiryo" FontSize="14" Language="ja-JP"
-        Background="{DynamicResource Canvas}">
-    <Window.Resources>
+        Width="594" MaxHeight="520" FontFamily="Yu Gothic UI, Meiryo" FontSize="14" Language="ja-JP"
+        KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="OnDialogKey">
+    <UserControl.Resources>
         <ResourceDictionary Source="Theme.xaml"/>
-    </Window.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="22">
-            <TextBlock x:Name="Heading" Style="{StaticResource Section}" TextWrapping="Wrap"/>
-            <TextBlock x:Name="DialogGuidance" Style="{StaticResource Body}" TextWrapping="Wrap" Margin="0,5,0,12"/>
-            <StackPanel x:Name="PathFields">
-                <StackPanel x:Name="SuggestionsPanel" Margin="0,0,0,9">
-                    <Label Content="候補フォルダー" Target="{Binding ElementName=SuggestedPaths}"/>
-                    <ComboBox x:Name="SuggestedPaths" AutomationProperties.Name="候補フォルダー"
-                              DisplayMemberPath="Label" SelectionChanged="SuggestionChanged"/>
+    </UserControl.Resources>
+    <Border Style="{StaticResource Surface}" Padding="0">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+            <StackPanel Margin="22">
+                <TextBlock x:Name="Heading" Style="{StaticResource Section}" TextWrapping="Wrap"/>
+                <TextBlock x:Name="DialogGuidance" Style="{StaticResource Body}" TextWrapping="Wrap" Margin="0,5,0,12"/>
+                <StackPanel x:Name="PathFields">
+                    <StackPanel x:Name="SuggestionsPanel" Margin="0,0,0,9">
+                        <Label Content="候補フォルダー" Target="{Binding ElementName=SuggestedPaths}"/>
+                        <ListBox x:Name="SuggestedPaths" AutomationProperties.Name="候補フォルダー"
+                                  DisplayMemberPath="Label" SelectionChanged="SuggestionChanged">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="AutomationProperties.Name" Value="{Binding Label}"/>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                        </ListBox>
+                    </StackPanel>
+                    <Label x:Name="PathLabel" Target="{Binding ElementName=PathText}"/>
+                    <TextBox x:Name="PathText" MaxLength="32767" TextChanged="PathChanged"/>
+                    <TextBlock x:Name="PathAdvice" Style="{StaticResource Body}" Margin="0,5,0,0"/>
                 </StackPanel>
-                <Label x:Name="PathLabel" Target="{Binding ElementName=PathText}"/>
-                <TextBox x:Name="PathText" MaxLength="32767" TextChanged="PathChanged"/>
-                <TextBlock x:Name="PathAdvice" Style="{StaticResource Body}" Margin="0,5,0,0"/>
+                <WrapPanel Margin="0,14,0,0" HorizontalAlignment="Right">
+                    <Button x:Name="AcceptPath" Content="この場所を使う"
+                            Style="{StaticResource Primary}" Click="Accept"/>
+                    <Button x:Name="CancelDialog" Content="キャンセル" Click="CancelClicked"/>
+                </WrapPanel>
             </StackPanel>
-            <WrapPanel Margin="0,14,0,0" HorizontalAlignment="Right">
-                <Button x:Name="AcceptPath" Content="この場所を使う" IsDefault="True"
-                        Style="{StaticResource Primary}" Click="Accept"/>
-                <Button x:Name="CancelDialog" Content="キャンセル" IsCancel="True"/>
-            </WrapPanel>
-        </StackPanel>
-    </ScrollViewer>
-</Window>
+        </ScrollViewer>
+    </Border>
+</UserControl>

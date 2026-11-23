@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Momentia.Desktop;
 
 namespace Momentia.Desktop.Tests;
@@ -65,7 +66,11 @@ internal static partial class Program
                 }
                 else
                 {
+                    using var modes = new ModalModeObservation();
+                    modes.SetPhase("analysis");
+                    window.ObserveModalForTest = modes.MarkModal;
                     await CheckLocalAnalysisAsync(window, host, source, output!);
+                    modes.CheckModal();
                 }
                 status = 0;
             }
@@ -151,28 +156,27 @@ internal static partial class Program
         Console.WriteLine("analysis_ui_cancel=no_job_or_assets analysis_ui_retry=fresh_consent analysis_ui_review=thumbnail analysis_ui_export=completed");
     }
 
-    private static Window? AnalysisDialog() => Application.Current.Windows.OfType<Window>()
-        .SingleOrDefault(window => window.Title == "画像解析の確認" && window.IsVisible);
+    private static LocalPathDialog? AnalysisDialog() => FindInWindowDialog("画像解析の確認");
 
     private static async Task ActOnAnalysisDialogAsync(MainWindow window, bool approve, int? expectedCount)
     {
         Click(window, "AnalyzeSourceButton");
         await UntilAsync(() => AnalysisDialog() is not null);
-        Window dialog = AnalysisDialog()!;
-        var panel = (StackPanel)dialog.Content;
-        var text = (TextBlock)panel.Children[0];
-        var choices = (WrapPanel)panel.Children[1];
-        var cancel = (Button)choices.Children[0];
-        var confirm = (Button)choices.Children[1];
+        LocalPathDialog dialog = AnalysisDialog()!;
+        var text = Element<TextBlock>(dialog, "DialogGuidance");
+        var cancel = Element<Button>(dialog, "CancelDialog");
+        var confirm = Element<Button>(dialog, "AcceptPath");
+        await UntilAsync(() => Keyboard.FocusedElement == cancel);
+        await Task.Delay(220);
         bool namesCount = expectedCount.HasValue
             ? text.Text.Contains($"JPEG・PNG {expectedCount.Value} 件", StringComparison.Ordinal)
             : Enumerable.Range(1, 4).Any(count => text.Text.Contains($"JPEG・PNG {count} 件", StringComparison.Ordinal));
-        bool verified = dialog.Owner == window && namesCount &&
+        bool verified = Window.GetWindow(dialog) == window && namesCount &&
             text.Text.Contains("サムネイル", StringComparison.Ordinal) && text.Text.Contains("読み取り専用", StringComparison.Ordinal) &&
-            cancel.IsDefault && cancel.IsCancel &&
-            !confirm.IsDefault && (GetErrorMode() & 3) == 3;
+            cancel.Content as string == "取り消す" && confirm.Content as string == "解析を開始" &&
+            Keyboard.FocusedElement == cancel && !Element<ListBox>(window, "Navigation").IsEnabled && (GetErrorMode() & 3) == 3;
         (approve && verified ? confirm : cancel).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Check(verified, "owned modal shows the exact operation and defaults to cancel with process guards intact");
+        Check(verified, "in-window confirmation names the operation and defaults to cancel with process guards intact");
         await UntilAsync(() => AnalysisDialog() is null);
     }
 }

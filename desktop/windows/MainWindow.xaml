@@ -33,7 +33,7 @@
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="218"/><ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
-        <Grid Background="{StaticResource Rail}" Margin="0">
+        <Grid x:Name="NavigationPane" Background="{StaticResource Rail}" Margin="0">
             <Grid.RowDefinitions>
                 <RowDefinition Height="112"/><RowDefinition Height="*"/><RowDefinition Height="86"/>
             </Grid.RowDefinitions>
@@ -85,7 +85,7 @@
             </StackPanel>
         </Grid>
 
-        <Grid Grid.Column="1" Margin="27,19,26,19">
+        <Grid x:Name="ShellBody" Grid.Column="1" Margin="27,19,26,19">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
             </Grid.RowDefinitions>
@@ -430,5 +430,9 @@
                 </Grid>
             </Grid>
         </Grid>
+        <Border x:Name="PathModalOverlay" Grid.ColumnSpan="2" Panel.ZIndex="10" Background="#9916221A"
+                Visibility="Collapsed">
+            <ContentControl x:Name="PathModalContent" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
     </Grid>
 </Window>

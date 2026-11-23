@@ -59,7 +59,7 @@ dotnet build -c Release --no-restore
 
 最終開発ビルドの通常動作では、実際の `Momentia.Desktop.exe` の起動・終了に加え、同じビルドの WPF DLL、Rust ホストとメディアワーカーを隣接配置したテストハーネスの `Momentia.Desktop.Tests.exe --native-export <検証済みFFmpegフォルダー>` で合成索引・書き出しを実行する。Procmon の Network と Process and Thread を有効にし、本体とテスト exe、`momentia-desktop-host.exe`、`momentia-media-worker.exe`、`ffmpeg.exe`、`ffprobe.exe`、関連 WER を観測する。短時間で終了する子もプロセス開始・終了イベントから親 PID と開始時刻で対応づけ、通信イベントを同じ試行に集計する。ハーネスの通常終了・取消と、この PoC の managed クラッシュはそれぞれ別の証拠。最終製品 exe やネイティブ子のクラッシュに伴う送信の判定には、隔離環境で実際の障害と関連 WER の観測が必要になる。[統合デモのビルド・起動](release-offline.md)・[Windows テストハーネス](desktop.md)
 
-統合WPFの標準フォルダー／保存先ダイアログでは、表示中に `SEM_NOGPFAULTERRORBOX` が外れることを観測した。復帰後にモードとダンプ先を再検証する。表示中のクラッシュとWERの挙動は受入の対象に残る。[モーダル表示中の測定](desktop-acceptance.md#ネイティブダイアログの診断モード)
+統合WPFで以前使用した標準フォルダー／保存先ダイアログでは、表示中に `SEM_NOGPFAULTERRORBOX` が外れることを観測した。現在の選択・確認はメインウィンドウ内のパネルに表示し、前後にモードとダンプ先を再検証する。クラッシュ時の表示とWERの挙動は受入の対象に残る。[モーダル表示中の測定](desktop-acceptance.md#現在のウィンドウ内パネルの診断モード)
 
 ```powershell
 # 通信経路を切断した専用ゲスト

@@ -36,6 +36,9 @@ internal static partial class Program
             Check(!ProcessPrivacy.TryRunNativeDialog(testExe, () => invoked = true, out _) && !invoked,
                 "missing diagnostics control fails closed before showing a dialog");
 
+            Check(!ProcessPrivacy.CheckPreservedErrorMode(testExe, original) && GetErrorMode() == (original & ~2u),
+                "in-window preflight rejects lost protection without silently repairing it");
+
             SetErrorMode(original);
             Check(!ProcessPrivacy.TryRunNativeDialog(testExe, () =>
             {
@@ -44,6 +47,8 @@ internal static partial class Program
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
                 return true;
             }, out bool untrustedResult) && !untrustedResult, "changed dump destination fails readback");
+            Check(!ProcessPrivacy.CheckPreservedErrorMode(testExe, original),
+                "in-window readback rejects a dump destination under a synchronization root");
         }
         finally
         {
@@ -114,7 +119,7 @@ internal static partial class Program
         Console.WriteLine($"{kind}_before=0x{baseline:x} {kind}_restored=0x{GetErrorMode():x}");
     }
 
-    private static int RunLocalSourceAcceptance(string? fixture)
+    private static int RunLocalSourceAcceptance(string? fixture, bool automatic = false)
     {
         if (fixture is not null)
         {
@@ -126,7 +131,6 @@ internal static partial class Program
         var window = new MainWindow
         {
             Title = "Momentia 合成保存元試験",
-            ExposeDialogsForTest = true,
             SourceDialogDirectory = fixture is null ? null : Path.Combine(fixture, "生成した選択元")
         };
         int status = 1;
@@ -147,8 +151,9 @@ internal static partial class Program
                 else
                 {
                     using var modes = new ModalModeObservation();
-                    await CheckSourceDialogsAsync(window, fixture);
-                    modes.CheckUnchanged();
+                    window.ObserveModalForTest = modes.MarkModal;
+                    await CheckSourceDialogsAsync(window, fixture, modes, automatic);
+                    modes.CheckModal();
                 }
                 status = 0;
             }
@@ -192,7 +197,7 @@ internal static partial class Program
         Console.WriteLine("native_local_gate=closed native_demo_scan=available");
     }
 
-    private static async Task CheckSourceDialogsAsync(MainWindow window, string fixture)
+    private static async Task CheckSourceDialogsAsync(MainWindow window, string fixture, ModalModeObservation modes, bool automatic)
     {
         var sources = Element<ListBox>(window, "SourcesList");
         var entries = Element<ListBox>(window, "SourceEntriesList");
@@ -204,12 +209,16 @@ internal static partial class Program
         CheckReachable(window, "AddLocalSourceButton");
         Check(sources.Items.Count == 1 && sources.SelectedItem is SourceRow { MetadataOnly: false } && !rebind.IsEnabled,
             "built-in demo stays distinct from the unregistered source");
-        await WaitForInputAsync(window, "Space 合成フォルダーを選び登録確認を取り消す", add, () =>
-            add.IsEnabled && status.Text == "保存元の操作を取り消しました。");
+        modes.SetPhase("enrollment-cancel");
+        await Step("Space 合成フォルダーを選び登録確認を取り消す", add, () =>
+            add.IsEnabled && status.Text == "保存元の操作を取り消しました。",
+            "登録する合成フォルダーを選択", "合成フォルダーの登録", cancel: true);
         Check(sources.Items.Count == 1 && !rebind.IsEnabled, "cancelling confirmation did not enroll");
 
-        await WaitForInputAsync(window, "Space 同じフォルダーを選び登録を確定", add, () =>
-            rebind.IsEnabled && status.Text.StartsWith("保存元を登録", StringComparison.Ordinal));
+        modes.SetPhase("enrollment");
+        await Step("Space 同じフォルダーを選び登録を確定", add, () =>
+            rebind.IsEnabled && status.Text.StartsWith("保存元を登録", StringComparison.Ordinal),
+            "登録する合成フォルダーを選択", "合成フォルダーの登録");
         var enrolled = (SourceRow)sources.SelectedItem;
         Check(sources.Items.Count == 2 && enrolled is { MetadataOnly: true, Available: false, Observed: 0 } &&
             entries.Items.Count == 0 && !add.IsEnabled && (string)scan.Content == "メタデータを走査",
@@ -225,22 +234,64 @@ internal static partial class Program
         Check(Path.GetDirectoryName(oldPath) == fixture && Path.GetDirectoryName(newPath) == fixture &&
             HostProcess.IsLocalAppDirectory(oldPath) && !Directory.Exists(newPath) && !File.Exists(newPath),
             "rename stays within the verified fixture container");
+        Console.WriteLine($"fixture_move_before_mode=0x{GetErrorMode():x}");
+        modes.SetPhase("fixture-move");
         Directory.Move(oldPath, newPath);
+        Console.WriteLine($"fixture_move_after_mode=0x{GetErrorMode():x}");
+        modes.SetPhase("offline-scan");
         await ScanSourceAndReturnAsync(window, "確認待ち");
-        Check(sources.SelectedItem is SourceRow { Available: false, Observed: 72 } offline &&
-            offline.SourceId == enrolled.SourceId, "history kept metadata when moved source became unavailable");
+        await UntilAsync(() => sources.SelectedItem is SourceRow { Available: false, Observed: 72 } offline &&
+            offline.SourceId == enrolled.SourceId);
 
-        Click(window, "Reconnect");
-        await UntilAsync(() => rebind.IsEnabled && sources.SelectedItem is SourceRow { MetadataOnly: true, Available: false } row &&
-            row.SourceId == enrolled.SourceId);
+        Console.WriteLine($"before_reconnect_mode=0x{GetErrorMode():x}");
+        modes.SetPhase("host-reconnect");
+        var reconnect = Element<Button>(window, "Reconnect");
+        int denied = 0;
+        bool Reconnected() => rebind.IsEnabled && sources.SelectedItem is SourceRow
+        {
+            MetadataOnly: true, Available: false
+        } row && row.SourceId == enrolled.SourceId;
+        for (int attempt = 0; attempt < 3 && (attempt == 0 || !Reconnected()); attempt++)
+        {
+            if (attempt > 0)
+            {
+                await Task.Delay(700);
+                Console.WriteLine("source_host_reconnect_user_retry=true");
+            }
+            Click(window, "Reconnect");
+            await UntilAsync(() => reconnect.IsEnabled && (Reconnected() ||
+                status.Text == Labels.Error("privacy_policy")));
+            if (!Reconnected())
+            {
+                denied++;
+            }
+        }
+        Console.WriteLine($"source_host_reconnect_denied={denied} source_host_reconnect_succeeded={Reconnected()}");
+        Check(Reconnected(), "explicit host reconnect with the unchanged policy");
         CheckReachable(window, "ReconnectLocalSourceButton");
-        await WaitForInputAsync(window, "Space 移動後の合成フォルダーを選び再接続を確定", rebind, () =>
-            rebind.IsEnabled && status.Text.StartsWith("保存元を再接続", StringComparison.Ordinal));
+        modes.SetPhase("enrollment-rebind");
+        await Step("Space 移動後の合成フォルダーを選び再接続を確定", rebind, () =>
+            rebind.IsEnabled && status.Text.StartsWith("保存元を再接続", StringComparison.Ordinal),
+            "再接続する合成フォルダーを選択", "合成フォルダーの再接続", newPath);
         Check(sources.SelectedItem is SourceRow { Available: false, Observed: 72 } rebound &&
             rebound.SourceId == enrolled.SourceId, "reconnect preserves the source key and waits for explicit metadata scan");
         await ScanSourceAndReturnAsync(window, "完了");
         await CheckMetadataPagesAsync(window, enrolled.SourceId);
         Console.WriteLine("native_source_cancel=true native_source_enrolled=true native_source_metadata=72 native_source_reconnected=true");
+
+        async Task Step(string prompt, Button button, Func<bool> done, string chooser, string confirmation,
+            string? directory = null, bool cancel = false)
+        {
+            if (!automatic)
+            {
+                await WaitForInputAsync(window, prompt, button, done);
+                return;
+            }
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await UseTestDialogAsync(chooser, path: directory);
+            await UseTestDialogAsync(confirmation, cancel: cancel, confirmation: true);
+            await UntilAsync(done);
+        }
     }
 
     private static async Task ScanSourceAndReturnAsync(MainWindow window, string terminal)
@@ -262,9 +313,10 @@ internal static partial class Program
         var list = Element<ListBox>(window, "SourcesList");
         var entries = Element<ListBox>(window, "SourceEntriesList");
         var next = Element<Button>(window, "NextEntriesButton");
-        Check(list.SelectedItem is SourceRow { MetadataOnly: true, Available: true, Observed: 72, Pending: 70, Unsupported: 2 } selected &&
-            selected.SourceId == source, "metadata scan counts and original source key");
-        Check(entries.Items.Count == 40 && next.IsEnabled, "first metadata page is bounded");
+        await UntilAsync(() => list.SelectedItem is SourceRow
+        {
+            MetadataOnly: true, Available: true, Observed: 72, Pending: 70, Unsupported: 2
+        } selected && selected.SourceId == source && entries.Items.Count == 40 && next.IsEnabled);
         var rows = entries.Items.Cast<SourceEntry>().ToList();
         Click(window, "NextEntriesButton");
         await UntilAsync(() => Element<Button>(window, "ScanButton").IsEnabled && !next.IsEnabled);

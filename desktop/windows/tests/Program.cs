@@ -83,6 +83,10 @@ internal static partial class Program
             {
                 return RunLocalSourceAcceptance(Path.GetFullPath(fixtureDirectory));
             }
+            if (args is ["--local-source-dialogs-auto", string automaticFixtureDirectory])
+            {
+                return RunLocalSourceAcceptance(Path.GetFullPath(automaticFixtureDirectory), automatic: true);
+            }
             if (args is ["--source-dialog-mode-probe", string probeDirectory])
             {
                 return RunSourceDialogModeProbe(Path.GetFullPath(probeDirectory));
@@ -94,14 +98,6 @@ internal static partial class Program
             if (args is ["--local-source-analysis", string generatedDirectory, string analysisEncoderDirectory])
             {
                 return RunLocalAnalysisAcceptance(Path.GetFullPath(generatedDirectory), Path.GetFullPath(analysisEncoderDirectory));
-            }
-            if (args.SequenceEqual(["--managed-dialog-mode-probe"]))
-            {
-                return RunManagedDialogModeProbe();
-            }
-            if (args.SequenceEqual(["--managed-dialog-key-probe"]))
-            {
-                return RunManagedDialogModeProbe(keyboard: true);
             }
             if (args.Length != 0)
             {
@@ -575,10 +571,10 @@ internal static partial class Program
         return values[(int)Math.Ceiling(values.Count * 0.95) - 1];
     }
 
-    private static T Element<T>(Window window, string name) where T : FrameworkElement =>
+    private static T Element<T>(FrameworkElement window, string name) where T : FrameworkElement =>
         (T)(window.FindName(name) ?? throw new InvalidOperationException(name));
 
-    private static void Click(Window window, string element) =>
+    private static void Click(FrameworkElement window, string element) =>
         Element<Button>(window, element).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static async Task UntilAsync(Func<bool> condition)

@@ -63,7 +63,7 @@ public partial class MainWindow
         bool reconnecting = sourceId is not null;
         await RunAsync(async () =>
         {
-            string? directory = ChooseLocalPath(
+            string? directory = await ChooseLocalPathAsync(
                 reconnecting ? "再接続する合成フォルダーを選択" : "登録する合成フォルダーを選択",
                 "候補を選ぶか、許可された合成フォルダーのパスを入力してください。",
                 output: false, FolderChoice("今回確認した保存元のフォルダー", _previousLocalSourceFolder),
@@ -85,7 +85,7 @@ public partial class MainWindow
             string title = reconnecting ? "合成フォルダーの再接続" : "合成フォルダーの登録";
             string message = $"「{proposal.DisplayName}」を保存元に{(reconnecting ? "再接続" : "登録")}します。\n"
                 + "索引に記録する内容はファイル名、形式、属性です。走査は保存元画面から開始できます。";
-            if (!ConfirmLocalPath(title, message) || _closing)
+            if (!await ConfirmInWindowAsync(title, message) || _closing)
             {
                 ShowStatus("保存元の操作を取り消しました。");
                 return;

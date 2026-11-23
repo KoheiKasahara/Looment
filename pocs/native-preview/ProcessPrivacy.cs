@@ -53,6 +53,15 @@ internal static class ProcessPrivacy
         return false;
     }
 
+    internal static uint ReadErrorMode() => GetErrorMode();
+
+    internal static bool CheckPreservedErrorMode(string executableName, uint preserved)
+    {
+        uint expected = preserved | RequiredErrorMode;
+        return ValidateDumpDestination(executableName, testRejectRemoteDestination: false) &&
+            (GetErrorMode() & expected) == expected;
+    }
+
     private static bool ValidateDumpDestination(string executableName, bool testRejectRemoteDestination)
     {
         try
