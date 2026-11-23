@@ -92,7 +92,7 @@ internal static class Labels
         "selection_asset_changed" or "selection_edit_stale" => "素材の版が変わりました。保存元と要確認項目を確認してください。",
         "selection_plan_needs_review" => "書き出す前に、候補レビューの要確認項目を解決してください。",
         "selection_plan_missing" or "selection_plan_empty" => "書き出せる採用枠がありません。期間を確認して再選別してください。",
-        "output_conflict" => "同名の出力があります。別のファイル名を選んでください。",
+        "output_conflict" or "export_output_exists" => "同名の出力があります。別のファイル名を選んでください。",
         "waiting_source" or "source_unavailable" => "保存元を再接続してから再試行してください。",
         "encoder_unavailable" or "encoder_unconfigured" => "検証済みエンコーダを設定してください。",
         "unsupported_format" => "この形式は現在の対象外です。",

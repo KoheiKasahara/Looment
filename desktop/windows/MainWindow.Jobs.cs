@@ -9,6 +9,7 @@ namespace Momentia.Desktop;
 public partial class MainWindow
 {
     private const int ExportSlotLimit = 120;
+    private readonly Func<string?> _chooseExportDestination;
     private readonly DispatcherTimer _jobTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
     private string? _sourcesNext;
     private long? _entriesNext;
@@ -125,6 +126,23 @@ public partial class MainWindow
         {
             return;
         }
+        string? destination = _chooseExportDestination();
+        if (destination is null)
+        {
+            return;
+        }
+        await RunAsync(async () =>
+        {
+            SetJob(await CallAsync<JobInfo>("export_start", new
+            {
+                project_id = plan.Project, expected_revision = plan.Revision, output_path = destination
+            }), "export");
+            Navigate(Screen.Recovery);
+        });
+    }
+
+    private string? ChooseExportDestination()
+    {
         SaveFileDialog dialog = new()
         {
             Title = "書き出す MP4 の保存先を選択",
@@ -138,18 +156,7 @@ public partial class MainWindow
             RestoreDirectory = true,
             DereferenceLinks = false
         };
-        if (dialog.ShowDialog(this) != true)
-        {
-            return;
-        }
-        await RunAsync(async () =>
-        {
-            SetJob(await CallAsync<JobInfo>("export_start", new
-            {
-                project_id = plan.Project, expected_revision = plan.Revision, output_path = dialog.FileName
-            }), "export");
-            Navigate(Screen.Recovery);
-        });
+        return dialog.ShowDialog(this) == true ? dialog.FileName : null;
     }
 
     private void SetJob(JobInfo job, string kind)
