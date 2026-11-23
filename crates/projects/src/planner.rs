@@ -357,7 +357,9 @@ fn prepare(snapshot: &CatalogSnapshot, active: &ActiveEdits) -> Prepared {
                 notices.push(PlanNotice {
                     target: edit.base,
                     kind,
-                    blocks_export: forces_slot(edit) || edit.decision == Some(Decision::Exclude),
+                    blocks_export: forces_slot(edit)
+                        || edit.decision == Some(Decision::Exclude)
+                        || edit.burst_separated,
                 });
                 // An unresolved forced edit cannot appear as a silently substituted
                 // automatic selection of the same verified content.
@@ -471,6 +473,7 @@ fn engine_adjustment(
         order: edit.order,
         capture: capture.and_then(LocalCapture::as_civil),
         event: edit.event,
+        separate_burst: edit.burst_separated,
     }
 }
 

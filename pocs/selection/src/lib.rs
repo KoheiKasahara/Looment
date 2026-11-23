@@ -17,7 +17,7 @@ pub use group::{
 };
 pub use time::{Capture, CivilTime, Day, Period};
 
-pub const SELECTION_VERSION: &str = "momentia-selection-v1-poc";
+pub const SELECTION_VERSION: &str = "momentia-selection-v2-poc";
 pub const IMAGE_NORMALIZATION_VERSION: &str = momentia_image_poc::NORMALIZATION_VERSION;
 pub const IMAGE_HASH_VERSION: &str = momentia_image_poc::HASH_VERSION;
 

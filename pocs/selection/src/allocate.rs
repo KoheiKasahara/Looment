@@ -20,6 +20,7 @@ pub struct MediaAdjustment {
     pub order: Option<u32>,
     pub capture: Option<CivilTime>,
     pub event: Option<i64>,
+    pub separate_burst: bool,
 }
 
 impl MediaAdjustment {
@@ -30,6 +31,7 @@ impl MediaAdjustment {
             order: None,
             capture: None,
             event: None,
+            separate_burst: false,
         }
     }
 
@@ -300,6 +302,7 @@ struct Prepared<'a> {
     candidate: &'a Candidate,
     capture: Option<CivilTime>,
     event: Option<i64>,
+    separate_burst: bool,
 }
 
 impl<'a> Prepared<'a> {
@@ -310,6 +313,7 @@ impl<'a> Prepared<'a> {
                 .and_then(|edit| edit.capture)
                 .or(candidate.capture.time()),
             event: edit.and_then(|edit| edit.event),
+            separate_burst: edit.is_some_and(|edit| edit.separate_burst),
         }
     }
 
@@ -330,6 +334,7 @@ impl<'a> Prepared<'a> {
             candidate: self.candidate,
             time: self.capture?,
             event: self.event,
+            separate_burst: self.separate_burst,
         })
     }
 
