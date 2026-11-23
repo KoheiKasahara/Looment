@@ -24,8 +24,8 @@ pub use synthetic::{SyntheticFile, SyntheticLease, SyntheticWorkspace};
 pub use catalog::{Catalog, ProgressReader};
 #[cfg(feature = "runtime")]
 pub use local_source::{
-    GeneratedLocalProof, LocalSourceEnrollment, LocalSourceIntent, LocalSourceOperation,
-    LocalSourcePrompt, LocalSourceState,
+    GeneratedLocalProof, LocalAnalysisApproval, LocalAnalysisPrompt, LocalSourceEnrollment,
+    LocalSourceIntent, LocalSourceOperation, LocalSourcePrompt, LocalSourceState,
 };
 pub use model::*;
 #[cfg(feature = "runtime")]

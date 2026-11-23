@@ -14,10 +14,10 @@ use std::{
 use windows_sys::Win32::Foundation::GENERIC_READ;
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_NO_RECALL,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FileRenameInfo, GetDriveTypeW, GetFileInformationByHandle,
-    GetFinalPathNameByHandleW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    SetFileInformationByHandle,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdInfo, FileRenameInfo, GetDriveTypeW,
+    GetFileInformationByHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
+    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, SetFileInformationByHandle,
 };
 
 use crate::Error;
@@ -78,6 +78,10 @@ impl Directory {
 
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub(crate) fn identity(&self) -> io::Result<[u8; 24]> {
+        file_identity(self._handles.last().expect("open directory handle"))
     }
 
     pub(crate) fn read(&self, name: &OsStr) -> Result<File, Error> {
@@ -142,6 +146,25 @@ impl Directory {
         }
         Ok(file)
     }
+}
+
+pub(crate) fn file_identity(file: &File) -> io::Result<[u8; 24]> {
+    let mut info = FILE_ID_INFO::default();
+    if unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&mut info as *mut FILE_ID_INFO).cast(),
+            size_of::<FILE_ID_INFO>() as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let mut identity = [0; 24];
+    identity[..8].copy_from_slice(&info.VolumeSerialNumber.to_le_bytes());
+    identity[8..].copy_from_slice(&info.FileId.Identifier);
+    Ok(identity)
 }
 
 fn open_directory(path: &Path) -> Result<File, Error> {

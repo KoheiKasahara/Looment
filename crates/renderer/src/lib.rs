@@ -113,6 +113,13 @@ impl RenderPlan {
 pub struct SourceLocation {
     pub approved_root: PathBuf,
     pub relative_file: PathBuf,
+    pub identity: Option<SourceIdentity>,
+}
+
+/// Native volume and file IDs supplied by the catalog for a selected revision.
+pub struct SourceIdentity {
+    pub root: [u8; 24],
+    pub file: [u8; 24],
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

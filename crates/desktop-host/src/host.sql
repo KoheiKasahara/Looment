@@ -27,3 +27,7 @@ CREATE TABLE IF NOT EXISTS desktop_job_projects (
     job_id INTEGER PRIMARY KEY REFERENCES desktop_jobs(id) ON DELETE CASCADE,
     project_id INTEGER NOT NULL CHECK(project_id > 0)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS desktop_job_analysis (
+    job_id INTEGER PRIMARY KEY REFERENCES desktop_jobs(id) ON DELETE CASCADE
+) STRICT;

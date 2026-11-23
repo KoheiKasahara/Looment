@@ -38,6 +38,8 @@ v1の `mode` は `synthetic_only`。ホストが合成素材の範囲を強制�
 
 `local_sources_get` はローカルフォルダーの登録可否と登録済みの `source_id` を返す。通常のホストは `privacy_gate_pending` で、未登録時やゲートが閉じているときのIDはnull。試験専用の `synthetic_test` では `local_source_prepare` にネイティブ選択で得たフォルダーと再接続するUUIDを渡せる。新規登録は `reconnect_source_id:null`。画面で利用者が確認した後、`local_source_confirm` に期限付きの `confirmation_id` を渡す。登録済みのUUIDでメタデータ先行の `scan_start` と既存の保存元ページを使う。保存元のフルパスはUIへ返さない。[ローカル保存元の登録境界](../../docs/local-source-enrollment.md)
 
+完了済み走査の画像を利用者が解析するときは `local_source_analysis_prepare` の `eligible_count` を確認画面に表示し、承認を受けてから `local_source_analysis_confirm` に確認IDを渡す。履歴の `kind:"scan", action:"image_analysis"` は画像解析専用。解析の再試行は新しい確認を取得する。通常ホストの解析操作は `source_privacy_gate_pending` を返す。
+
 ```powershell
 py -B desktop/protocol/check.py
 ```

@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
@@ -59,15 +59,15 @@ pub(crate) struct Observation {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Request {
-    // V3 requires the worker to understand the external metadata-only proof.
+    // V4 requires the worker to enforce the external content proof.
     // Older workers must reject these requests before accessing any source.
-    #[serde(rename = "identify_v3")]
+    #[serde(rename = "identify_v4")]
     Identify(Vec<u8>),
-    #[serde(rename = "scan_v3")]
+    #[serde(rename = "scan_v4")]
     Scan(SourceRef),
-    #[serde(rename = "analyze_v3")]
+    #[serde(rename = "analyze_v4")]
     Analyze(SourceRef, Observation),
-    #[serde(rename = "compare_v3")]
+    #[serde(rename = "compare_v4")]
     Compare(SourceRef, Observation),
 }
 
@@ -95,6 +95,7 @@ pub(crate) enum Response {
     Equal(bool),
     Finished,
     Unavailable,
+    ContentChanged,
 }
 
 /// Supply the fixed installed worker executable from trusted Rust startup.
@@ -250,6 +251,9 @@ impl MediaWorker {
                         // normal exit before admitting the next confirmation.
                         terminal = Some(Err(Error::Unavailable));
                     }
+                    Ok(Ok(Response::ContentChanged)) if terminal.is_none() => {
+                        terminal = Some(Err(Error::ContentChanged));
+                    }
                     Ok(Ok(message)) if terminal.is_none() => {
                         receive(message)?;
                         deadline = Instant::now() + timeout;
@@ -331,6 +335,7 @@ pub fn worker_stdio() -> Result<()> {
     match execute(request, &mut send) {
         Ok(()) => send(&Response::Finished),
         Err(Error::Unavailable | Error::IneligibleSource) => send(&Response::Unavailable),
+        Err(Error::ContentChanged) => send(&Response::ContentChanged),
         Err(error) => Err(error),
     }
 }
@@ -488,6 +493,7 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
             }
             let _workspace = verify_work_directory()?;
             let permit = permit_for(&source, &item)?;
+            let expected = approved_digest(&source, &item)?;
             let (_parent, mut source) = open_observation(&source, &item)?;
             let mut snapshot = OpenOptions::new()
                 .write(true)
@@ -517,12 +523,34 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
             if let Some(permit) = permit {
                 permit.verify_hash(digest)?;
             }
+            if expected.is_some_and(|expected| expected != digest) {
+                return Err(Error::ContentChanged);
+            }
             send(&Response::Analyzed(analyze_snapshot(digest, item.mtime)?))?;
         }
         Request::Compare(source, item) => {
             let _workspace = verify_work_directory()?;
             let permit = permit_for(&source, &item)?;
+            let expected = approved_digest(&source, &item)?;
             let (_parent, mut source) = open_observation(&source, &item)?;
+            if let Some(expected) = expected {
+                let mut digest = Sha256::new();
+                let mut buffer = [0; 64 * 1024];
+                let mut remaining = u64::try_from(item.bytes).map_err(|_| Error::Unavailable)?;
+                if remaining > MAX_ENCODED_BYTES {
+                    return Err(Error::IneligibleSource);
+                }
+                while remaining != 0 {
+                    let count = remaining.min(buffer.len() as u64) as usize;
+                    source.file.read_exact(&mut buffer[..count])?;
+                    digest.update(&buffer[..count]);
+                    remaining -= count as u64;
+                }
+                if <[u8; 32]>::from(digest.finalize()) != expected {
+                    return Err(Error::ContentChanged);
+                }
+                source.file.rewind()?;
+            }
             let file = Guard::at(Path::new(SNAPSHOT), false, true)?;
             windows::plain_single_link(&file.file)?;
             let equal = if let Some(permit) = permit {
@@ -765,10 +793,21 @@ fn permit_for<'a>(source: &'a SourceRef, item: &Observation) -> Result<Option<&'
         .transpose()
 }
 
+fn approved_digest(source: &SourceRef, item: &Observation) -> Result<Option<[u8; 32]>> {
+    source
+        .metadata
+        .as_ref()
+        .map(|scope| {
+            let bytes = u64::try_from(item.bytes).map_err(|_| Error::IneligibleSource)?;
+            scope
+                .file(&item.identity, bytes)
+                .and_then(|file| file.sha256)
+                .ok_or(Error::IneligibleSource)
+        })
+        .transpose()
+}
+
 fn open_observation(source: &SourceRef, item: &Observation) -> Result<((Root, Root), Guard)> {
-    if source.metadata.is_some() {
-        return Err(Error::IneligibleSource);
-    }
     if source
         .only_file
         .as_ref()
@@ -801,7 +840,7 @@ fn open_observation(source: &SourceRef, item: &Observation) -> Result<((Root, Ro
         return Err(Error::Unavailable);
     }
     let input = Guard::at(&path, false, true).map_err(|_| Error::Unavailable)?;
-    if source.permits.is_some() {
+    if source.permits.is_some() || source.metadata.is_some() {
         windows::plain_single_link(&input.file)?;
     }
     if !matches_observation(&input, item)? {

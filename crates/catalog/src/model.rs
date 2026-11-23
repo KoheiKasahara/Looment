@@ -8,6 +8,7 @@ pub enum CatalogError {
     DumpPolicy,
     PrivacyGatePending,
     InvalidConfirmation,
+    ContentChanged,
     Unavailable,
     IneligibleSource,
     Busy,
@@ -26,6 +27,7 @@ impl fmt::Display for CatalogError {
             Self::DumpPolicy => "privacy_policy",
             Self::PrivacyGatePending => "source_privacy_gate_pending",
             Self::InvalidConfirmation => "source_confirmation_invalid",
+            Self::ContentChanged => "source_content_changed",
             Self::Unavailable => "source_unavailable",
             Self::IneligibleSource => "source_eligibility_unverified",
             Self::Busy => "catalog_busy",
@@ -406,6 +408,7 @@ pub struct ApprovedRenderSource {
     pub root: std::path::PathBuf,
     pub relative: std::path::PathBuf,
     pub identity: [u8; 24],
+    pub root_identity: [u8; 24],
     pub mtime_100ns: i64,
     pub evidence: ExactContent,
 }

@@ -86,7 +86,7 @@ def check(full_schema):
             successes.add(request["op"])
             data = response["data"]
             shape = pointer(schema, operation["reply"]["$ref"])
-            assert set(shape["required"]) == data.keys()
+            assert set(shape["required"]) <= data.keys() <= shape["properties"].keys()
             if "items" in data:
                 assert len(data["items"]) <= args["limit"]
             if request["op"] == "thumbnail":

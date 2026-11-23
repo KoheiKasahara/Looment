@@ -89,6 +89,7 @@ internal sealed record SourceRow(string SourceId, string Kind, bool Available, s
 internal sealed record LocalSourcesState(string State, string? SourceId);
 internal sealed record LocalSourceProposal(string ConfirmationId, string DisplayName, string Intent);
 internal sealed record LocalSourceResult(string SourceId);
+internal sealed record LocalSourceAnalysisProposal(string ConfirmationId, string SourceId, uint EligibleCount);
 
 internal sealed record CaptureMetadata(
     string Provenance, Capture? WallTime, string? OffsetStatus,
@@ -120,14 +121,16 @@ internal sealed record Notice(AssetKey Target, JsonElement Kind, bool BlocksExpo
 
 internal sealed record EncoderInfo(string State, string? Code);
 internal sealed record JobPage(List<JobInfo> Items, long? NextBefore);
-internal sealed record JobInfo(string Kind, long JobId, string State, ulong Completed, ulong? Total, string? Code)
+internal sealed record JobInfo(string Kind, long JobId, string State, ulong Completed, ulong? Total, string? Code,
+    string? Action = null)
 {
     internal bool Valid => JobId > 0 && Kind is "scan" or "export" &&
         State is "queued" or "running" or "cancelling" or "succeeded" or "blocked" or "cancelled" or "failed" or "interrupted" &&
+        (Action is null || (Kind == "scan" && Action == "image_analysis")) &&
         (Total is null || Completed <= Total);
     internal bool Running => State is "queued" or "running" or "cancelling";
-    internal bool Retryable => State is "blocked" or "cancelled" or "failed" or "interrupted";
-    internal string Label => $"{(Kind == "scan" ? "索引更新" : "MP4 書き出し")} #{JobId}";
+    internal bool Retryable => Action is null && State is "blocked" or "cancelled" or "failed" or "interrupted";
+    internal string Label => $"{(Action == "image_analysis" ? "画像解析" : Kind == "scan" ? "索引更新" : "MP4 書き出し")} #{JobId}";
     public string HistoryLabel => $"{Label}　{Labels.Job(State)}";
 }
 

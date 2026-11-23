@@ -8,8 +8,8 @@ use momentia_catalog::{
     SelectionRow, SourceEntry, SourceId, SourceRow, TrustedCapture,
 };
 use momentia_catalog::{
-    Catalog, GeneratedLocalProof, LocalSourceEnrollment, LocalSourceIntent, MediaWorker,
-    SourceKind, SyntheticWorkspace,
+    Catalog, GeneratedLocalProof, LocalAnalysisApproval, LocalSourceEnrollment, LocalSourceIntent,
+    MediaWorker, SourceKind, SyntheticWorkspace,
 };
 use momentia_projects as projects;
 use projects::{
@@ -301,10 +301,46 @@ impl Core {
 
     fn scoped_ids(&self) -> Result<BTreeMap<MediaId, RevisionId>> {
         Ok(self
+            .scoped_members()?
+            .into_iter()
+            .map(|(id, (revision, _))| (id, revision))
+            .collect())
+    }
+
+    fn scoped_members(&self) -> Result<BTreeMap<MediaId, (RevisionId, SourceId)>> {
+        let mut members: BTreeMap<_, _> = self
             .entries()?
             .into_iter()
-            .filter_map(|entry| Some((entry.media_id?, entry.revision_id?)))
-            .collect())
+            .filter_map(|entry| Some((entry.media_id?, (entry.revision_id?, entry.source_id))))
+            .collect();
+        if let Some(source) = self.enrollment.source() {
+            let keys = self.catalog.source_revision_keys(source, 513)?;
+            if keys.len() > 512 {
+                return Err(Fault::new("catalog_integrity_error"));
+            }
+            for (media, revision) in keys {
+                if members.insert(media, (revision, source.clone())).is_some() {
+                    return Err(Fault::new("catalog_integrity_error"));
+                }
+            }
+        }
+        Ok(members)
+    }
+
+    pub fn content_allowed(&self, source: Option<&SourceId>, evidence: ExactContent) -> bool {
+        self.scope.as_ref().is_some_and(|scope| {
+            source.is_none_or(|source| source.0 == scope.source)
+                && scope
+                    .files
+                    .iter()
+                    .any(|file| file.matches_content(evidence.byte_length, evidence.sha256))
+        }) || source
+            .or_else(|| self.enrollment.source())
+            .is_some_and(|source| self.enrollment.contains_content(source, evidence))
+    }
+
+    pub fn confirm_analysis(&mut self, id: &str) -> Result<LocalAnalysisApproval> {
+        Ok(self.enrollment.confirm_analysis(&self.catalog, id)?)
     }
 
     fn media_rows(&self) -> Result<Vec<MediaRow>> {
@@ -330,6 +366,7 @@ impl Core {
     fn candidate_page(&mut self, args: CandidatePageArgs) -> Result<Value> {
         self.require_project(args.project_id)?;
         let source = self.source()?.source.clone();
+        let external = self.enrollment.source().map(|source| source.0.clone());
         let selected = match args.filter {
             CandidateFilter::All => None,
             CandidateFilter::Selected => Some(true),
@@ -343,12 +380,12 @@ impl Core {
                  FROM locations l JOIN media m ON m.id=l.media_id
                  LEFT JOIN project_slots s ON s.project_id=?1 AND s.revision=?2
                     AND s.selected_media_id=l.media_id AND s.selected_revision_id=m.current_revision
-                 WHERE l.source_id=?3 AND l.media_id>?4 AND (?5 IS NULL OR (s.position IS NOT NULL)=?5)
+                 WHERE l.source_id IN (?3,?7) AND l.media_id>?4 AND (?5 IS NULL OR (s.position IS NOT NULL)=?5)
                  ORDER BY l.media_id LIMIT ?6",
             )?;
             let rows = query.query_map(params![
                 args.project_id.0, args.selection_revision.0, source,
-                args.after.unwrap_or(0), selected, args.limit + 1,
+                args.after.unwrap_or(0), selected, args.limit + 1, external,
             ], |row| Ok((row.get::<_,i64>(0)?, row.get::<_,Option<i64>>(1)?, row.get::<_,Option<u32>>(2)?)))?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })?;
@@ -370,10 +407,9 @@ impl Core {
     }
 
     pub fn snapshot(&self) -> Result<CatalogSnapshot> {
-        let scope = self.source()?;
-        let rows = self.scoped_ids()?;
+        let rows = self.scoped_members()?;
         let mut snapshot = Vec::with_capacity(rows.len());
-        for (media, revision) in rows {
+        for (media, (revision, source)) in rows {
             let Some(row) = self
                 .catalog
                 .selection_page(Some(MediaId(media.0 - 1)), 1)?
@@ -382,12 +418,10 @@ impl Core {
             else {
                 continue;
             };
-            if row.exact_content.is_some_and(|evidence| {
-                !scope
-                    .files
-                    .iter()
-                    .any(|file| file.matches_content(evidence.byte_length, evidence.sha256))
-            }) {
+            if row
+                .exact_content
+                .is_some_and(|evidence| !self.content_allowed(Some(&source), evidence))
+            {
                 return Err(Fault::new("demo_scope_invalid"));
             }
             snapshot.push(selection_item(row));
@@ -397,7 +431,7 @@ impl Core {
 
     fn thumbnail(&mut self, key: AssetKey) -> Result<Value> {
         let media = MediaId(key.media_id);
-        let Some(revision) = self.scoped_ids()?.get(&media).copied() else {
+        let Some((revision, source)) = self.scoped_members()?.remove(&media) else {
             return Err(Fault::new("selection_asset_missing"));
         };
         if revision.0 != key.revision_id {
@@ -409,7 +443,6 @@ impl Core {
             }
             .into());
         }
-        let scope = self.source()?;
         let row = self
             .catalog
             .selection_page(Some(MediaId(media.0 - 1)), 1)?
@@ -417,12 +450,7 @@ impl Core {
             .find(|row| row.media_id == media && row.revision_id == revision);
         if !row
             .and_then(|row| row.exact_content)
-            .is_some_and(|evidence| {
-                scope
-                    .files
-                    .iter()
-                    .any(|file| file.matches_content(evidence.byte_length, evidence.sha256))
-            })
+            .is_some_and(|evidence| self.content_allowed(Some(&source), evidence))
         {
             return Err(Fault::new("thumbnail_unavailable"));
         }
@@ -470,6 +498,17 @@ impl Core {
                     self.enrollment
                         .confirm(&mut self.catalog, worker, &args.confirmation_id)?;
                 Ok(json!({"source_id":source.0}))
+            }
+            "local_source_analysis_prepare" => {
+                #[derive(Deserialize)]
+                struct Args {
+                    source_id: String,
+                }
+                let args: Args = request.decode()?;
+                Ok(json!(self.enrollment.prepare_analysis(
+                    &self.catalog,
+                    &SourceId(args.source_id)
+                )?))
             }
             "projects_page" => {
                 let args: PageArgs<i64> = request.decode()?;
