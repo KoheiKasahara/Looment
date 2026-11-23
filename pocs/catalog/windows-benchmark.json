@@ -1,0 +1,167 @@
+[
+  {
+    "fixture_bytes_each": 462,
+    "initial": {
+      "fixture": "tiny-100",
+      "phase": "initial",
+      "candidates": 100,
+      "changed": 100,
+      "wall_seconds": 0.015,
+      "cpu_seconds": 0.016,
+      "scanner_payload_bytes": 0,
+      "process_read_bytes": 0,
+      "private_bytes_sampled_peak": 1658880,
+      "hashed": 0,
+      "decode_calls": 0,
+      "decode_payload_bytes": 0,
+      "worker_budget_peak_bytes": 0
+    },
+    "warm": {
+      "fixture": "tiny-100",
+      "phase": "warm",
+      "candidates": 100,
+      "changed": 0,
+      "wall_seconds": 0.013,
+      "cpu_seconds": 0.0,
+      "scanner_payload_bytes": 0,
+      "process_read_bytes": 0,
+      "private_bytes_sampled_peak": 1642496,
+      "hashed": 0,
+      "decode_calls": 0,
+      "decode_payload_bytes": 0,
+      "worker_budget_peak_bytes": 0
+    }
+  },
+  {
+    "fixture_bytes_each": 462,
+    "initial": {
+      "fixture": "tiny-1000",
+      "phase": "initial",
+      "candidates": 1000,
+      "changed": 1000,
+      "wall_seconds": 0.138,
+      "cpu_seconds": 0.109,
+      "scanner_payload_bytes": 0,
+      "process_read_bytes": 0,
+      "private_bytes_sampled_peak": 2084864,
+      "hashed": 0,
+      "decode_calls": 0,
+      "decode_payload_bytes": 0,
+      "worker_budget_peak_bytes": 0
+    },
+    "warm": {
+      "fixture": "tiny-1000",
+      "phase": "warm",
+      "candidates": 1000,
+      "changed": 0,
+      "wall_seconds": 0.202,
+      "cpu_seconds": 0.156,
+      "scanner_payload_bytes": 0,
+      "process_read_bytes": 0,
+      "private_bytes_sampled_peak": 2129920,
+      "hashed": 0,
+      "decode_calls": 0,
+      "decode_payload_bytes": 0,
+      "worker_budget_peak_bytes": 0
+    }
+  },
+  {
+    "fixture_bytes_each": 462,
+    "initial": {
+      "fixture": "tiny-10000",
+      "phase": "initial",
+      "candidates": 10000,
+      "changed": 10000,
+      "wall_seconds": 2.501,
+      "cpu_seconds": 1.438,
+      "scanner_payload_bytes": 0,
+      "process_read_bytes": 2457600,
+      "private_bytes_sampled_peak": 6164480,
+      "hashed": 0,
+      "decode_calls": 0,
+      "decode_payload_bytes": 0,
+      "worker_budget_peak_bytes": 0
+    },
+    "warm": {
+      "fixture": "tiny-10000",
+      "phase": "warm",
+      "candidates": 10000,
+      "changed": 0,
+      "wall_seconds": 1.547,
+      "cpu_seconds": 1.25,
+      "scanner_payload_bytes": 0,
+      "process_read_bytes": 2392064,
+      "private_bytes_sampled_peak": 6164480,
+      "hashed": 0,
+      "decode_calls": 0,
+      "decode_payload_bytes": 0,
+      "worker_budget_peak_bytes": 0
+    }
+  },
+  {
+    "fixture_bytes_each": 462,
+    "initial": {
+      "fixture": "tiny-50000",
+      "phase": "initial",
+      "candidates": 50000,
+      "changed": 50000,
+      "wall_seconds": 8.087,
+      "cpu_seconds": 7.047,
+      "scanner_payload_bytes": 0,
+      "process_read_bytes": 16932864,
+      "private_bytes_sampled_peak": 6811648,
+      "hashed": 0,
+      "decode_calls": 0,
+      "decode_payload_bytes": 0,
+      "worker_budget_peak_bytes": 0
+    },
+    "warm": {
+      "fixture": "tiny-50000",
+      "phase": "warm",
+      "candidates": 50000,
+      "changed": 0,
+      "wall_seconds": 5.105,
+      "cpu_seconds": 4.266,
+      "scanner_payload_bytes": 0,
+      "process_read_bytes": 25792512,
+      "private_bytes_sampled_peak": 6901760,
+      "hashed": 0,
+      "decode_calls": 0,
+      "decode_payload_bytes": 0,
+      "worker_budget_peak_bytes": 0
+    }
+  },
+  {
+    "fixture_bytes_each": 6883929,
+    "initial": {
+      "fixture": "12mp-100",
+      "phase": "initial",
+      "candidates": 100,
+      "changed": 100,
+      "wall_seconds": 31.614,
+      "cpu_seconds": 28.797,
+      "scanner_payload_bytes": 688392900,
+      "process_read_bytes": 1384977800,
+      "private_bytes_sampled_peak": 53088256,
+      "hashed": 100,
+      "decode_calls": 100,
+      "decode_payload_bytes": 688392900,
+      "worker_budget_peak_bytes": 78545074
+    },
+    "warm": {
+      "fixture": "12mp-100",
+      "phase": "warm",
+      "candidates": 100,
+      "changed": 0,
+      "wall_seconds": 0.724,
+      "cpu_seconds": 0.031,
+      "scanner_payload_bytes": 0,
+      "process_read_bytes": 0,
+      "private_bytes_sampled_peak": 2453504,
+      "hashed": 0,
+      "decode_calls": 0,
+      "decode_payload_bytes": 0,
+      "worker_budget_peak_bytes": 0
+    }
+  }
+]
