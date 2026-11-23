@@ -67,6 +67,10 @@ internal static partial class Program
             {
                 return RunDialogAcceptance(Path.GetFullPath(dialogEncoderDirectory));
             }
+            if (args is ["--dialogs-auto", string automatedEncoderDirectory])
+            {
+                return RunDialogAcceptance(Path.GetFullPath(automatedEncoderDirectory), automatic: true);
+            }
             if (args.SequenceEqual(["--job-history"]))
             {
                 return RunJobHistoryAcceptance();
@@ -90,6 +94,14 @@ internal static partial class Program
             if (args is ["--local-source-analysis", string generatedDirectory, string analysisEncoderDirectory])
             {
                 return RunLocalAnalysisAcceptance(Path.GetFullPath(generatedDirectory), Path.GetFullPath(analysisEncoderDirectory));
+            }
+            if (args.SequenceEqual(["--managed-dialog-mode-probe"]))
+            {
+                return RunManagedDialogModeProbe();
+            }
+            if (args.SequenceEqual(["--managed-dialog-key-probe"]))
+            {
+                return RunManagedDialogModeProbe(keyboard: true);
             }
             if (args.Length != 0)
             {

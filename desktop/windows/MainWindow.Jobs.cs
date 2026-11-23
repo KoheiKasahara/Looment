@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -149,18 +150,22 @@ public partial class MainWindow
                 ShowStatus("書き出し先の選択を取り消しました。");
                 return;
             }
+            PathPhaseForTest?.Invoke("export-ipc");
             JobInfo job = await CallAsync<JobInfo>("export_start", new
             {
                 project_id = plan.Project, expected_revision = plan.Revision, output_path = destination
             });
+            PathPhaseForTest?.Invoke("export-reply");
             _chosenExport = (job.JobId, destination);
             SetJob(job, "export");
+            PathPhaseForTest?.Invoke("export-navigation");
             Navigate(Screen.Recovery);
         });
     }
 
     private string? ChooseExportDestination()
     {
+        PathPhaseForTest?.Invoke("videos-setting");
         string? destination = ChooseLocalPath("書き出すMP4の保存先を選択",
             "候補フォルダーを選んでファイル名を変更するか、MP4のフルパスを入力してください。",
             output: true, FolderChoice("今回完成したMP4のフォルダー", _previousExportFolder),
@@ -171,6 +176,7 @@ public partial class MainWindow
         {
             return null;
         }
+        PathPhaseForTest?.Invoke("output-capacity");
         bool knownOneDrive = IsUnderKnownOneDrive(destination, [
             Environment.GetEnvironmentVariable("OneDrive"),
             Environment.GetEnvironmentVariable("OneDriveConsumer"),
@@ -215,9 +221,10 @@ public partial class MainWindow
         try
         {
             if (Path.GetPathRoot(destination) is { Length: 3 } root && root[1] == ':' &&
-                new DriveInfo(root) is { DriveType: DriveType.Fixed } drive)
+                new DriveInfo(root).DriveType == DriveType.Fixed &&
+                GetDiskFreeSpaceExW(root, out ulong available, out _, out _))
             {
-                double gib = drive.AvailableFreeSpace / (1024.0 * 1024 * 1024);
+                double gib = available / (1024.0 * 1024 * 1024);
                 return $"{root} の空き容量 {gib:N1} GiB（ドライブ全体）";
             }
         }
@@ -227,6 +234,12 @@ public partial class MainWindow
         }
         return unknown;
     }
+
+    // DriveInfo.AvailableFreeSpace replaces the caller's thread error mode
+    // during the query. Use the same volume API with the existing mode.
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetDiskFreeSpaceExW(string root, out ulong available, out ulong total, out ulong free);
 
     private void SetJob(JobInfo job, string kind)
     {
@@ -289,7 +302,15 @@ public partial class MainWindow
     {
         if (_job is JobInfo previous)
         {
+            if (previous.Kind == "export")
+            {
+                PathPhaseForTest?.Invoke("export-progress-request");
+            }
             JobInfo current = await CallAsync<JobInfo>("job_get", new { previous.Kind, previous.JobId });
+            if (previous.Kind == "export")
+            {
+                PathPhaseForTest?.Invoke("export-progress-" + current.State);
+            }
             SetJob(current, previous.Kind);
             if (previous.Running && !current.Running && _currentScreen == Screen.Recovery)
             {

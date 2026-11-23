@@ -30,6 +30,7 @@ public partial class MainWindow : Window
     private long? _projectsNext;
     private readonly HashSet<long> _knownEdited = [];
     internal bool ExposeDialogsForTest { private get; init; }
+    internal Action<string>? PathPhaseForTest { private get; set; }
 
     internal MainWindow(IHostSession? testHost = null, Func<string?>? chooseExportDestination = null)
     {
@@ -111,7 +112,7 @@ public partial class MainWindow : Window
         return _host.CallAsync<T>(operation, arguments, cancellation);
     }
 
-    private static T RunCheckedDialog<T>(Func<T> show)
+    private static T RunNativeDialog<T>(Func<T> show)
     {
         if (!ProcessPrivacy.TryRunNativeDialog("Momentia.Desktop.exe", show, out T result))
         {
@@ -122,14 +123,29 @@ public partial class MainWindow : Window
 
     private string? ChooseLocalPath(string title, string guidance, bool output, params KnownFolderChoice?[] choices)
     {
+        PathPhaseForTest?.Invoke("create-picker");
         var dialog = CreateLocalPathDialog(title, guidance, output, choices.OfType<KnownFolderChoice>().ToArray());
-        return RunCheckedDialog(dialog.ShowDialog) == true ? dialog.ChosenPath : null;
+        PathPhaseForTest?.Invoke("picker-check");
+        return RunNativeDialog(() =>
+        {
+            PathPhaseForTest?.Invoke("picker-modal");
+            bool? result = dialog.ShowDialog();
+            PathPhaseForTest?.Invoke("picker-readback");
+            return result;
+        }) == true ? dialog.ChosenPath : null;
     }
 
     private bool ConfirmLocalPath(string title, string message)
     {
         var dialog = CreateLocalPathDialog(title, message, output: false, choices: null);
-        return RunCheckedDialog(dialog.ShowDialog) == true;
+        PathPhaseForTest?.Invoke("confirm-check");
+        return RunNativeDialog(() =>
+        {
+            PathPhaseForTest?.Invoke("confirm-modal");
+            bool? result = dialog.ShowDialog();
+            PathPhaseForTest?.Invoke("confirm-readback");
+            return result;
+        }) == true;
     }
 
     private LocalPathDialog CreateLocalPathDialog(string title, string guidance, bool output,
