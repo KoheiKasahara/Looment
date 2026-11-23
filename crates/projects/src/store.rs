@@ -7,7 +7,7 @@ use crate::{
     RevisionKind, SavedSlot,
 };
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 pub fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
     let foreign_keys: bool = tx.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
@@ -27,19 +27,23 @@ pub fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
                 |row| row.get(0),
             )
             .optional()?;
-        match version {
+        let version = match version {
             None => {
                 tx.execute_batch(include_str!("schema.sql"))?;
                 tx.execute(
                     "INSERT INTO project_schema(singleton, version) VALUES (1, ?1)",
                     [1],
                 )?;
+                1
             }
-            Some(1) => {}
+            Some(version @ (1 | 2)) => version,
             Some(SCHEMA_VERSION) => return Ok(()),
             Some(version) => return Err(Error::UnsupportedSchema(version)),
+        };
+        if version == 1 {
+            tx.execute_batch(include_str!("schema_v2.sql"))?;
         }
-        tx.execute_batch(include_str!("schema_v2.sql"))?;
+        tx.execute_batch(include_str!("schema_v3.sql"))?;
         tx.execute(
             "UPDATE project_schema SET version = ?1 WHERE singleton = 1",
             [SCHEMA_VERSION],
