@@ -1,0 +1,28 @@
+[package]
+name = "momentia-catalog"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[features]
+default = ["runtime"]
+probe = []
+runtime = ["dep:momentia-image-poc", "dep:momentia-selection-poc", "dep:serde", "dep:serde_json", "windows-sys/Win32_System_JobObjects", "windows-sys/Win32_System_Threading"]
+
+[dependencies]
+momentia-image-poc = { path = "../../pocs/images", optional = true }
+momentia-selection-poc = { path = "../../pocs/selection", optional = true }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["backup", "bundled", "cache"] }
+sha2 = "=0.11.1"
+serde = { version = "=1.0.229", features = ["derive"], optional = true }
+serde_json = { version = "=1.0.154", optional = true }
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem",
+    "Win32_System_Com", "Win32_UI_Shell",
+] }
+
+[[bin]]
+name = "momentia-media-worker"
+path = "src/worker_main.rs"
+required-features = ["runtime"]

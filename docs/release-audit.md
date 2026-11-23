@@ -1,0 +1,47 @@
+# Windows x64 の配布前監査
+
+対象は固定したソースと、用意した場合は同じリビジョンのローカル成果物。監査レポートは `tools/release/out/` にローカル保存する。Momentia の LICENSE、署名、再配布の許諾と配布範囲は別途確定する。配布前の残作業は [オフライン導入と受入](release-offline.md) に記載した。
+
+## 手元で再現する
+
+PowerShell でリポジトリルートから実行する。Python 3.14 標準ライブラリ、Git、対象の Rust ツールチェーン、固定 lock に対応するローカル Cargo キャッシュを使う。MSVC ビルドを監査する場合は `--target x86_64-pc-windows-msvc` と実際に使ったツールチェーンを指定する。通常の開発チェックでは対象の manifest を選べる。
+
+```powershell
+py -3.14 tools/release/check.py --toolchain 1.100.0-x86_64-pc-windows-gnu `
+  --manifest crates/catalog/Cargo.toml --manifest crates/renderer/Cargo.toml
+py -3.14 tools/release/collect.py --toolchain 1.100.0-x86_64-pc-windows-gnu `
+  --report windows-source
+```
+
+`check.py` は監査スクリプトの単体テスト、Cargo の fmt・test・build を実行する。既定は `crates/*` と並列ジョブ数2で、1ステップ180秒。必要なら `--manifest`、`--jobs`、`--step-timeout` で絞る。WPF も検査する場合は公式 SDK で一度 locked restore し、`--dotnet-project desktop/windows/Momentia.Desktop.csproj` を指定する。`check.py` の WPF ビルドはキャッシュを使用する。50,000件測定、監査済み FFmpeg 実機試験、クラッシュ試験は通常のチェックに含めていない。GitHub Actions は追加していない。
+
+`collect.py` には配布用バイナリを作る Cargo manifest を `--manifest` で指定できる。省略時は `crates/*/Cargo.toml` のライブラリ単位の候補一覧になる。WPF と実際の配布候補が揃ったら、同一コミットで実ビルドし、明示したファイルだけをローカルの空フォルダーに揃える。次の引数を追加する。
+
+- `--dotnet-project desktop/windows/Momentia.Desktop.csproj` で NuGet の `packages.lock.json` とローカルランタイムを確認する。`--dotnet-runtime` に検証済みのタスク用 `dotnet.exe` を指定できる。
+- `--artifact-dir` と `--artifact-manifest` をセットで指定する。manifest の `build` にコミット、ターゲット、プロファイル、ツールチェーンを記録する。`files` は相対 `path`、`role`、`provenance` の配列。例は `{"path":"Momentia.Desktop.exe","role":"momentia","provenance":"WPF apphost from the recorded build"}`。ロールは `momentia`、`third-party`、`prerequisite`、`documentation`、`configuration`、`symbols`。由来は公開可能なビルド情報に限定する。
+- `--cargo-audit` と `--advisory-db` で公式 RustSec のローカルスナップショットを指定する。`--cargo-deny` は事前に `cargo deny fetch db` で同じ公式 DB を用意し、版と取得日を記録する。監査は固定 lock 全体と、Windows ターゲットの dev 依存を外したグラフをそれぞれ報告する。オフライン監査では crates.io の yank を照会しない。[RustSec](https://rustsec.org/)・[cargo-deny CLI](https://embarkstudios.github.io/cargo-deny/cli/common.html)
+- `--include-pocs` で開発用の Tauri/npm、画像、選定、カタログ、WPF の PoC も収集する。Tauri のライセンス本文が必要なら、`pocs/webview` で公開依存のみの `npm ci --ignore-scripts` を先に実行する。`--npm-online-audit` は PoC の公開パッケージ名・版を npm registry に送る明示的なオプション。通常の収集でネットワーク照会は行わない。[npm audit](https://docs.npmjs.com/cli/commands/npm-audit)
+- `--encoder-dir`、`--ffmpeg-source-archive` に監査対象のローカル FFmpeg 一式と、P0-B で署名検証済みの FFmpeg 9.1 ソースを指定する。デバッグ用の `ffmpeg_g.exe` と `ffprobe_g.exe` がある場合は `--encoder-nm` に同系統 GNU `nm.exe` を指定できる。FFmpeg の実行ファイルを含めるかどうかは [P0-B の再配布条件](poc-encoder.md) に従う。
+
+## 収集される証拠
+
+- `candidate.cdx.json` と `pocs.cdx.json` は CycloneDX 1.6。Cargo の Windows フィルターと解決グラフを使用し、runtime、target build、proc macro、テストをそれぞれの manifest ごとに記録する。製品から参照する `pocs/images` や `pocs/selection` のコードは製品側のグラフにも入る。Tauri の npm lock は別の PoC として扱う。Windows 以外向けの npm オプション依存も lock 上の候補として見える。[Cargo metadata](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html)・[Cargo tree](https://doc.rust-lang.org/cargo/commands/cargo-tree.html)・[CycloneDX](https://cyclonedx.org/specification/overview/)
+- `THIRD_PARTY_NOTICES.*.txt` と `*.notice-index.json` は、取得元ごとの SPDX 宣言と、収集した LICENSE・NOTICE・COPYING 等を指す。本文の原バイトは SHA-256 名で `licenses/` に保存する。未取得の本文、複数条件、ネイティブコード、配布物固有の通知はレビュー対象。最終配布物の表示・同梱テキストは採用物とライセンス条項に照らして確定する。
+- `evidence.json` はリビジョン、ターゲット、lock の SHA-256、監査ツールと結果、SQLite の source ID と amalgamation hash、明示した実ファイルの SHA-256 と PE インポートを記録する。配布ステージに未指定ファイルやリパースポイントがあれば停止する。ステージにはアプリ・設定・通知・正規インストーラー等の検査対象だけを置く。私的な写真、個人パス、実データ由来ログを用いない。
+- PE の通常・遅延インポートは、OS 提供の CRT と同梱ランタイム DLL を調べる出発点。静的リンクと動的ロードは、最終バイナリのリンクマップ、リンカ入力の版・ハッシュ、実行時にロードされた DLL で照合する。Rust 標準ライブラリ、GCC/libgcc、MinGW-w64 CRT、利用時の MSVC 再配布物は、crate の依存表とは別に確認する。パッケージファイルが別に存在するだけでは配布への採用を意味しない。[PE 形式](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format)・[Rust のライセンス](https://rust-lang.org/policies/licenses/)・[GCC Runtime Library Exception](https://www.gnu.org/licenses/gcc-exception.html)・[MinGW-w64 のライセンス](https://www.mingw-w64.org/getting-started/license/)・[MSVC 再配布条件](https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution)
+- SQLite 3.54.1 の public-domain notice は同梱される `sqlite3.c` そのものから収集する。Rust wrapper のライセンスは別に収集する。FFmpeg 9.1 は [ビルドレシピ](../pocs/encoder/build.sh) と一式の SHA-256 に対応し、ソースの LGPL 2.1 本文・LICENSE.md・CREDITS を抽出する。最終同梱する場合は供給する対応ソース、改変と構成、必須通知、置換や再リンクに関する条件、生成物に実際に含まれる別ランタイムを確定する。[SQLite の著作権](https://sqlite.org/copyright.html)・[FFmpeg の法的情報](https://ffmpeg.org/legal.html)
+- WPF の `runtimeconfig.json` は外部 framework と同梱 framework を区別する。ローカルの .NET LICENSE/ThirdPartyNotices を記録する場合も、配布時に採用する版とパッケージを確認する。WebView2 固有の再配布・オフライン導入は Tauri を採用する場合に必要になる。[.NET の配布形態](https://learn.microsoft.com/en-us/dotnet/core/deploying/)・[WebView2 のランタイム配布](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
+
+## 2026-11-23 の Windows GNU 実測
+
+| 対象 | 確認結果 |
+| --- | --- |
+| Cargo | Rust/Cargo 1.100.0、RustSec `8b75c83c3c9142dd18e93d75b8d895a13d285861`、cargo-audit 0.23.0 と cargo-deny 0.22.0。監査時の対象ライブラリは catalog・projects・renderer の3件。候補の lock 全体と Windows GNU ターゲットで指摘0件。PoC と合わせた7 lock 中、WebView2 の lock 全体でのみ unmaintained `RUSTSEC-2026-0543`・`RUSTSEC-2024-0370`、unsound `RUSTSEC-2024-0429`。Windows GNU の dev 依存を外した cargo-deny で指摘0件。 |
+| npm | Tauri PoC の lock で npm advisory 0件。製品 WPF の監査対象外。 |
+| SQLite | `rusqlite 0.43.0` → `libsqlite3-sys 0.40.0` → SQLite 3.54.1。source ID `2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76`。amalgamation SHA-256 `0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52`。catalog では target build、projects 単独ではテスト用の bundled 機能を確認。 |
+| FFmpeg | [P0-B](poc-encoder.md) の8ファイルと公式ソース tar.xz の SHA-256 一致。8ファイルに `msvcrt.dll` のインポート。実行ファイル2本の `.text` はデバッグ版と一致し、`___chkstk_ms`、`__gcc_register_frame`、`__mingw_fprintf` の静的定義を確認した。最終同梱時は個々のコードに対応する GCC/MinGW-w64 の版・ソース・通知を突合する。[FFmpeg の修正一覧](https://ffmpeg.org/security.html) |
+| 実ファイル | 合成素材専用 WPF PoC の exe、dll、deps.json、runtimeconfig.json、pdb を直接ハッシュ化。Core と WindowsDesktop を外部 framework として確認。製品の成果物とインストーラーはこの測定の範囲外。 |
+
+.NET Desktop Runtime 10.0.12 は初期 PoC の実測版。Microsoft の 10.0.13、10.0.14、10.0.15 には累積のセキュリティ修正がある。10.0.12 は `Microsoft.NETCore.App` の修正範囲に入るため、WPF 配布候補の受入には少なくとも確認日現在の 10.0.15 を使う。Windows の `SocketAsyncEventArgs` と Brotli の修正は共有 Core ランタイムの修正であり、Momentia の経路からの到達可否は個別に検証していない。ASP.NET/Blazor と Visual Studio のみの修正は、製品の assets、runtimeconfig、開発ツールの監査で該当範囲を確認する。[.NET 10 の CVE 一覧](https://github.com/dotnet/core/blob/main/release-notes/10.0/cve.md)・[2026年11月の Runtime 通知](https://github.com/dotnet/announcements/issues/498)
+
+Microsoft の Windows x64 Core と Desktop 10.0.15 ZIP を公式 SHA-512 で検証し、双方をタスク専用フォルダーに展開した。ランタイムホストの Authenticode は Valid の Microsoft 署名。合成 WPF PoC を `DOTNET_ROOT_X64` で直接起動し、`coreclr.dll` と `wpfgfx_cor3.dll` が 10.0.15 からロードされ、プレビューから正常終了することを確認した。システムに既存の SDK を使った開発ビルドと、受入でロードする外部ランタイムは別の証拠として残す。[公式リリースメタデータ](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)・[.NET ランタイム探索](https://learn.microsoft.com/en-us/dotnet/core/runtime-discovery/troubleshoot-app-launch)
