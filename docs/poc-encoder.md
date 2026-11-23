@@ -42,6 +42,8 @@ FFmpeg が一時MP4を作成し、実行を続けている間にキャンセル�
 
 実バイナリの `-version` は両exeとも FFmpeg 9.1 / GCC 16.2.0、`-L` は LGPL 2.1-or-later。`-buildconf` は上表のスクリプトに対応し、`-encoders` は `h264_mf`、`ppm`、`wrapped_avframe` の3つ、`-protocols` は入出力共に `file` のみだった。[実行ファイルとDLLのSHA-256](../pocs/encoder/binary-sha256.json)
 
+元の8ファイルに対する再リンクで、GCC と MinGW-w64 の実際の静的入力を追跡した。avutil には winpthreads の実装も入る。[静的ランタイム・通知とソース](poc-encoder-native.md)
+
 PE の直接 import は FFmpeg の共有DLL 6個と、Windows 提供の `KERNEL32.dll`、`msvcrt.dll`、`SHELL32.dll`、`ole32.dll`、`bcrypt.dll` だった。`mfplat.dll` は `h264_mf` が実行時にロードする。D3D11 用の `d3d11.dll`、`dxgi.dll` と実際の OS/ドライバーのMFTは Windows 側の実行条件として扱う。[FFmpegの Media Foundation 実装](https://github.com/FFmpeg/FFmpeg/blob/74e4393595cf2b5857f0da925c4e0dd74ea306e5/libavcodec/mfenc.c)・[D3D11 実装](https://github.com/FFmpeg/FFmpeg/blob/74e4393595cf2b5857f0da925c4e0dd74ea306e5/libavutil/hwcontext_d3d11va.c)
 
 2026-11-23 時点の公式 Security ページの `git master` と `9.0` の欄にある11件のCVEについて、各修正コミットまたは上流が示す別ブランチの同等修正が `n9.1` の祖先に含まれることを GitHub の commit compare で確認した。対象には CVE-2026-8461、CVE-2026-66038、CVE-2026-70629、CVE-2026-70631 が含まれる。公式ページは掲載内容をコミュニティが維持している。出荷時点で FFmpeg、ツールチェーン由来の実行時コード、対象Windowsとドライバーの更新状況を実配布物に照合する。[FFmpeg Security](https://ffmpeg.org/security.html)・[GitHub のコミット比較](https://docs.github.com/en/rest/commits/commits#compare-two-commits)
