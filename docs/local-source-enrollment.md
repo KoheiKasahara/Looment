@@ -35,4 +35,4 @@ cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manife
 py -B crates/desktop-host/tests/windows_local_source.py run --host $hostExe --namespace $env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE --container $fixture
 ```
 
-最初のビルドは組込み許可を設定していないシェルで実施する。GNUのローカル環境は[ホスト手順](desktop-host.md)を参照する。試験はUnicodeと複数階層の合成72件を対象とし、確認の再利用・別ルートを拒否する。合成ルート名を移動して利用不能を再現し、別IDの拒否、同じIDの再接続、再走査、原本のSHA-256と更新時刻、画像本文に由来するDB行がないことを確認する。実写真、実機HDD／Drive、公開版への組込みは試験範囲外。ネイティブフォルダー選択とユーザー向けの確認画面は次の接続段階。
+最初のビルドは組込み許可を設定していないシェルで実施する。GNUのローカル環境は[ホスト手順](desktop-host.md)を参照する。試験はUnicodeと複数階層の合成72件を対象とし、確認の再利用・別ルートを拒否する。合成ルート名を移動して利用不能を再現し、別IDの拒否、同じIDの再接続、再走査、原本のSHA-256と更新時刻、画像本文に由来するDB行がないことを確認する。実写真、実機HDD／Drive、公開版への組込みは試験範囲外。WPFの選択・確認とモーダル表示中の診断上の制約は[デスクトップの受入](desktop-acceptance.md#合成保存元の選択と再接続)を参照する。

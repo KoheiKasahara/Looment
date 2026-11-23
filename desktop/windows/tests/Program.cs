@@ -27,6 +27,7 @@ internal static partial class Program
         {
             Fixtures fixtures = new();
             CheckContract(fixtures);
+            CheckNativeDialogPolicy();
             CheckFramesAsync().GetAwaiter().GetResult();
             if (args.SequenceEqual(["--host"]))
             {
@@ -69,6 +70,18 @@ internal static partial class Program
             if (args.SequenceEqual(["--job-history"]))
             {
                 return RunJobHistoryAcceptance();
+            }
+            if (args.SequenceEqual(["--local-source-locked"]))
+            {
+                return RunLocalSourceAcceptance(null);
+            }
+            if (args is ["--local-source-dialogs", string fixtureDirectory])
+            {
+                return RunLocalSourceAcceptance(Path.GetFullPath(fixtureDirectory));
+            }
+            if (args is ["--source-dialog-mode-probe", string probeDirectory])
+            {
+                return RunSourceDialogModeProbe(Path.GetFullPath(probeDirectory));
             }
             if (args.Length != 0)
             {
@@ -142,9 +155,6 @@ internal static partial class Program
         }
     }
 
-    private sealed record LocalSourcesState(string State);
-    private sealed record LocalSourceProposal(string ConfirmationId, string DisplayName, string Intent);
-    private sealed record LocalSourceResult(string SourceId);
 
     private static async Task CheckFramesAsync()
     {
