@@ -1,5 +1,19 @@
 # Momentia
 
+## OSS調査・MVP設計の結果（2026-11-23）
+
+指定6件と追加候補のソース・許諾・保守状況を調査し、**Tauri 2 + React/TypeScript + Rust + SQLite + FFmpeg CLI** を推奨構成としました。Windows実機PoC・全依存/配布バイナリの監査は今後のゲートです。本体はまだ実装していません。
+
+- [調査報告・一次ソース](docs/research-report.md)
+- [OSSライセンス・配布条件](docs/oss-license-matrix.md)
+- [アーキテクチャ決定](docs/architecture-decision.md)
+- [MVP画面・データモデル・PoC・開発Issue](docs/mvp-plan.md)
+- [未解決事項・採用ゲート](docs/open-questions.md)
+
+開発タスク: [先行PoC #1～#5 とMVP実装 #6～#10](https://github.com/KoheiKasahara/Momentia/issues)。以下の本文と従来の4資料は初期構想の記録として残しています。今回の決定事項は上の5資料を参照してください。
+
+## 初期構想
+
 **Momentia** は、写真や動画の思い出を「1素材あたり約1秒」の短いシーンとしてつなぎ、月・四半期・年などの振り返りムービーを自動生成することを目指す **Windows向けローカルアプリ** です。
 
 > 現在は **構想・調査・設計段階** です。機能は未実装で、記載する技術は仮案です。
