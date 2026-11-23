@@ -4,7 +4,7 @@
 
 ## 実ファイルの照合
 
-保存していた FFmpeg 9.1 のコンパイル済みオブジェクトと設定をコピーし、同じ w64devkit で GNU ld のマップを追加してリンクをやり直した。既存の検証済み8ファイルは全 SHA-256 が一致し、再リンク後も元の一式を保持した。新たにリンクした6 DLL は実ファイルとバイト単位で一致した。`ffmpeg.exe` と `ffprobe.exe` は全 PE セクションが一致し、ファイル全体で異なるバイトは COFF の `TimeDateStamp` と Optional Header の `CheckSum` に限られた。コンパイル済み入力からの再リンクで得た結果であり、クリーンなソースからの再現ビルドは配布前の確認に残る。[Microsoft の PE 仕様](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format)
+保存していた FFmpeg 9.1 のコンパイル済みオブジェクトと設定をコピーし、同じ w64devkit で GNU ld のマップを追加してリンクをやり直した。既存の検証済み8ファイルは全 SHA-256 が一致し、再リンク後も元の一式を保持した。新たにリンクした6 DLL は実ファイルとバイト単位で一致した。`ffmpeg.exe` と `ffprobe.exe` は全 PE セクションが一致し、ファイル全体で異なるバイトは COFF の `TimeDateStamp` と Optional Header の `CheckSum` に限られた。その後、元の PE 時刻を固定した手順で公式ソースから2回ビルドし、すべてのファイルで元の SHA-256 と一致した。[Microsoft の PE 仕様](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format)・[新規ビルドの手順](poc-encoder.md#再現コマンド)
 
 | 元のリンク入力 | 実ファイルで確認した範囲 |
 | --- | --- |
@@ -34,4 +34,4 @@ foreach ($part in 'avcodec','avfilter','avformat','avutil','swresample','swscale
 if ($LASTEXITCODE) { throw 'FFmpeg relink failed' }
 ```
 
-将来、家族向けに同梱する候補では、固定 SHA-256 の正規 MinGW-w64 リリースと全パッチ、または同じコードを生成できる根拠のある対応ソースを揃える。クリーンな入力からのビルド、配布する対応ソースと通知の内容、GCC の例外の適用、FFmpeg の LGPL 条件、対象 Windows の Media Foundation と H.264 の条件が残る。
+将来、家族向けに同梱する候補では、固定 SHA-256 の正規 MinGW-w64 リリースと全パッチ、または同じコードを生成できる根拠のある対応ソースを揃える。配布する対応ソースと通知の内容、GCC の例外の適用、FFmpeg の LGPL 条件、対象 Windows の Media Foundation と H.264 の条件が残る。
