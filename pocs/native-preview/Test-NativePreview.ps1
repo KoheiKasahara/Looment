@@ -2,15 +2,15 @@ param(
     [ValidateSet('Normal', 'Deny', 'CrashUi', 'CrashWorker')]
     [string] $Mode = 'Normal',
     [switch] $RequireOffline,
-    [switch] $IsolatedSyntheticGuest,
+    [switch] $AllowSyntheticCrash,
     [ValidateRange(0, 300)]
     [int] $DwellSeconds = 0,
     [string] $Executable = (Join-Path $PSScriptRoot 'bin\Release\net10.0-windows\Momentia.NativePreview.Poc.exe')
 )
 
 $ErrorActionPreference = 'Stop'
-if ($Mode -in @('CrashUi', 'CrashWorker') -and !$IsolatedSyntheticGuest) {
-    throw 'Crash trials require an isolated, synthetic-only Windows guest.'
+if ($Mode -in @('CrashUi', 'CrashWorker') -and !$AllowSyntheticCrash) {
+    throw 'An intentional crash requires -AllowSyntheticCrash and the synthetic-only PoC.'
 }
 
 $connected = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object {
@@ -20,23 +20,35 @@ if ($RequireOffline -and $connected.Count -gt 0) {
     throw 'Offline trial rejected because a non-loopback network interface is up.'
 }
 
-$file = Get-Item -LiteralPath $Executable
+$path = [IO.Path]::GetFullPath($Executable)
+$drive = [IO.Path]::GetPathRoot($path)
+if ($drive.Length -ne 3 -or [IO.DriveInfo]::new($drive).DriveType -ne 'Fixed') {
+    throw 'Run the PoC from a fixed local drive.'
+}
+$file = Get-Item -LiteralPath $path
 if ($file.Name -ne 'Momentia.NativePreview.Poc.exe' -or $file.PSIsContainer) {
     throw 'The executable must be the built native preview PoC.'
 }
 
-$trial = [IO.Directory]::CreateTempSubdirectory('momentia-native-preview-')
+$trial = [IO.Directory]::CreateDirectory((Join-Path $file.DirectoryName ("synthetic-run-" + [Guid]::NewGuid().ToString('N'))))
 $start = [Diagnostics.ProcessStartInfo]::new($file.FullName)
 $start.UseShellExecute = $false
+$start.RedirectStandardError = $true
 $start.WorkingDirectory = $trial.FullName
+# Leave out user profile variables, custom DLL/profiler paths and inherited runtime hooks.
+$start.Environment.Clear()
+$windows = [Environment]::GetFolderPath('Windows')
+$start.Environment['SystemRoot'] = $windows
+$start.Environment['WINDIR'] = $windows
+$start.Environment['SystemDrive'] = [IO.Path]::GetPathRoot($windows).TrimEnd('\')
+$start.Environment['PATH'] = Join-Path $windows 'System32'
 $start.Environment['TEMP'] = $trial.FullName
 $start.Environment['TMP'] = $trial.FullName
 $start.Environment['DOTNET_EnableDiagnostics'] = '0'
 $start.Environment['DOTNET_DbgEnableMiniDump'] = '0'
 $start.Environment['COMPlus_DbgEnableMiniDump'] = '0'
-[void] $start.Environment.Remove('MOMENTIA_SYNTHETIC_GUEST_TRIAL')
-if ($IsolatedSyntheticGuest) {
-    $start.Environment['MOMENTIA_SYNTHETIC_GUEST_TRIAL'] = '1'
+if ($AllowSyntheticCrash) {
+    $start.Environment['MOMENTIA_SYNTHETIC_CRASH_TRIAL'] = '1'
 }
 $argument = @{
     Normal = '--check'
@@ -48,6 +60,7 @@ $start.ArgumentList.Add($argument)
 
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $app = [Diagnostics.Process]::Start($start)
+$standardError = $app.StandardError.ReadToEndAsync()
 $workerPid = $null
 $readyMs = $null
 try {
@@ -89,12 +102,26 @@ try {
         }
     }
 
+    # Do not publish stack traces, which can include the developer's local source path.
+    $exceptionMarker = @{
+        CrashUi = 'Synthetic native preview UI exception'
+        CrashWorker = 'Synthetic native preview worker exception'
+    }[$Mode]
+    $syntheticExceptionObserved = $false
+    if ($exceptionMarker) {
+        $syntheticExceptionObserved = $standardError.GetAwaiter().GetResult().Contains($exceptionMarker)
+        if (!$syntheticExceptionObserved) {
+            throw 'The process exited without the expected synthetic exception marker.'
+        }
+    }
+
     [pscustomobject]@{
         mode = $Mode
         ui_pid = $app.Id
         worker_pid = $workerPid
         ready_ms = $readyMs
         exit_code = $app.ExitCode
+        synthetic_exception_observed = $syntheticExceptionObserved
         non_loopback_interfaces_up = $connected.Count
     } | ConvertTo-Json
 } finally {
@@ -103,9 +130,4 @@ try {
         $app.WaitForExit()
     }
     $app.Dispose()
-
-    # Only remove an empty, test-owned directory. Preserve unexpected trial artifacts for the lab.
-    if (@($trial.EnumerateFileSystemInfos()).Count -eq 0) {
-        $trial.Delete()
-    }
 }

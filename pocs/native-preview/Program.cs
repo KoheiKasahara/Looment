@@ -11,7 +11,7 @@ namespace Momentia.NativePreview;
 internal static class Program
 {
     private const string AppName = "Momentia.NativePreview.Poc.exe";
-    private const string TrialConsent = "MOMENTIA_SYNTHETIC_GUEST_TRIAL";
+    private const string TrialConsent = "MOMENTIA_SYNTHETIC_CRASH_TRIAL";
     private const string Ready = "Momentia native preview ready";
     private const int PolicyUnavailable = 20;
     private const int InvalidTrial = 21;

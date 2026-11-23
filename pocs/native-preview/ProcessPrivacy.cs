@@ -44,7 +44,7 @@ internal static class ProcessPrivacy
             return configured switch
             {
                 null => IsUserLocalDumpPath(Path.Combine(localProfile, "CrashDumps"), localProfile),
-                string raw => IsUserLocalDumpPath(Environment.ExpandEnvironmentVariables(raw), localProfile),
+                string raw => IsUserLocalDumpPath(Environment.ExpandEnvironmentVariables(raw.Replace("%LOCALAPPDATA%", localProfile, StringComparison.OrdinalIgnoreCase)), localProfile),
                 _ => false,
             };
         }

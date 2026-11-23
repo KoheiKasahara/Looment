@@ -9,29 +9,33 @@ Windows 11 Home x64、OS ビルド 26300、既存の .NET SDK 10.0.401 と Windo
 | 試験 | 結果 |
 | --- | --- |
 | lock 固定 restore と Windows x64 Release build | 成功。エラー・警告0件。インストール済み SDK と参照パックを使用 |
-| WPF ウィンドウと子プロセス | 96×64 のメモリ内合成画像を描画し、`ContentRendered` を確認。最終試行では起動から確認まで約1.8秒。終了コード0 |
+| WPF ウィンドウと子プロセス | 96×64 のメモリ内合成画像を描画し、`ContentRendered` を確認。起動から確認までは計測例で約1.1〜3.6秒。終了コード0 |
+| exe の直接起動 | 試験ラッパーや診断用環境変数を追加せずにウィンドウを開閉し、終了コード0 |
 | プロセスの WER モード | ウィンドウ前に設定と読み返しに成功。固定 exe の子は修正前の継承値も照合し、検証済みの終了コード0を親へ返した |
-| 既存の WER LocalDumps | 設定キーがある環境でも、対象 exe の有効な出力先が許可範囲内なので起動できた。設定キーの存在自体は拒否理由にならない |
-| 否定試験 | 未許可の UNC ダンプ先を合成して、ディレクトリにアクセスする前に終了コード20を確認。子起動と描画に進まない。オンライン端末のオフライン要求、隔離指定なしのクラッシュ要求も拒否 |
-| 端末全体のオフライン・クラッシュ・PID 別連続通信 | 未実施。ホストには非ループバックの有効インターフェースがあり、隔離ゲストと管理者権限のある観測環境を使用できなかった |
+| 既存の WER LocalDumps | 全体キーは存在し、対象 exe に専用キーと有効な `DumpFolder` 上書きはなかった。既定のプロファイル内出力先を確認して起動 |
+| 否定試験 | 未許可の UNC ダンプ先を合成して、ディレクトリにアクセスする前に終了コード20を確認。子起動と描画に進まない。オンライン端末のオフライン要求、合成試験の明示指定を欠くクラッシュ要求も拒否 |
+| 合成データでの managed クラッシュ | worker は未処理例外の目印とコード `0xE0434352` を確認後、親が描画を完了し終了コード0。UI は描画後に未処理例外を起こし、同じコードで終了。両方とも接続中の現ホストで実施 |
+| ローカルダンプの限定確認 | 既定フォルダーで試験した3件のクラッシュ PID に対応する定名 `.dmp` は0件。この確認は他の保存先、WER キュー、送信の有無を判定しない |
+| 端末全体のオフライン・PID 別連続通信 | 未実施。ホストには非ループバックの有効インターフェースがあり、隔離ゲストと管理者権限のある観測環境を使用できなかった |
 
 ## 実装と管理境界
 
 - WPF の `Image` へ `BitmapSource.Create` の合成画素を直接渡す。ユーザー指定ファイル、HTTP、ブラウザー、更新機構、任意コマンドの入口は設けない。固定 apphost の子プロセスは合成画素とポリシーを試すためのもので、製品の Rust worker、FFmpeg、コーデックをまだ起動しない。
 - `Main` の冒頭で既存の `GetErrorMode` を保持して `SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX` を設定し、再取得する。`SetErrorMode` の後者について Microsoft は OS が WER を呼び出さないと説明している。通常の `CreateProcess` ではモードが継承される。子は継承値も検証し、親・子のどちらかで適用できなければ描画しない。`WerSetFlags(WER_FAULT_REPORTING_NO_UI)` は UI の制御であり、同じ対策として扱わない。`WerAddExcludedApplication` も使わない。除外リストはレジストリに残る。[SetErrorMode](https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-seterrormode)、[CreateProcess のフラグ](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags)、[WER 除外リストの保存場所](https://learn.microsoft.com/en-us/windows/win32/api/werapi/nf-werapi-werremoveexcludedapplication)
 - `LocalDumps` は WER の報告・アップロード設定と独立している。対象 exe 名の `DumpFolder` と全体の同名値のみ読み、未設定なら `%LOCALAPPDATA%\CrashDumps` を評価する。PoC が許可するのは、固定ローカルボリュームのユーザー `LocalApplicationData` 配下で、既存の親・パス部分に再解析点や offline 属性がなく、環境から分かる OneDrive ルートと重ならない場所。UNC、相対パス、指定の解釈不能、読み取り失敗は拒否する。標準プロファイルのローカル保存先でダンプが作られることは不合格としない。変更された ACL や第三者同期ルートを一般に検出できる保証はなく、製品検証では対象プロファイルの ACL と同期対象を別に確認する。[WER LocalDumps の仕様](https://learn.microsoft.com/en-us/windows/win32/wer/collecting-user-mode-dumps)
-- この設定は CLR が `Main` に入る前の障害、ランタイムやコーデック独自の報告、OS ブローカー、Defender や Drive を一律に制御しない。`Environment.FailFast` の Windows 仕様にはダンプ生成と WER 報告が明記されている。PoC の隔離試験は UI と子の未処理 managed 例外を対象とし、FailFast・ネイティブ障害・実際の Rust/FFmpeg 子は製品ゲートに残る。[Environment.FailFast](https://learn.microsoft.com/en-us/dotnet/api/system.environment.failfast?view=net-10.0)、[.NET Diagnostics ポート](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/diagnostic-port)
+- この設定は CLR が `Main` に入る前の障害、ランタイムやコーデック独自の報告、OS ブローカー、Defender や Drive を一律に制御しない。`Environment.FailFast` の Windows 仕様にはダンプ生成と WER 報告が明記されている。固定ランタイムの CoreCLR では通常の未処理例外を OS の処理に渡す分岐があるため、通常の managed 例外だけを合成画素で試験した。FailFast・スタックオーバーフロー・ネイティブ障害・実際の Rust/FFmpeg 子は製品ゲートに残る。[Environment.FailFast](https://learn.microsoft.com/en-us/dotnet/api/system.environment.failfast?view=net-10.0)、[CoreCLR 10.0.12 の例外処理](https://github.com/dotnet/runtime/blob/v10.0.12/src/coreclr/vm/excep.cpp)、[.NET Diagnostics ポート](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/diagnostic-port)
 - このホストで非管理者のまま実行できる、対象 exe と別プロセスの WER をともに覆う強制的な通信遮断・連続計測は確認できなかった。特殊なプロキシや一時的なソケット表示で代用しない。対応エディションの Windows Sandbox なら試験単位で `Networking=Disable` を選択できる。オンライン観測と隣接 OS プロセスの確認は、個人データのない専用ゲストで行う。[Windows Sandbox の対応エディション](https://learn.microsoft.com/en-us/windows/security/threat-protection/windows-sandbox/windows-sandbox-overview)、[Sandbox のネットワーク設定](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file)
 
 ## 再現手順
 
-PowerShell 7 を使う。SDK／ランタイムは事前に導入し、CLI のテレメトリー停止はこのシェルに限る。テストスクリプトは試行ごとの作業・一時フォルダーを作り、子も含めてプロセスの .NET Diagnostics ポートとランタイムの明示ダンプ設定を起動前に無効化する。PID、描画確認までの時間、コードを出力する。
+PowerShell 7 を使う。SDK／ランタイムは事前に導入し、CLI のテレメトリー停止はこのシェルに限る。exe 直接起動と試験ラッパーは別経路。ラッパーは Windows の必要変数だけを渡し、ビルド済み exe の横に試行専用の作業・一時フォルダーを作る。子も含めて .NET Diagnostics ポートとランタイムの明示ダンプ設定を起動前に無効化する。PID、描画確認までの時間、終了コード、合成例外の有無を出力する。スタックトレースは出力しない。
 
 ```powershell
 Set-Location pocs/native-preview
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 dotnet restore --locked-mode --configfile NuGet.Config --no-cache
 dotnet build -c Release --no-restore
+& .\bin\Release\net10.0-windows\Momentia.NativePreview.Poc.exe
 .\Test-NativePreview.ps1 -Mode Normal
 .\Test-NativePreview.ps1 -Mode Deny
 ```
@@ -39,22 +43,22 @@ dotnet build -c Release --no-restore
 ### 独立端末での受入
 
 1. Windows 11 の隔離ゲストにテスト専用の新規ローカルプロファイルを用意する。個人データと同期クライアントは置かない。ビルド済みファイルとスクリプトだけを持ち込み、OS ビルド・ランタイム・有効なダンプ先の分類を記録する。
-2. ゲストへの通信経路を切断する。Sandbox なら `Networking=Disable` とし、共有が必要なら PoC ファイルのフォルダーだけを読み取り専用で渡す。以下のコマンドは非ループバックインターフェースが有効なら試験を中止し、設定は変更しない。
+2. ゲストへの通信経路を切断する。Sandbox なら `Networking=Disable` とし、共有が必要なら PoC ファイルのフォルダーだけを読み取り専用で渡す。`-RequireOffline` は非ループバックインターフェースが有効なら試験を中止する。クラッシュを許可する `-AllowSyntheticCrash` はエグレス遮断や隔離を示すものではない。
 3. 別の新規ゲストをオンラインにして、試行前から PID 別の TCP／UDP イベントを連続観測する。Sysinternals Process Monitor を使う場合はキャプチャ開始前に `Process Name is Momentia.NativePreview.Poc.exe` と、検証対象の WER 実行名（`WerFault.exe`、`WerFaultSecure.exe`、`wermgr.exe`）を Include にし、観測対象外のクラスを無効化して `Drop Filtered Events` を有効にする。開始前に同じ観測設定で合成ループバック通信の TCP／UDP を拾えることを確認し、試験本番から確認用プロセスを除く。親、子、関連 WER の PID を開始時刻とプロセス起動情報で照合する。終了直後の送信と遅延キューの再試行にも観測窓を設ける。共有するのは試行別の件数・状態だけ。生ログやダンプはゲスト内で扱う。[Process Monitor](https://learn.microsoft.com/en-us/sysinternals/downloads/procmon)、[Drop Filtered Events の説明](https://learn.microsoft.com/en-us/shows/defrag-tools/3-process-monitor)
 4. 各クラッシュの終了コード、対象 exe の WER の記録、必要ならローカルダンプの有無、実際の送信やキューの有無を分けて記録する。WER ホストの PID を特定できない場合や、未知の外部転送を説明できない場合は未検証とする。実際の製品 exe と worker、FFmpeg にも同じ受入を行う。
 
 ```powershell
 # 通信経路を切断した専用ゲスト
 .\Test-NativePreview.ps1 -Mode Normal -RequireOffline
-.\Test-NativePreview.ps1 -Mode CrashUi -IsolatedSyntheticGuest -RequireOffline
-.\Test-NativePreview.ps1 -Mode CrashWorker -IsolatedSyntheticGuest -RequireOffline
+.\Test-NativePreview.ps1 -Mode CrashUi -AllowSyntheticCrash -RequireOffline
+.\Test-NativePreview.ps1 -Mode CrashWorker -AllowSyntheticCrash -RequireOffline
 
 # 連続観測を開始した別のオンライン専用ゲスト
 .\Test-NativePreview.ps1 -Mode Normal -DwellSeconds 15
-.\Test-NativePreview.ps1 -Mode CrashUi -IsolatedSyntheticGuest
-.\Test-NativePreview.ps1 -Mode CrashWorker -IsolatedSyntheticGuest
+.\Test-NativePreview.ps1 -Mode CrashUi -AllowSyntheticCrash
+.\Test-NativePreview.ps1 -Mode CrashWorker -AllowSyntheticCrash
 ```
 
 ## #8 の判断
 
-ネイティブ WPF はブラウザー／Crashpad／ブラウザー由来の通信面を構成から外せる。既存の Windows 環境で起動・描画し、子のエラーモード継承も検証できたため、**#8 の合成素材の UI 検証では WPF を第一候補とする**。製品への変更は別途判断し、Rust の選別・索引と固定 FFmpeg worker の設計を使う場合は、UI からの境界とデータ契約を先に検証する。Issue #1 の通信・異常系ゲートが通るまでは個人写真を扱わない。
+ネイティブ WPF はブラウザー／Crashpad／ブラウザー由来の通信面を構成から外せる。既存の Windows 環境で起動・描画し、子のエラーモード継承と合成試験の異常終了も検証できたため、**#8 の合成素材の UI 検証では WPF を第一候補とする**。製品への変更は別途判断し、Rust の選別・索引と固定 FFmpeg worker の設計を使う場合は、UI からの境界とデータ契約を先に検証する。Issue #1 の通信・異常系ゲートが通るまでは個人写真を扱わない。
