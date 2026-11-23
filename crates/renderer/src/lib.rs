@@ -239,6 +239,8 @@ pub struct Renderer {
     work_root: PathBuf,
     encoder: VerifiedEncoder,
     budget: WorkerBudget,
+    #[cfg(test)]
+    destination_write_limit: Option<usize>,
 }
 
 impl Renderer {
@@ -250,6 +252,8 @@ impl Renderer {
             work_root: work_root.into(),
             encoder,
             budget: WorkerBudget::default(),
+            #[cfg(test)]
+            destination_write_limit: None,
         })
     }
 
@@ -370,7 +374,12 @@ impl Renderer {
         }
         let mut copy = File::create_new(&pending_file)?;
         let mut finished = finished;
-        let sha256 = transfer(&mut finished, &mut copy, bytes, || runner.check())?;
+        #[cfg(test)]
+        let mut destination =
+            tests::DestinationWriter::new(&mut copy, self.destination_write_limit);
+        #[cfg(not(test))]
+        let mut destination = &mut copy;
+        let sha256 = transfer(&mut finished, &mut destination, bytes, || runner.check())?;
         copy.sync_all()?;
         drop(copy);
         self.encoder
