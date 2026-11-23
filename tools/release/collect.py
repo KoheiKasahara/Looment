@@ -10,7 +10,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from inventory import AuditError, Inventory, checked, local_directory, npm_inventory, run, rust_inventory, sha256, write_json
-from native import artifact_inventory, dotnet_inventory, ffmpeg_inventory, sqlite_inventory
+from native import (
+    artifact_inventory, dotnet_inventory, ffmpeg_inventory, gnu_link_evidence,
+    record_rust_native_notices, sqlite_inventory,
+)
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -135,10 +138,17 @@ def arguments():
     parser.add_argument("--ffmpeg-source-archive", type=Path, help="Exact upstream ffmpeg 9.1 tar.xz")
     parser.add_argument("--artifact-dir", type=Path, help="Explicit candidate staging folder")
     parser.add_argument("--artifact-manifest", type=Path, help="Explicit artifact membership and provenance JSON")
+    parser.add_argument("--gnu-link-map", type=Path, action="append", default=[],
+                        help="Build.ps1 -LinkMaps GNU native link receipt; repeat per executable")
+    parser.add_argument("--gnu-notice-dir", type=Path, help="Local pinned Rust 1.100.0 GNU runtime notices")
     parser.add_argument("--report", default=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
     args = parser.parse_args()
     if bool(args.artifact_dir) != bool(args.artifact_manifest):
         parser.error("--artifact-dir and --artifact-manifest must be supplied together")
+    if args.gnu_link_map and (not args.artifact_dir or args.target != "x86_64-pc-windows-gnu"):
+        parser.error("--gnu-link-map requires the matching GNU artifact stage")
+    if args.gnu_notice_dir and not args.gnu_link_map:
+        parser.error("--gnu-notice-dir requires --gnu-link-map evidence")
     if args.encoder_nm and not args.encoder_dir:
         parser.error("--encoder-nm requires --encoder-dir")
     if args.npm_online_audit and not args.include_pocs:
@@ -224,6 +234,15 @@ def collect(root, output, args):
         manifest_path = checked(args.artifact_manifest.parent, args.artifact_manifest.name)
         description = json.loads(manifest_path.read_text(encoding="utf-8"))
         metadata["artifact"] = artifact_inventory(args.artifact_dir.absolute(), description)
+    if args.gnu_link_map:
+        rustc = ["rustc"] + cargo[1:]
+        result = run([*rustc, "--print", "sysroot"], root, timeout=20)
+        if result.returncode or not result.stdout.strip():
+            raise AuditError("Could not identify the selected Rust sysroot")
+        rust_root = Path(result.stdout.strip())
+        maps = gnu_link_evidence(args.gnu_link_map, metadata["artifact"], rust_root)
+        metadata["artifact"]["gnu_link_maps"] = maps
+        record_rust_native_notices(candidate, maps, rust_root, metadata["rustc"].split()[1], args.gnu_notice_dir)
     candidate.write(output, revision, args.target)
     if pocs.components:
         pocs.write(output, revision, args.target)

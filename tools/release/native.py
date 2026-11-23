@@ -167,14 +167,17 @@ def artifact_inventory(directory, manifest):
         raise AuditError("Artifact staging does not match the explicit manifest")
     if not seen:
         raise AuditError("Artifact staging lacks files")
+    files = {}
+    for name, file, item in sorted(listed.values()):
+        row = selected_file(file, item["role"], item["provenance"])
+        if item.get("sha256") and item["sha256"] != row["sha256"]:
+            raise AuditError("Artifact differs from its recorded build hash")
+        files[name] = row
     return {
         "status": "inventory_only",
         "dotnet_runtimeconfig": runtime_configurations(listed),
         "build": manifest["build"],
-        "files": {
-            name: selected_file(file, item["role"], item["provenance"])
-            for name, file, item in sorted(listed.values())
-        },
+        "files": files,
         "native_attribution": "PE imports only; inspect static linker inputs and runtime-loaded modules separately",
     }
 
@@ -198,6 +201,101 @@ def runtime_configurations(files):
             "roll_forward": runtime.get("rollForward"),
         }
     return result
+
+
+GNU_MAP_INPUT = re.compile(
+    r"^([A-Za-z]:[/\\].*?[/\\](libstd-[a-f0-9]+\.rlib|"
+    r"libgcc(?:_eh)?\.a|libmingw(?:32|ex)\.a|lib(?:libsqlite3_sys-[a-f0-9]+\.rlib|sqlite3\.a)))"
+    r"\(([^)]+)\)\s*$",
+    re.I,
+)
+PINNED_GNU_NOTICES = {
+    "GCC-COPYING3": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+    "GCC-COPYING.RUNTIME": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74",
+    "COPYING.MinGW-w64-runtime.txt": "e9b2dc02451ea29092a1f25fa0f3c07207ed421f1807dffb0c4e6dce69dee7bd",
+}
+
+
+def gnu_link_evidence(paths, artifact, rust_root):
+    """Record selected actual archive members, keeping raw local paths out of reports."""
+    if not paths:
+        return {}
+    if artifact["status"] != "inventory_only":
+        raise AuditError("Supply the matching artifact stage and manifest for GNU maps")
+    expected = artifact["build"].get("gnuMapSha256", {})
+    reports = {}
+    for value in paths:
+        path = checked(value.absolute().parent, value.name)
+        name = path.with_suffix(".exe").name
+        if name not in artifact["files"] or name in reports or path.name not in expected:
+            raise AuditError("GNU map is not listed for a unique staged executable")
+        if path.stat().st_size > 64 * 1024 * 1024 or sha256(path) != expected[path.name]:
+            raise AuditError("GNU map differs from the recorded build")
+        used = {}
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            if "Archive member included" not in stream.readline():
+                raise AuditError("Expected GNU ld archive input evidence")
+            for line in stream:
+                if line.startswith(("Discarded input sections", "Memory Configuration", "Linker script")):
+                    break
+                found = GNU_MAP_INPUT.fullmatch(line)
+                if found:
+                    path_text, archive, member = found.groups()
+                    used.setdefault((Path(path_text), archive), set()).add(member)
+        if not used:
+            raise AuditError("GNU map does not identify used archives")
+        libraries = []
+        for (file, archive), members in sorted(used.items()):
+            archive_path = checked(file.parent, file.name)
+            libraries.append({
+                "archive": archive, "sha256": sha256(archive_path),
+                "origin": "rust-toolchain" if archive_path.is_relative_to(rust_root) else "local-build",
+                "linked_member_count": len(members),
+            })
+        reports[name] = {"map_sha256": expected[path.name], "archive_evidence": libraries}
+    return reports
+
+
+def record_rust_native_notices(inventory, reports, rust_root, rust_version, notice_directory):
+    if notice_directory and rust_version != "1.100.0":
+        raise AuditError("The pinned GNU runtime notices only apply to Rust 1.100.0")
+    components = (
+        ("libstd-", "rust-std", rust_version, "Apache-2.0 OR MIT",
+         "https://github.com/rust-lang/rust", ()),
+        ("libgcc", "gcc-runtime", "14.2.0", "GPL-3.0-or-later WITH GCC-exception-3.1",
+         "https://github.com/gcc-mirror/gcc/tree/releases/gcc-14.2.0", ("GCC-COPYING3", "GCC-COPYING.RUNTIME")),
+        ("libmingw", "mingw-w64-runtime", "12.0.0", "See upstream MinGW-w64 runtime notices",
+         "https://github.com/mingw-w64/mingw-w64/tree/v12.0.0", ("COPYING.MinGW-w64-runtime.txt",)),
+    )
+    for prefix, package, version, declared, source, notice_names in components:
+        executables = {
+            name for name, report in reports.items()
+            if any(row["archive"].startswith(prefix) and row["origin"] == "rust-toolchain"
+                   for row in report["archive_evidence"])
+        }
+        if not executables:
+            continue
+        if notice_names and rust_version != "1.100.0":
+            version, declared, source = f"rust-toolchain-{rust_version}", None, "https://github.com/rust-lang/rust"
+        ref = inventory.add(purl("generic", package, version), package, version, declared=declared,
+                            values={"source": source, "distribution": f"Rust {rust_version} Windows GNU"})
+        for name in executables:
+            inventory.mark(ref, name, "statically-linked-runtime")
+        files = {}
+        if package == "rust-std":
+            try:
+                notice = checked(rust_root, "share/doc/rust/COPYRIGHT-library.html")
+                if notice.stat().st_size <= MAX_NOTICE:
+                    files[notice.name] = notice.read_bytes()
+            except FileNotFoundError:
+                pass
+        elif notice_directory:
+            for name in notice_names:
+                notice = checked(notice_directory, name)
+                if notice.stat().st_size > MAX_NOTICE or sha256(notice) != PINNED_GNU_NOTICES[name]:
+                    raise AuditError("GNU runtime notice bytes differ from pinned upstream")
+                files[name] = notice.read_bytes()
+        inventory.notices(ref, files, None if files else "linked_runtime_notice_needs_review")
 
 
 def ffmpeg_inventory(repo, inventory, binaries, archive, nm=None):

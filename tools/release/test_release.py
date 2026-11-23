@@ -1,12 +1,13 @@
 import json
+import os
 import struct
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from inventory import AuditError, Inventory, checked, rust_graph
-from native import artifact_inventory, pe_imports
+from inventory import AuditError, Inventory, checked, rust_graph, sha256
+from native import artifact_inventory, gnu_link_evidence, pe_imports
 
 
 def fixture_pe():
@@ -31,6 +32,28 @@ def fixture_pe():
 
 
 class EvidenceTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "GNU link evidence uses Windows drive paths")
+    def test_gnu_map_requires_its_recorded_hash_and_counts_unique_members(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "libgcc.a"
+            archive.write_bytes(b"synthetic test archive bytes")
+            link_map = root / "app.map"
+            paired = f"{archive}(member.o)\n"
+            link_map.write_text(f"Archive member included to satisfy reference by file (symbol)\n{paired}{paired}",
+                                encoding="utf-8")
+            artifact = {
+                "status": "inventory_only", "files": {"app.exe": {}},
+                "build": {"gnuMapSha256": {link_map.name: sha256(link_map)}},
+            }
+            rows = gnu_link_evidence([link_map], artifact, root)["app.exe"]["archive_evidence"]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["linked_member_count"], 1)
+            self.assertEqual(rows[0]["origin"], "rust-toolchain")
+            link_map.write_text("unrelated map", encoding="utf-8")
+            with self.assertRaisesRegex(AuditError, "recorded build"):
+                gnu_link_evidence([link_map], artifact, root)
+
     def test_runtimeconfig_distinguishes_external_and_included_frameworks(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
