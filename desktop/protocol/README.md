@@ -1,0 +1,35 @@
+# Momentia ローカルデスクトップ通信 v1
+
+WPFとRustホストが共用する契約は [v1.schema.json](v1.schema.json)。操作の `args` と正常な `data` の型は `x-operations`、共有上限は `x-limits` にある。[v1.fixtures.json](v1.fixtures.json) には全操作の合成例と版競合・書き出し拒否の例がある。実装のテストは同じファイルを参照する。
+
+UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコード、区切りはLF。CRLFも受理できる。行上限は改行を除いて要求64KiB、応答1MiB。要求IDは実行中に重複させない。要求ごとに同じIDの応答を1件返す。UIは非同期で送受信し、ジョブ操作の完了はポーリングする。想定外の版、ID不一致、無効なUTF-8、上限超過、途中EOFは読込を終了して再接続する。
+
+```json
+{"v":1,"id":1,"op":"project_get","args":{"project_id":1}}
+{"v":1,"id":1,"ok":false,"error":{"code":"project_missing"}}
+```
+
+標準出力は応答だけを返す。エラーは固定コードと、必要に応じた現在版または現在素材キーを含む。生の例外・パス・stderr・SQLは応答しない。 `project_revision_changed` の `current_revision` を受けたら現在の画面を読み直す。利用者の編集は新しい版に自動で再適用しない。`selection_asset_changed` も同様に素材を再取得する。
+
+| 操作 | 使い方 |
+|---|---|
+| `hello`、`demo_create` | 合成限定のホストを確認し、実際にカタログとプロジェクトへ合成素材を登録する |
+| `projects_page`、`project_get`、`project_settings` | 保存済みプロジェクトを開き、期間・枠・出力を編集する |
+| `sources_page`、`scan_start`、`source_entries_page`、`catalog_page` | 許可された保存元を確認・再走査し、未対応のHEIC/動画や未取得・利用不能な項目、登録済み素材を読む |
+| `thumbnail` | 承認済みの `media_id` と `revision_id` を指定し、PNGを1枚取得する |
+| `reselect`、`plan_page`、`notices_page` | 選別を現行版に保存し、採用順・理由・要確認項目を版指定で読む |
+| `apply_edits`、`undo`、`redo` | #7の編集バッチ、履歴操作を現行版に適用する |
+| `encoder_get`、`encoder_configure` | 状態を確認し、利用者が選択したディレクトリ内の信頼済みバイナリをハッシュ照合する |
+| `export_start`、`job_get`、`job_cancel`、`job_retry` | 確定済みの選別版で書き出しを開始し、走査／書き出しの状態を監視・制御する |
+
+ページは最大100件とし、最初は `after:null`、次は前ページの `next_after` を渡す。末尾は `next_after:null`。採用順と要確認項目は変更されない `selection_revision` を指定する。保存元の項目は `location_id` でページ化し、未対応などで素材キーが未確定ならnullを返す。サムネイル要求は画面上の表示対象だけを行い、最大512KiBのPNGをBase64で返す。受信側は復号後のbyte数と寸法を検証する。日時の `offset_minutes:null` は不明のまま扱い、ファイル変更時刻は撮影時刻と区別する。 `source_mtime_100ns` はUTCのWindows FILETIME（1601年起点）。
+
+更新は `project_id` と `expected_revision` を要求する。再選別前の更新応答に `plan:null` があり得る。書き出しは現在版の保存済み計画に対する明示操作であり、要確認が残る場合は `selection_plan_needs_review` を返す。ジョブのキーは `kind` と `job_id`。進捗の母数が未確定なら `total:null`、リトライは実際に使うジョブキーを返す。
+
+v1の `mode` は `synthetic_only`。ホストが合成素材の範囲を強制し、任意の写真パス、URL、shell、任意SQLを受け付けない。要求に含めるパスは利用者が明示選択したエンコーダのディレクトリ／MP4出力パスだけ。ホストが実体の確認と配布・上書きの条件を検証し、保存元のパスはUIへ返さない。
+
+```powershell
+py -B desktop/protocol/check.py
+```
+
+この確認はインターネット・個人素材・追加Pythonパッケージを使わない。別途JSON Schema検証環境がある場合は `--schema` で全例の形状も確認できる。
