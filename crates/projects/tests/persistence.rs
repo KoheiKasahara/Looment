@@ -678,6 +678,96 @@ fn narrowed_period_keeps_pin_and_invalidates_current_manifest_until_review() {
 }
 
 #[test]
+fn retained_burst_members_allow_real_replacement_and_old_plan_survives_migration() {
+    let (_scratch, mut db) = fixture_database();
+    let project = with_project(&mut db, settings(1));
+    let sharp = item(1, 1, Some(capture(1, 3, 1000)));
+    let mut alternate = item(2, 1, Some(capture(1, 3, 2000)));
+    alternate.features.as_mut().unwrap().quality.sharpness = 200;
+    let snapshot = CatalogSnapshot::new([sharp.clone(), alternate.clone()]).unwrap();
+    let old_plan = transact(&mut db, |tx| {
+        regenerate(tx, project.project, project.revision, &snapshot)
+    })
+    .unwrap();
+    db.execute_batch("DROP TABLE project_burst_members; UPDATE project_schema SET version=1")
+        .unwrap();
+    transact(&mut db, migrate).unwrap();
+    let old_slots = transact(&mut db, |tx| {
+        saved_slots(tx, project.project, old_plan.revision, None, 1)
+    })
+    .unwrap();
+    assert_eq!(old_slots[0].selected, sharp.key);
+    assert!(
+        transact(&mut db, |tx| burst_members_page(
+            tx,
+            project.project,
+            old_plan.revision,
+            sharp.key,
+            None,
+            8
+        ))
+        .unwrap()
+        .is_empty()
+    );
+
+    let plan = transact(&mut db, |tx| {
+        regenerate(tx, project.project, old_plan.revision, &snapshot)
+    })
+    .unwrap();
+    let first = transact(&mut db, |tx| {
+        burst_members_page(tx, project.project, plan.revision, sharp.key, None, 1)
+    })
+    .unwrap();
+    let second = transact(&mut db, |tx| {
+        burst_members_page(
+            tx,
+            project.project,
+            plan.revision,
+            sharp.key,
+            Some(first[0].index),
+            1,
+        )
+    })
+    .unwrap();
+    assert_eq!((first[0].asset, first[0].selected), (sharp.key, true));
+    assert_eq!(
+        (second[0].asset, second[0].source, second[0].selected),
+        (alternate.key, alternate.key, false)
+    );
+    let changed = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            project.project,
+            plan.revision,
+            &[
+                media_edit(&sharp, MediaEdit::Decision(Some(Decision::Exclude))),
+                media_edit(&alternate, MediaEdit::Decision(Some(Decision::Include))),
+                media_edit(&alternate, MediaEdit::Order(Some(0))),
+            ],
+            &snapshot,
+        )
+    })
+    .unwrap();
+    let replaced = transact(&mut db, |tx| {
+        regenerate(tx, project.project, changed.revision, &snapshot)
+    })
+    .unwrap();
+    let manifest = transact(&mut db, |tx| {
+        manifest_seed(tx, project.project, replaced.revision)
+    })
+    .unwrap();
+    assert_eq!(
+        (manifest.assets[0].selected, manifest.assets[0].reason),
+        (alternate.key, SlotReason::Included)
+    );
+    let historic = transact(&mut db, |tx| {
+        burst_members_page(tx, project.project, plan.revision, sharp.key, None, 8)
+    })
+    .unwrap();
+    assert_eq!(historic.len(), 2);
+}
+
+#[test]
 fn failed_batch_or_cancelled_outer_transaction_leaves_revision_and_edits_intact() {
     let (_scratch, mut db) = fixture_database();
     let project = with_project(&mut db, settings(2));

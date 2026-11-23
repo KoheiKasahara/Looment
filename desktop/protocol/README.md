@@ -17,7 +17,7 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 | `projects_page`、`project_get`、`project_settings` | 保存済みプロジェクトを開き、期間・枠・出力を編集する |
 | `sources_page`、`scan_start`、`source_entries_page`、`catalog_page` | 許可された保存元を確認・再走査し、未対応のHEIC/動画や未取得・利用不能な項目、登録済み素材を読む |
 | `thumbnail` | 承認済みの `media_id` と `revision_id` を指定し、PNGを1枚取得する |
-| `reselect`、`plan_page`、`notices_page` | 選別を現行版に保存し、採用順・理由・要確認項目を版指定で読む |
+| `reselect`、`plan_page`、`notices_page`、`burst_members_page` | 選別を現行版に保存し、採用順・理由・要確認項目と連写内の候補を版指定で読む |
 | `apply_edits`、`undo`、`redo` | #7の編集バッチ、履歴操作を現行版に適用する |
 | `encoder_get`、`encoder_configure` | 状態を確認し、利用者が選択したディレクトリ内の信頼済みバイナリをハッシュ照合する |
 | `export_start`、`job_get`、`job_cancel`、`job_retry` | 確定済みの選別版で書き出しを開始し、走査／書き出しの状態を監視・制御する |

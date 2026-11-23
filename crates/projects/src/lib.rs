@@ -8,8 +8,8 @@ pub use edits::{apply_edits, edits_at, redo, undo};
 pub use model::*;
 pub use planner::{CatalogItem, CatalogSnapshot, FeatureRecord, regenerate};
 pub use store::{
-    create_project, current_project, get_revision, manifest_seed, migrate, plan_header,
-    project_page, review_page, saved_slots, update_settings,
+    burst_members_page, create_project, current_project, get_revision, manifest_seed, migrate,
+    plan_header, project_page, review_page, saved_slots, update_settings,
 };
 
 use std::fmt;

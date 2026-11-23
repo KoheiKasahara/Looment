@@ -106,6 +106,7 @@ pub struct Plan {
     pub unavailable: Vec<ItemKey>,
     pub grouping: GroupingStats,
     pub group_notes: Vec<crate::GroupNote>,
+    pub bursts: Vec<crate::Burst>,
     pub unfilled: u32,
 }
 
@@ -201,10 +202,10 @@ pub fn plan(
     );
 
     let mut available: BTreeMap<Day, DayQueue> = BTreeMap::new();
-    for burst in grouping.bursts {
+    for burst in &grouping.bursts {
         let mut occupied = false;
-        for key in burst.members {
-            if let Some(slot) = forced.get_mut(&key) {
+        for key in &burst.members {
+            if let Some(slot) = forced.get_mut(key) {
                 slot.event = Some(burst.event);
                 slot.burst_anchor = Some(burst.anchor);
                 occupied = true;
@@ -252,6 +253,7 @@ pub fn plan(
         unavailable,
         grouping: grouping.stats,
         group_notes: grouping.notes,
+        bursts: grouping.bursts,
     })
 }
 
