@@ -1,0 +1,537 @@
+mod encoder;
+mod guard;
+mod staging;
+mod winfs;
+mod winjob;
+
+use std::{
+    ffi::OsStr,
+    fmt,
+    fs::{self, File},
+    io::{self, Read, Write},
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+pub use encoder::VerifiedEncoder;
+pub use guard::{ProtectedRoot, RootKind};
+use momentia_image_poc::{MAX_ENCODED_BYTES, RENDER_NORMALIZATION_VERSION, WorkerBudget};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    winfs::{Directory, check_name, move_same_volume, publish_handle},
+    winjob::Runner,
+};
+
+const FPS: u32 = 30;
+const MAX_SLOTS: usize = 120;
+const MANIFEST_BYTES: u64 = 256 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AssetKey {
+    pub media_id: i64,
+    pub revision_id: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Slot {
+    pub position: u32,
+    pub selected: AssetKey,
+    pub source: AssetKey,
+    pub byte_length: u64,
+    pub sha256: [u8; 32],
+    pub byte_variant: u32,
+    pub reason: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Preset {
+    Landscape1080p,
+    Portrait1080p,
+}
+
+impl Preset {
+    pub fn dimensions(self) -> (u32, u32) {
+        match self {
+            Self::Landscape1080p => (1920, 1080),
+            Self::Portrait1080p => (1080, 1920),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Versions {
+    pub normalization: String,
+    pub hash: String,
+    pub metrics: String,
+    pub selection: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RenderPlan {
+    pub job_id: u64,
+    pub project_id: i64,
+    pub project_revision: i64,
+    pub selection_revision: i64,
+    pub settings_sha256: [u8; 32],
+    pub versions: Versions,
+    pub preset: Preset,
+    pub slots: Vec<Slot>,
+}
+
+impl RenderPlan {
+    fn validate(&self) -> Result<(), Error> {
+        if !(1..=MAX_SLOTS).contains(&self.slots.len())
+            || self.slots.iter().enumerate().any(|(index, slot)| {
+                slot.position as usize != index
+                    || slot.reason.len() > 512
+                    || !(1..=MAX_ENCODED_BYTES).contains(&slot.byte_length)
+            })
+            || [
+                &self.versions.normalization,
+                &self.versions.hash,
+                &self.versions.metrics,
+                &self.versions.selection,
+            ]
+            .iter()
+            .any(|version| version.is_empty() || version.len() > 128)
+        {
+            return Err(Error::InvalidManifest);
+        }
+        Ok(())
+    }
+}
+
+/// A location returned by the trusted catalog adapter. The UI never sends paths here.
+pub struct SourceLocation {
+    pub approved_root: PathBuf,
+    pub relative_file: PathBuf,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Phase {
+    #[default]
+    Ready,
+    Stage,
+    Encode,
+    Probe,
+    Decode,
+    Publish,
+    Completed,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Progress {
+    pub phase: Phase,
+    pub completed: u32,
+    pub total: u32,
+}
+
+/// Use one instance per invocation; read progress or cancel from another thread.
+#[derive(Default)]
+pub struct Control {
+    cancelled: AtomicBool,
+    progress: Mutex<Progress>,
+}
+
+impl Control {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    pub fn progress(&self) -> Progress {
+        *self
+            .progress
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn set(&self, phase: Phase, completed: u32, total: u32) {
+        *self
+            .progress
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Progress {
+            phase,
+            completed,
+            total,
+        };
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum Error {
+    Io(io::ErrorKind),
+    UnsafePath,
+    InvalidManifest,
+    ManifestConflict,
+    Busy,
+    UnverifiedEncoder,
+    SourceUnavailable {
+        position: u32,
+    },
+    SourceChanged {
+        position: u32,
+    },
+    Image {
+        position: u32,
+        reason: momentia_image_poc::Skip,
+    },
+    InvalidVideo,
+    OutputExists,
+    Cancelled,
+    TimedOut,
+    Runner,
+    EncoderExit {
+        phase: Phase,
+        status: u32,
+    },
+}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error.kind())
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, format: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(format, "{self:?}")
+    }
+}
+
+impl std::error::Error for Error {}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct Rendered {
+    pub frame_count: u32,
+    pub duration_seconds: u32,
+    pub sha256: [u8; 32],
+    pub reused_frames: usize,
+    pub recovered_publication: bool,
+}
+
+#[derive(Serialize, Deserialize, Eq, PartialEq)]
+struct Manifest {
+    version: u32,
+    plan: RenderPlan,
+    encoder_build: String,
+    encoder_suite_sha256: [u8; 32],
+    renderer_normalization: String,
+    destination_id: [u8; 32],
+    fps: u32,
+    frame_count: u32,
+    dimensions: (u32, u32),
+}
+
+#[derive(Serialize, Deserialize)]
+struct PreparedPublication {
+    sha256: [u8; 32],
+    byte_length: u64,
+}
+
+pub struct Renderer {
+    work_root: PathBuf,
+    encoder: VerifiedEncoder,
+    budget: WorkerBudget,
+}
+
+impl Renderer {
+    /// Storage must be a dedicated application-owned, local directory. The suite
+    /// path and publication paths come from trusted backend decisions.
+    pub fn new(work_root: &Path, encoder: VerifiedEncoder) -> Result<Self, Error> {
+        guard::validate_lexical(work_root, encoder.directory(), &[])?;
+        Ok(Self {
+            work_root: work_root.into(),
+            encoder,
+            budget: WorkerBudget::default(),
+        })
+    }
+
+    /// Render from immutable selection evidence. The catalog resolver is only
+    /// asked for an asset when its validated, complete staging is unavailable.
+    pub fn render(
+        &self,
+        plan: RenderPlan,
+        output: &Path,
+        protected_roots: &[ProtectedRoot],
+        timeout: Duration,
+        control: &Control,
+        mut locate: impl FnMut(AssetKey) -> Option<SourceLocation>,
+    ) -> Result<Rendered, Error> {
+        plan.validate()?;
+        let runner = Runner {
+            cancel: &control.cancelled,
+            deadline: Instant::now().checked_add(timeout).ok_or(Error::TimedOut)?,
+        };
+        runner.check()?;
+        let output_name = output.file_name().ok_or(Error::UnsafePath)?;
+        check_name(output_name)?;
+        if !output
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+        {
+            return Err(Error::UnsafePath);
+        }
+        let requested_parent = output.parent().ok_or(Error::UnsafePath)?;
+        guard::validate_lexical(&self.work_root, requested_parent, protected_roots)?;
+
+        let work = Directory::open(&self.work_root, false)?;
+        let parent = Directory::open(requested_parent, true)?;
+        guard::validate(&work, &parent, protected_roots)?;
+        if overlaps(work.path(), self.encoder.directory())
+            || parent.path().starts_with(work.path())
+            || parent.path().starts_with(self.encoder.directory())
+        {
+            return Err(Error::UnsafePath);
+        }
+        let output = parent.path().join(output_name);
+        let already_exists = match fs::symlink_metadata(&output) {
+            Ok(_) => true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.into()),
+        };
+
+        let _renderer_lock = work.lock()?;
+        let slots = plan.slots.len() as u32;
+        let mut destination = Sha256::new();
+        for code in output.as_os_str().encode_wide() {
+            destination.update(code.to_le_bytes());
+        }
+        let manifest = Manifest {
+            version: 1,
+            encoder_build: encoder::VERIFIED_BUILD.into(),
+            encoder_suite_sha256: self.encoder.provenance(),
+            renderer_normalization: RENDER_NORMALIZATION_VERSION.into(),
+            frame_count: slots * FPS,
+            fps: FPS,
+            dimensions: plan.preset.dimensions(),
+            destination_id: destination.finalize().into(),
+            plan,
+        };
+        let job_name = format!("job-{:016x}", manifest.plan.job_id);
+        if already_exists {
+            let completed =
+                recover_publication(&work, &job_name, &manifest, &parent, output_name, &runner)?;
+            control.set(Phase::Completed, manifest.frame_count, manifest.frame_count);
+            return Ok(completed);
+        }
+        let job = work.create_child(&job_name)?;
+        let _lock = job.lock()?;
+        freeze(&job, &manifest)?;
+
+        let run = tempfile::Builder::new()
+            .prefix("run-")
+            .tempdir_in(job.path())?;
+        let attempt = Directory::open(run.path(), false)?;
+        let stage = staging::Stage {
+            job: &job,
+            attempt: &attempt,
+            manifest: &manifest,
+            budget: &self.budget,
+            runner: &runner,
+            output: parent.path(),
+            work_root: work.path(),
+            encoder_root: self.encoder.directory(),
+        };
+        let mut reused_frames = 0;
+        for slot in &manifest.plan.slots {
+            runner.check()?;
+            control.set(Phase::Stage, slot.position, slots);
+            let reused = stage.process(slot, &mut locate)?;
+            reused_frames += usize::from(reused);
+        }
+
+        self.encoder.encode(
+            &runner,
+            &attempt,
+            manifest.plan.preset,
+            manifest.frame_count,
+            control,
+        )?;
+
+        // Stage the exact encoded bytes on the destination volume. Keep the
+        // encoder file pinned for validation from the private, short work path.
+        let pending = tempfile::Builder::new()
+            .prefix("momentia-")
+            .tempdir_in(parent.path())?;
+        let pending_directory = Directory::open(pending.path(), true)?;
+        let pending_file = pending_directory.path().join("partial.mp4");
+        let finished = attempt.read(OsStr::new("partial.mp4"))?;
+        let bytes = finished.metadata()?.len();
+        let max_output = maximum_output_bytes(slots);
+        if bytes == 0 || bytes > max_output {
+            return Err(Error::InvalidVideo);
+        }
+        let mut copy = File::create_new(&pending_file)?;
+        let mut finished = finished;
+        let sha256 = transfer(&mut finished, &mut copy, bytes, || runner.check())?;
+        copy.sync_all()?;
+        drop(copy);
+        self.encoder
+            .validate(&runner, &attempt, manifest.plan.preset, slots, control)?;
+
+        runner.check()?;
+        control.set(Phase::Publish, 0, 0);
+        // Reopen with DELETE permission, re-verify its contents, and publish
+        // via this exact handle. Windows will refuse an existing target name.
+        drop(finished);
+        let mut publish = pending_directory.read_for_publication(OsStr::new("partial.mp4"))?;
+        if transfer(&mut publish, &mut io::sink(), bytes, || runner.check())? != sha256 {
+            return Err(Error::InvalidVideo);
+        }
+        runner.check()?;
+        let prepared = PreparedPublication {
+            sha256,
+            byte_length: bytes,
+        };
+        let receipt = serde_json::to_vec(&prepared).map_err(|_| Error::InvalidManifest)?;
+        // Durable before the atomic rename. Successful recovery relies on the
+        // prepared hash and a matching destination, not a second metadata write.
+        write_atomic(&job, "publication.json", &receipt, true)?;
+        runner.check()?;
+        publish_handle(&publish, &output)?;
+
+        control.set(Phase::Completed, manifest.frame_count, manifest.frame_count);
+        Ok(Rendered {
+            frame_count: manifest.frame_count,
+            duration_seconds: slots,
+            sha256,
+            reused_frames,
+            recovered_publication: false,
+        })
+    }
+}
+
+fn recover_publication(
+    work: &Directory,
+    job_name: &str,
+    manifest: &Manifest,
+    destination: &Directory,
+    name: &OsStr,
+    runner: &Runner<'_>,
+) -> Result<Rendered, Error> {
+    let job = match Directory::open(&work.path().join(job_name), false) {
+        Ok(job) => job,
+        Err(Error::Io(io::ErrorKind::NotFound)) => return Err(Error::OutputExists),
+        Err(error) => return Err(error),
+    };
+    let _lock = job.lock()?;
+    let old = read_json::<Manifest>(&job, "manifest.json", MANIFEST_BYTES)?;
+    if old.as_ref() != Some(manifest) {
+        return Err(Error::OutputExists);
+    }
+    let saved = read_json::<PreparedPublication>(&job, "publication.json", 4096)?
+        .ok_or(Error::OutputExists)?;
+    let mut output = destination.read(name).map_err(|error| match error {
+        Error::UnsafePath => Error::OutputExists,
+        _ => error,
+    })?;
+    if output.metadata()?.len() != saved.byte_length
+        || !(1..=maximum_output_bytes(manifest.plan.slots.len() as u32))
+            .contains(&saved.byte_length)
+        || transfer(&mut output, &mut io::sink(), saved.byte_length, || {
+            runner.check()
+        })? != saved.sha256
+    {
+        return Err(Error::OutputExists);
+    }
+    Ok(Rendered {
+        frame_count: manifest.frame_count,
+        duration_seconds: manifest.plan.slots.len() as u32,
+        sha256: saved.sha256,
+        reused_frames: 0,
+        recovered_publication: true,
+    })
+}
+
+fn overlaps(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+fn maximum_output_bytes(slots: u32) -> u64 {
+    u64::from(slots) * 4 * 1024 * 1024 + 16 * 1024 * 1024
+}
+
+fn freeze(job: &Directory, manifest: &Manifest) -> Result<(), Error> {
+    if let Some(existing) = read_json::<Manifest>(job, "manifest.json", MANIFEST_BYTES)? {
+        if existing != *manifest {
+            return Err(Error::ManifestConflict);
+        }
+        return Ok(());
+    }
+    let bytes = serde_json::to_vec(manifest).map_err(|_| Error::InvalidManifest)?;
+    if bytes.len() as u64 > MANIFEST_BYTES {
+        return Err(Error::InvalidManifest);
+    }
+    write_atomic(job, "manifest.json", &bytes, false)
+}
+
+fn read_json<T: DeserializeOwned>(
+    job: &Directory,
+    name: &str,
+    limit: u64,
+) -> Result<Option<T>, Error> {
+    let file = match job.read(OsStr::new(name)) {
+        Ok(file) => file,
+        Err(Error::Io(io::ErrorKind::NotFound)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(Error::InvalidManifest);
+    }
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| Error::InvalidManifest)
+}
+
+fn write_atomic(
+    dir: &Directory,
+    name: &str,
+    bytes: &[u8],
+    replace_cache: bool,
+) -> Result<(), Error> {
+    let mut file = tempfile::NamedTempFile::new_in(dir.path())?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    let path = file.into_temp_path();
+    move_same_volume(path.as_ref(), &dir.path().join(name), replace_cache)
+}
+
+fn transfer(
+    read: &mut impl Read,
+    write: &mut impl Write,
+    expected_len: u64,
+    mut check: impl FnMut() -> Result<(), Error>,
+) -> Result<[u8; 32], Error> {
+    let mut buf = [0; 64 * 1024];
+    let mut total = 0_u64;
+    let mut hash = Sha256::new();
+    loop {
+        check()?;
+        let count = read.read(&mut buf)?;
+        if count == 0 {
+            break;
+        }
+        total += count as u64;
+        if total > expected_len {
+            return Err(Error::InvalidManifest);
+        }
+        hash.update(&buf[..count]);
+        write.write_all(&buf[..count])?;
+    }
+    if total != expected_len {
+        return Err(Error::InvalidManifest);
+    }
+    Ok(hash.finalize().into())
+}
+
+#[cfg(test)]
+mod tests;

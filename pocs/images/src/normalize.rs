@@ -8,6 +8,7 @@ use crate::Skip;
 
 pub const NORMALIZATION_VERSION: &str = "momentia-srgb8-fit256-v1";
 pub const HASH_VERSION: &str = "momentia-image-hash64-v1";
+pub const RENDER_NORMALIZATION_VERSION: &str = "momentia-srgb8-fit1080-area-v1";
 const THUMBNAIL_SIDE: u32 = 256;
 
 pub(crate) fn oriented_dimensions((width, height): (u32, u32), orientation: u8) -> (u32, u32) {
@@ -65,6 +66,66 @@ pub(crate) fn thumbnail(
         }
         Rgb(channels.map(|sum| ((sum + samples / 2) / samples) as u8))
     })
+}
+
+pub(crate) fn letterbox(
+    source: &DynamicImage,
+    orientation: u8,
+    (width, height): (u32, u32),
+) -> RgbImage {
+    let (source_width, source_height) = source.dimensions();
+    let (oriented_width, oriented_height) = oriented_dimensions(source.dimensions(), orientation);
+    let (fit_width, fit_height) = if u64::from(width) * u64::from(oriented_height)
+        <= u64::from(height) * u64::from(oriented_width)
+    {
+        (
+            width,
+            ((u64::from(width) * u64::from(oriented_height) / u64::from(oriented_width)) as u32)
+                .max(1),
+        )
+    } else {
+        (
+            ((u64::from(height) * u64::from(oriented_width) / u64::from(oriented_height)) as u32)
+                .max(1),
+            height,
+        )
+    };
+    let (pad_x, pad_y) = ((width - fit_width) / 2, (height - fit_height) / 2);
+    let mut output = RgbImage::new(width, height);
+    for output_y in 0..fit_height {
+        let top = u64::from(output_y) * u64::from(oriented_height) / u64::from(fit_height);
+        let bottom = (u64::from(output_y + 1) * u64::from(oriented_height) / u64::from(fit_height))
+            .max(top + 1);
+        for output_x in 0..fit_width {
+            let left = u64::from(output_x) * u64::from(oriented_width) / u64::from(fit_width);
+            let right = (u64::from(output_x + 1) * u64::from(oriented_width)
+                / u64::from(fit_width))
+            .max(left + 1);
+            let mut channels = [0_u64; 3];
+            for y in top..bottom {
+                for x in left..right {
+                    let (x, y) = original_coordinate(
+                        x as u32,
+                        y as u32,
+                        source_width,
+                        source_height,
+                        orientation,
+                    );
+                    let [r, g, b, alpha] = source.get_pixel(x, y).0;
+                    for (sum, channel) in channels.iter_mut().zip([r, g, b]) {
+                        *sum += u64::from((u16::from(channel) * u16::from(alpha) + 127) / 255);
+                    }
+                }
+            }
+            let samples = (right - left) * (bottom - top);
+            output.put_pixel(
+                pad_x + output_x,
+                pad_y + output_y,
+                Rgb(channels.map(|sum| ((sum + samples / 2) / samples) as u8)),
+            );
+        }
+    }
+    output
 }
 
 fn fit(side: u32, dominant: u32) -> u32 {

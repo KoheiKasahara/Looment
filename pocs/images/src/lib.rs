@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 
 pub use inventory::{ExtensionCounts, count_extensions};
 pub use metadata::{CaptureTime, ExifSource, ExifStatus, OffsetStatus};
-pub use normalize::{HASH_VERSION, NORMALIZATION_VERSION};
+pub use normalize::{HASH_VERSION, NORMALIZATION_VERSION, RENDER_NORMALIZATION_VERSION};
 pub use source::write_new_thumbnail;
 
 pub const MIB: u64 = 1024 * 1024;
@@ -186,6 +186,96 @@ fn estimate_bytes(size: u64, header: &Header) -> u64 {
 /// keep their platform's source eligibility checks and install their own redacted
 /// panic hook. The CLI installs one before opening any input.
 pub fn analyze<'a>(path: &Path, budget: &'a WorkerBudget) -> Result<Analysis<'a>, Skip> {
+    let DecodedFile {
+        header,
+        pixels,
+        metadata,
+        sha256,
+        reservation,
+    } = decode_file(path, budget, None)?;
+    let encoded_dimensions = (pixels.width(), pixels.height());
+    let oriented_dimensions =
+        normalize::oriented_dimensions(encoded_dimensions, metadata.orientation);
+    let thumbnail = normalize::thumbnail(&pixels, metadata.orientation, oriented_dimensions);
+    drop(pixels);
+    let thumbnail_dimensions = thumbnail.dimensions();
+    let (dhash, phash) = normalize::hashes(&thumbnail);
+    Ok(Analysis {
+        format: header.format,
+        encoded_dimensions,
+        oriented_dimensions,
+        thumbnail_dimensions,
+        orientation: metadata.orientation,
+        color: metadata.color,
+        exif: metadata.exif,
+        capture: metadata.capture,
+        sha256,
+        dhash,
+        phash,
+        thumbnail: normalize::encode(thumbnail)?,
+        reservation,
+    })
+}
+
+/// A checked decode holding its memory reservation until the fitted output is consumed.
+pub struct VerifiedImage<'a> {
+    decoded: DecodedFile<'a>,
+}
+
+pub struct RenderPixels<'a> {
+    image: image::RgbImage,
+    _reservation: Reservation<'a>,
+}
+
+impl RenderPixels<'_> {
+    pub fn as_rgb8(&self) -> &[u8] {
+        self.image.as_raw()
+    }
+}
+
+impl<'a> VerifiedImage<'a> {
+    /// Normalize one fitted, opaque 1080p frame with black padding.
+    pub fn into_letterbox(self, dimensions: (u32, u32)) -> Result<RenderPixels<'a>, Skip> {
+        if !matches!(dimensions, (1920, 1080) | (1080, 1920)) {
+            return Err(Skip::PixelLimit);
+        }
+        let decoded = self.decoded;
+        let image = normalize::letterbox(&decoded.pixels, decoded.metadata.orientation, dimensions);
+        Ok(RenderPixels {
+            image,
+            _reservation: decoded.reservation,
+        })
+    }
+}
+
+/// Read and hash one bounded owned snapshot. Pixel decoding runs only for the
+/// exact bytes approved by the caller. The caller owns source/root eligibility.
+pub fn decode_verified<'a>(
+    path: &Path,
+    sha256: [u8; 32],
+    budget: &'a WorkerBudget,
+) -> Result<VerifiedImage<'a>, Skip> {
+    Ok(VerifiedImage {
+        decoded: decode_file(path, budget, Some(sha256))?,
+    })
+}
+
+struct DecodedFile<'a> {
+    header: Header,
+    pixels: DynamicImage,
+    metadata: metadata::Metadata,
+    sha256: [u8; 32],
+    reservation: Reservation<'a>,
+}
+
+// Covers the fitted RGB frame and downstream PNG encoding scratch once per worker.
+const RENDER_SCRATCH: u64 = 32 * MIB;
+
+fn decode_file<'a>(
+    path: &Path,
+    budget: &'a WorkerBudget,
+    expected: Option<[u8; 32]>,
+) -> Result<DecodedFile<'a>, Skip> {
     let file = source::open_source(path)?;
     let before = file.metadata().map_err(|_| Skip::ReadFailed)?;
     if !before.is_file() || source::redirected(&before) {
@@ -198,7 +288,7 @@ pub fn analyze<'a>(path: &Path, budget: &'a WorkerBudget) -> Result<Analysis<'a>
     let modified = before.modified().ok();
     let mut input = BufReader::new(file);
     let initial_header = header::probe(&mut input, size)?;
-    let estimated = estimate_bytes(size, &initial_header);
+    let estimated = estimate_bytes(size, &initial_header) + expected.map_or(0, |_| RENDER_SCRATCH);
     let reservation = budget.reserve(estimated)?;
     input
         .seek(SeekFrom::Start(0))
@@ -227,34 +317,21 @@ pub fn analyze<'a>(path: &Path, budget: &'a WorkerBudget) -> Result<Analysis<'a>
     }
     validate_container(&snapshot, &owned_header)?;
     let sha256 = Sha256::digest(&snapshot).into();
-    let decoded = catch_unwind(AssertUnwindSafe(move || {
+    if expected.is_some_and(|hash| hash != sha256) {
+        return Err(Skip::SourceChanged);
+    }
+    let decoded = catch_unwind(AssertUnwindSafe(|| {
         let metadata = metadata::read(&snapshot, &owned_header, modified)?;
         let pixels = decode(&snapshot, &owned_header)?;
         Ok::<_, Skip>((pixels, metadata))
     }))
     .map_err(|_| Skip::DecoderPanic)??;
     let (pixels, metadata) = decoded;
-
-    let encoded_dimensions = (pixels.width(), pixels.height());
-    let oriented_dimensions =
-        normalize::oriented_dimensions(encoded_dimensions, metadata.orientation);
-    let thumbnail = normalize::thumbnail(&pixels, metadata.orientation, oriented_dimensions);
-    drop(pixels);
-    let thumbnail_dimensions = thumbnail.dimensions();
-    let (dhash, phash) = normalize::hashes(&thumbnail);
-    Ok(Analysis {
-        format: initial_header.format,
-        encoded_dimensions,
-        oriented_dimensions,
-        thumbnail_dimensions,
-        orientation: metadata.orientation,
-        color: metadata.color,
-        exif: metadata.exif,
-        capture: metadata.capture,
+    Ok(DecodedFile {
+        header: owned_header,
+        pixels,
+        metadata,
         sha256,
-        dhash,
-        phash,
-        thumbnail: normalize::encode(thumbnail)?,
         reservation,
     })
 }

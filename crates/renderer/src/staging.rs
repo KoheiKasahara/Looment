@@ -1,0 +1,218 @@
+use std::{
+    ffi::OsStr,
+    fs::File,
+    io::{Cursor, Read, Write},
+    path::{Component, Path},
+};
+
+use image::{
+    ColorType, ExtendedColorType, ImageDecoder, ImageEncoder, Limits,
+    codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder},
+};
+use momentia_image_poc::{RENDER_NORMALIZATION_VERSION, WorkerBudget, decode_verified};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    AssetKey, Error, Manifest, Slot, SourceLocation, overlaps, transfer, winfs::Directory,
+    winjob::Runner, write_atomic,
+};
+
+const MAX_PNG: u64 = 16 * 1024 * 1024;
+
+pub(crate) struct Stage<'a> {
+    pub job: &'a Directory,
+    pub attempt: &'a Directory,
+    pub manifest: &'a Manifest,
+    pub budget: &'a WorkerBudget,
+    pub runner: &'a Runner<'a>,
+    pub output: &'a Path,
+    pub work_root: &'a Path,
+    pub encoder_root: &'a Path,
+}
+
+impl Stage<'_> {
+    pub(crate) fn process(
+        &self,
+        slot: &Slot,
+        locate: &mut impl FnMut(AssetKey) -> Option<SourceLocation>,
+    ) -> Result<bool, Error> {
+        let (width, height) = self.manifest.dimensions;
+        let stem = format!("{:06}", slot.position + 1);
+        let png_name = format!("{stem}.png");
+        let receipt_name = format!("{stem}.json");
+
+        if let Some(pixels) = self.cache(&png_name, &receipt_name, slot) {
+            self.write_ppm(&stem, &pixels, (width, height))?;
+            return Ok(true);
+        }
+
+        let path = self.snapshot(slot, locate)?;
+        let image = decode_verified(path.as_ref(), slot.sha256, self.budget).map_err(|reason| {
+            Error::Image {
+                position: slot.position,
+                reason,
+            }
+        })?;
+        let pixels = image
+            .into_letterbox((width, height))
+            .map_err(|reason| Error::Image {
+                position: slot.position,
+                reason,
+            })?;
+
+        let mut png = Vec::new();
+        PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive)
+            .write_image(pixels.as_rgb8(), width, height, ExtendedColorType::Rgb8)
+            .map_err(|_| Error::InvalidVideo)?;
+        let receipt = Receipt {
+            original_sha256: slot.sha256,
+            original_bytes: slot.byte_length,
+            png_sha256: Sha256::digest(&png).into(),
+            png_bytes: png.len() as u64,
+            normalization: RENDER_NORMALIZATION_VERSION.into(),
+            dimensions: (width, height),
+        };
+        let receipt = serde_json::to_vec(&receipt).map_err(|_| Error::InvalidManifest)?;
+        self.runner.check()?;
+        // A crash between these replacements leaves a mismatched receipt or
+        // PNG, which cannot be used at restart.
+        write_atomic(self.job, &png_name, &png, true)?;
+        write_atomic(self.job, &receipt_name, &receipt, true)?;
+        self.write_ppm(&stem, pixels.as_rgb8(), (width, height))?;
+        Ok(false)
+    }
+
+    fn write_ppm(
+        &self,
+        stem: &str,
+        pixels: &[u8],
+        (width, height): (u32, u32),
+    ) -> Result<(), Error> {
+        self.runner.check()?;
+        let mut ppm = File::create_new(self.attempt.path().join(format!("{stem}.ppm")))?;
+        write!(ppm, "P6\n{width} {height}\n255\n")?;
+        ppm.write_all(pixels)?;
+        Ok(())
+    }
+
+    fn cache(&self, png: &str, receipt: &str, slot: &Slot) -> Option<Vec<u8>> {
+        let receipt = self.job.read(OsStr::new(receipt)).ok()?;
+        let mut bytes = Vec::new();
+        receipt.take(4097).read_to_end(&mut bytes).ok()?;
+        if bytes.len() > 4096 {
+            return None;
+        }
+        let receipt: Receipt = serde_json::from_slice(&bytes).ok()?;
+        if receipt.original_bytes != slot.byte_length
+            || receipt.original_sha256 != slot.sha256
+            || receipt.normalization != RENDER_NORMALIZATION_VERSION
+            || receipt.dimensions != self.manifest.dimensions
+            || !(1..=MAX_PNG).contains(&receipt.png_bytes)
+        {
+            return None;
+        }
+        let input = self.job.read(OsStr::new(png)).ok()?;
+        bytes.clear();
+        input
+            .take(receipt.png_bytes + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        let hash: [u8; 32] = Sha256::digest(&bytes).into();
+        if bytes.len() as u64 != receipt.png_bytes || hash != receipt.png_sha256 {
+            return None;
+        }
+        let (width, height) = receipt.dimensions;
+        decode_png(&bytes, width, height)
+    }
+
+    fn snapshot(
+        &self,
+        slot: &Slot,
+        locate: &mut impl FnMut(AssetKey) -> Option<SourceLocation>,
+    ) -> Result<tempfile::TempPath, Error> {
+        let unavailable = Error::SourceUnavailable {
+            position: slot.position,
+        };
+        let location = locate(slot.source).ok_or(unavailable)?;
+        if !location
+            .relative_file
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return Err(Error::UnsafePath);
+        }
+        let root = Directory::open(&location.approved_root, true).map_err(|error| match error {
+            Error::Io(_) => Error::SourceUnavailable {
+                position: slot.position,
+            },
+            _ => error,
+        })?;
+        if self.output.starts_with(root.path())
+            || overlaps(self.work_root, root.path())
+            || overlaps(self.encoder_root, root.path())
+        {
+            return Err(Error::UnsafePath);
+        }
+        let absolute = root.path().join(location.relative_file);
+        let parent = Directory::open(absolute.parent().ok_or(Error::UnsafePath)?, true)?;
+        if !parent.path().starts_with(root.path()) {
+            return Err(Error::UnsafePath);
+        }
+        let mut input = parent
+            .read(absolute.file_name().ok_or(Error::UnsafePath)?)
+            .map_err(|error| match error {
+                Error::Io(_) => Error::SourceUnavailable {
+                    position: slot.position,
+                },
+                _ => error,
+            })?;
+        let changed = || Error::SourceChanged {
+            position: slot.position,
+        };
+        if input.metadata()?.len() != slot.byte_length {
+            return Err(changed());
+        }
+
+        let mut owned = tempfile::NamedTempFile::new_in(self.attempt.path())?;
+        let digest = transfer(&mut input, &mut owned, slot.byte_length, || {
+            self.runner.check()
+        })
+        .map_err(|error| {
+            if error == Error::InvalidManifest {
+                changed()
+            } else {
+                error
+            }
+        })?;
+        if digest != slot.sha256 {
+            return Err(changed());
+        }
+        owned.as_file().sync_all()?;
+        Ok(owned.into_temp_path())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Receipt {
+    original_sha256: [u8; 32],
+    original_bytes: u64,
+    png_sha256: [u8; 32],
+    png_bytes: u64,
+    normalization: String,
+    dimensions: (u32, u32),
+}
+
+fn decode_png(png: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(width);
+    limits.max_image_height = Some(height);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    let image = PngDecoder::with_limits(Cursor::new(png), limits).ok()?;
+    if image.dimensions() != (width, height) || image.color_type() != ColorType::Rgb8 {
+        return None;
+    }
+    let mut pixels = vec![0; width as usize * height as usize * 3];
+    image.read_image(&mut pixels).ok()?;
+    Some(pixels)
+}
