@@ -1,0 +1,431 @@
+use momentia_selection_poc as engine;
+use serde::{Deserialize, Serialize};
+
+use crate::Error;
+
+pub const MANIFEST_SEED_VERSION: u32 = 1;
+pub const FEATURE_CONFIGURATION_VERSION: u32 = 1;
+pub const PAGE_LIMIT: u32 = 500;
+const ANCHOR_LIMIT: u16 = 32;
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct ProjectId(pub i64);
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct Revision(pub i64);
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct AssetKey {
+    pub media_id: i64,
+    pub revision_id: i64,
+}
+
+impl From<engine::ItemKey> for AssetKey {
+    fn from(value: engine::ItemKey) -> Self {
+        Self {
+            media_id: value.media.0,
+            revision_id: value.revision.0,
+        }
+    }
+}
+
+impl From<AssetKey> for engine::ItemKey {
+    fn from(value: AssetKey) -> Self {
+        Self {
+            media: engine::MediaId(value.media_id),
+            revision: engine::RevisionId(value.revision_id),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct ContentEvidence {
+    pub byte_length: u64,
+    pub sha256: [u8; 32],
+    pub byte_variant: u32,
+}
+
+impl From<ContentEvidence> for engine::ExactContent {
+    fn from(value: ContentEvidence) -> Self {
+        Self {
+            byte_length: value.byte_length,
+            sha256: value.sha256,
+            byte_variant: value.byte_variant,
+        }
+    }
+}
+
+impl From<engine::ExactContent> for ContentEvidence {
+    fn from(value: engine::ExactContent) -> Self {
+        Self {
+            byte_length: value.byte_length,
+            sha256: value.sha256,
+            byte_variant: value.byte_variant,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct LocalDay {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+}
+
+impl LocalDay {
+    pub(crate) fn as_day(self) -> Option<engine::Day> {
+        engine::Day::new(self.year, self.month, self.day)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LocalCapture {
+    pub day: LocalDay,
+    pub millis: u32,
+    pub offset_minutes: Option<i16>,
+}
+
+impl LocalCapture {
+    pub(crate) fn as_civil(self) -> Option<engine::CivilTime> {
+        engine::CivilTime::new(self.day.as_day()?, self.millis, self.offset_minutes)
+    }
+}
+
+impl From<engine::CivilTime> for LocalCapture {
+    fn from(value: engine::CivilTime) -> Self {
+        let (year, month, day) = value.day().ymd();
+        Self {
+            day: LocalDay { year, month, day },
+            millis: value.millis(),
+            offset_minutes: value.offset_minutes(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum OutputLayout {
+    Landscape1080p,
+    Portrait1080p,
+}
+
+impl OutputLayout {
+    pub fn dimensions(self) -> (u16, u16) {
+        match self {
+            Self::Landscape1080p => (1920, 1080),
+            Self::Portrait1080p => (1080, 1920),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectSettings {
+    pub name: String,
+    pub first: LocalDay,
+    pub last: LocalDay,
+    pub target: u32,
+    pub per_month: Option<u32>,
+    pub per_day: u32,
+    pub per_event: u32,
+    pub group_bursts: bool,
+    pub output: OutputLayout,
+}
+
+impl ProjectSettings {
+    pub fn new(name: String, first: LocalDay, last: LocalDay, target: u32) -> Self {
+        Self {
+            name,
+            first,
+            last,
+            target,
+            per_month: None,
+            per_day: 3,
+            per_event: 2,
+            group_bursts: true,
+            output: OutputLayout::Landscape1080p,
+        }
+    }
+
+    pub(crate) fn to_engine(&self) -> Result<engine::Settings, Error> {
+        let first = self.first.as_day().ok_or(Error::InvalidSettings)?;
+        let last = self.last.as_day().ok_or(Error::InvalidSettings)?;
+        if first > last
+            || self.name.trim().is_empty()
+            || self.name.contains('\0')
+            || self.target == 0
+        {
+            return Err(Error::InvalidSettings);
+        }
+        Ok(engine::Settings {
+            period: engine::Period { first, last },
+            target: self.target,
+            per_month: self.per_month,
+            per_day: self.per_day,
+            per_event: self.per_event,
+            similarity: self
+                .hash_gate()
+                .map_or(engine::Similarity::Disabled, |gate| {
+                    engine::Similarity::Hashes {
+                        max_dhash: gate.max_dhash,
+                        max_phash: gate.max_phash,
+                    }
+                }),
+            max_anchors: ANCHOR_LIMIT,
+        })
+    }
+
+    pub(crate) fn hash_gate(&self) -> Option<HashGate> {
+        self.group_bursts.then_some(HashGate {
+            max_dhash: 4,
+            max_phash: 4,
+            candidate_limit: ANCHOR_LIMIT,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HashGate {
+    pub max_dhash: u8,
+    pub max_phash: u8,
+    pub candidate_limit: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum RevisionKind {
+    Created,
+    Settings,
+    Edits,
+    Undo,
+    Redo,
+    Plan,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectState {
+    pub project: ProjectId,
+    pub revision: Revision,
+    pub kind: RevisionKind,
+    pub settings: ProjectSettings,
+    pub can_undo: bool,
+    pub can_redo: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Decision {
+    Include,
+    Pin,
+    Exclude,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum MediaEdit {
+    Decision(Option<Decision>),
+    Order(Option<u32>),
+    Capture(Option<LocalCapture>),
+    Event(Option<i64>),
+    Clear,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Edit {
+    Media {
+        base: AssetKey,
+        change: MediaEdit,
+    },
+    ExcludeContent {
+        evidence: ContentEvidence,
+        exclude: bool,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ActiveMediaEdit {
+    pub base: AssetKey,
+    pub evidence: Option<ContentEvidence>,
+    pub decision: Option<Decision>,
+    pub order: Option<u32>,
+    pub capture: Option<LocalCapture>,
+    pub event: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ActiveEdits {
+    pub media: Vec<ActiveMediaEdit>,
+    pub excluded_content: Vec<ContentEvidence>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SlotReason {
+    Pinned,
+    Included,
+    ManualOrder,
+    TimeBin,
+    RoundRobin,
+}
+
+impl SlotReason {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Pinned => "pinned",
+            Self::Included => "included",
+            Self::ManualOrder => "manual_order",
+            Self::TimeBin => "time_bin",
+            Self::RoundRobin => "round_robin",
+        }
+    }
+}
+
+impl From<engine::SlotReason> for SlotReason {
+    fn from(reason: engine::SlotReason) -> Self {
+        match reason {
+            engine::SlotReason::Pinned => Self::Pinned,
+            engine::SlotReason::Included => Self::Included,
+            engine::SlotReason::ManualOrder => Self::ManualOrder,
+            engine::SlotReason::TimeBin => Self::TimeBin,
+            engine::SlotReason::RoundRobin => Self::RoundRobin,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SavedEvent {
+    Inferred(AssetKey),
+    Manual(i64),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Quality {
+    pub sharpness: u16,
+    pub exposure: u16,
+    pub resolution: u16,
+    pub high_frequency: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ManualProvenance {
+    pub decision: Option<Decision>,
+    pub order: Option<u32>,
+    pub capture_overridden: bool,
+    pub event_overridden: bool,
+}
+
+impl From<&ActiveMediaEdit> for ManualProvenance {
+    fn from(edit: &ActiveMediaEdit) -> Self {
+        Self {
+            decision: edit.decision,
+            order: edit.order,
+            capture_overridden: edit.capture.is_some(),
+            event_overridden: edit.event.is_some(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SavedSlot {
+    pub slot: u32,
+    pub selected: AssetKey,
+    pub source: AssetKey,
+    pub content: ContentEvidence,
+    pub reason: SlotReason,
+    pub manual: Option<ManualProvenance>,
+    pub capture: Option<LocalCapture>,
+    pub event: Option<SavedEvent>,
+    pub burst_anchor: Option<AssetKey>,
+    pub quality: Quality,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub enum NoticeKind {
+    MissingTarget,
+    StaleRevision,
+    CompetingEdits,
+    Unavailable,
+    NeedsAnalysis,
+    IncompatibleFeatures,
+    ContentChanged,
+    OutsidePeriod,
+    ContentExcluded,
+    DuplicateContent,
+    BurstCap,
+    EventCap,
+    DayCap,
+    MonthCap,
+    TotalCap,
+    OrderConflict,
+    OrderOutOfRange,
+    UnresolvedDate,
+    LowTexture,
+    CandidateLimit { omitted: u64 },
+    Ambiguous,
+    ExactCopy { source: AssetKey },
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct PlanNotice {
+    pub target: AssetKey,
+    pub kind: NoticeKind,
+    pub blocks_export: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PagedNotice {
+    pub index: u32,
+    pub notice: PlanNotice,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Versions {
+    pub algorithm: String,
+    pub normalization: String,
+    pub image_hash: String,
+    pub metric: String,
+    pub feature_configuration: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PlanHeader {
+    pub project: ProjectId,
+    pub revision: Revision,
+    pub versions: Versions,
+    pub hash_gate: Option<HashGate>,
+    pub settings_sha256: [u8; 32],
+    pub catalog_sha256: [u8; 32],
+    pub output: OutputLayout,
+    pub slot_count: u32,
+    pub notice_count: u32,
+    pub blocking_notices: u32,
+    pub unresolved_dates: u32,
+    pub unavailable: u32,
+    pub pending_features: u32,
+    pub unfilled: u32,
+    pub comparisons: u64,
+    pub max_comparisons_per_item: u16,
+    pub omitted_anchors: u64,
+    pub capped_items: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ManifestAsset {
+    pub slot: u32,
+    pub selected: AssetKey,
+    pub source: AssetKey,
+    pub content: ContentEvidence,
+    pub reason: SlotReason,
+    pub manual: Option<ManualProvenance>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ManifestSeed {
+    pub schema_version: u32,
+    pub project: ProjectId,
+    pub project_revision: Revision,
+    pub selection_revision: Revision,
+    pub settings_sha256: [u8; 32],
+    pub catalog_sha256: [u8; 32],
+    pub versions: Versions,
+    pub hash_gate: Option<HashGate>,
+    pub output: OutputLayout,
+    pub fps: u16,
+    pub frames_per_asset: u16,
+    pub frame_count: u64,
+    pub assets: Vec<ManifestAsset>,
+}
