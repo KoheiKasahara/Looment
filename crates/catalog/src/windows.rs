@@ -210,6 +210,15 @@ pub(crate) struct Root {
 
 impl Root {
     pub(crate) fn local(path: &Path, fixed_only: bool) -> io::Result<Self> {
+        Self::open(path, fixed_only, false)
+    }
+
+    #[cfg(feature = "runtime")]
+    pub(crate) fn native(path: &Path) -> io::Result<Self> {
+        Self::open(path, false, true)
+    }
+
+    fn open(path: &Path, fixed_only: bool, direct_mount: bool) -> io::Result<Self> {
         let unsupported = || {
             io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -236,6 +245,9 @@ impl Root {
 
         let mut absolute = PathBuf::from(format!("\\\\?\\{drive}"));
         let drive_guard = Guard::at(&absolute, true, false)?;
+        if direct_mount {
+            verify_direct_mount(&drive_name, &drive_guard.file)?;
+        }
         let mut volume_type = [0u16; 32];
         // Only filesystem name is requested. Other output parameters are optional.
         let ok = unsafe {
@@ -288,4 +300,116 @@ impl Root {
     pub(crate) fn ancestors(&self) -> impl Iterator<Item = Identity> + '_ {
         self.guards.iter().map(|guard| guard.id)
     }
+}
+
+// A provider/redirector that resembles a fixed drive must still identify the
+// same native volume mount as the drive-root handle. A SUBST of a subdirectory
+// and drives without a usable local volume GUID fail before descent.
+fn verify_direct_mount(mount: &[u16], handle: &File) -> io::Result<()> {
+    let (mut volume, mut final_path) = ([0u16; 64], [0u16; 64]);
+    // Buffer capacities are in WCHARs. The mount and queried handle remain live.
+    let (exists, length) = unsafe {
+        (
+            GetVolumeNameForVolumeMountPointW(
+                mount.as_ptr(),
+                volume.as_mut_ptr(),
+                volume.len() as u32,
+            ),
+            GetFinalPathNameByHandleW(
+                handle.as_raw_handle(),
+                final_path.as_mut_ptr(),
+                final_path.len() as u32,
+                VOLUME_NAME_GUID | FILE_NAME_NORMALIZED,
+            ) as usize,
+        )
+    };
+    if exists == 0
+        || length == 0
+        || length >= volume.len()
+        || volume[length] != 0
+        || volume[..length] != final_path[..length]
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "native volume identity unavailable",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg_attr(not(feature = "probe"), allow(dead_code))]
+pub(crate) enum WalkItem<'a> {
+    Checkpoint(&'a Path),
+    Blocked,
+    File {
+        path: &'a Path,
+        relative: &'a Path,
+        guard: &'a Guard,
+    },
+}
+
+pub(crate) fn walk<E: From<io::Error>>(
+    root: &Root,
+    mut visit: impl FnMut(WalkItem<'_>) -> Result<(), E>,
+) -> Result<(), E> {
+    walk_dir(&root.path, Path::new(""), &root.id()[..8], 0, &mut visit)
+}
+
+fn walk_dir<E: From<io::Error>>(
+    directory: &Path,
+    relative: &Path,
+    volume: &[u8],
+    depth: usize,
+    visit: &mut impl FnMut(WalkItem<'_>) -> Result<(), E>,
+) -> Result<(), E> {
+    if depth >= MAX_DEPTH {
+        return visit(WalkItem::Blocked);
+    }
+    visit(WalkItem::Checkpoint(directory))?;
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let path = entry.path();
+        visit(WalkItem::Checkpoint(&path))?;
+        let metadata = entry.metadata()?;
+        if blocked(metadata.file_attributes()) {
+            visit(WalkItem::Blocked)?;
+            continue;
+        }
+        let relative = relative.join(entry.file_name());
+        if metadata.is_dir() {
+            let guard = Guard::at(&path, true, false)?;
+            same_volume(&guard, volume)?;
+            walk_dir(&path, &relative, volume, depth + 1, visit)?;
+            drop(guard);
+        } else if metadata.is_file() && is_candidate(&relative) {
+            let guard = Guard::at(&path, false, false)?;
+            same_volume(&guard, volume)?;
+            visit(WalkItem::File {
+                path: &path,
+                relative: &relative,
+                guard: &guard,
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn same_volume(guard: &Guard, volume: &[u8]) -> io::Result<()> {
+    if guard.id[..8] != *volume {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "source volume changed",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn is_candidate(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ["jpg", "jpeg", "png"]
+                .iter()
+                .any(|format| ext.eq_ignore_ascii_case(format))
+        })
 }
