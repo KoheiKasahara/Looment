@@ -225,6 +225,18 @@
       },
       "reply": {"$ref":"#/$defs/Job"}
     },
+    "jobs_page": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "before": {"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]},
+          "limit": {"type":"integer","minimum":1,"maximum":100}
+        },
+        "required": ["before","limit"],
+        "additionalProperties": false
+      },
+      "reply": {"$ref":"#/$defs/JobPage"}
+    },
     "source_entries_page": {
       "args": {
         "type": "object",
@@ -743,6 +755,15 @@
       "required": ["state","code"],
       "additionalProperties": false
     },
+    "JobPage": {
+      "type": "object",
+      "properties": {
+        "items": {"type":"array","items":{"$ref":"#/$defs/Job"},"maxItems":100},
+        "next_before": {"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}
+      },
+      "required": ["items","next_before"],
+      "additionalProperties": false
+    },
     "Job": {
       "type": "object",
       "properties": {
@@ -795,6 +816,7 @@
             "job_get",
             "job_cancel",
             "job_retry",
+            "jobs_page",
             "source_entries_page",
             "burst_members_page"
           ]
@@ -891,6 +913,10 @@
         {
           "if": {"properties":{"op":{"const":"job_retry"}}},
           "then": {"properties":{"args":{"$ref":"#/x-operations/job_retry/args"}}}
+        },
+        {
+          "if": {"properties":{"op":{"const":"jobs_page"}}},
+          "then": {"properties":{"args":{"$ref":"#/x-operations/jobs_page/args"}}}
         },
         {
           "if": {"properties":{"op":{"const":"source_entries_page"}}},

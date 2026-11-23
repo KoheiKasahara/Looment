@@ -22,3 +22,8 @@ CREATE TABLE IF NOT EXISTS desktop_jobs (
     CHECK((kind='scan' AND source_id IS NOT NULL AND target IS NULL AND plan IS NULL)
         OR (kind='export' AND source_id IS NULL AND target IS NOT NULL))
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS desktop_job_projects (
+    job_id INTEGER PRIMARY KEY REFERENCES desktop_jobs(id) ON DELETE CASCADE,
+    project_id INTEGER NOT NULL CHECK(project_id > 0)
+) STRICT;

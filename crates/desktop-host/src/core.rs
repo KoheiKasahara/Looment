@@ -148,11 +148,6 @@ impl Core {
         let scope = catalog.project_transaction(|tx| -> Result<Option<demo::Scope>> {
             projects::migrate(tx)?;
             tx.execute_batch(include_str!("host.sql"))?;
-            tx.execute(
-                "UPDATE desktop_jobs SET state='interrupted',code='host_restarted'
-                        WHERE state IN ('queued','running','cancelling')",
-                [],
-            )?;
             let scope: Option<Vec<u8>> = tx
                 .query_row("SELECT scope FROM desktop_demo WHERE id=1", [], |row| {
                     row.get(0)

@@ -66,6 +66,10 @@ internal static partial class Program
             {
                 return RunDialogAcceptance(Path.GetFullPath(dialogEncoderDirectory));
             }
+            if (args.SequenceEqual(["--job-history"]))
+            {
+                return RunJobHistoryAcceptance();
+            }
             if (args.Length != 0)
             {
                 return 64;
@@ -128,11 +132,19 @@ internal static partial class Program
                 ExpectFault(() => image.Decode(new AssetKey(52, 1)), "thumbnail_invalid");
                 break;
             case "encoder_get" or "encoder_configure": Protocol.Decode<EncoderInfo>(raw, id); break;
+            case "jobs_page": Protocol.Decode<JobPage>(raw, id); break;
+            case "local_sources_get": Protocol.Decode<LocalSourcesState>(raw, id); break;
+            case "local_source_prepare": Protocol.Decode<LocalSourceProposal>(raw, id); break;
+            case "local_source_confirm": Protocol.Decode<LocalSourceResult>(raw, id); break;
             case "scan_start" or "export_start" or "job_get" or "job_cancel" or "job_retry":
                 Protocol.Decode<JobInfo>(raw, id); break;
             default: Protocol.Decode<ProjectView>(raw, id); break;
         }
     }
+
+    private sealed record LocalSourcesState(string State);
+    private sealed record LocalSourceProposal(string ConfirmationId, string DisplayName, string Intent);
+    private sealed record LocalSourceResult(string SourceId);
 
     private static async Task CheckFramesAsync()
     {

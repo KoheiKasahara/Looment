@@ -9,7 +9,7 @@ use momentia_projects as projects;
 use momentia_renderer as renderer;
 use projects::{ManifestSeed, OutputLayout};
 use renderer::{Control, Phase, ProtectedRoot, RenderPlan, Renderer, RootKind, VerifiedEncoder};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -24,6 +24,17 @@ const SCAN_TIME: Duration = Duration::from_secs(90);
 const EXPORT_TIME: Duration = Duration::from_secs(240);
 const MAX_SLOTS: u32 = 120;
 const FPS: u32 = 30;
+const JOBS_PAGE_LIMIT: u32 = 100;
+// Old scan jobs were pinned to the single demo source. Old exports already
+// stored their owning project in the immutable render plan.
+const JOB_SCOPE: &str = "COALESCE(
+    (SELECT project_id FROM desktop_job_projects WHERE job_id=desktop_jobs.id),
+    CASE
+        WHEN kind='scan' AND source_id=?1 THEN ?2
+        WHEN kind='export' AND json_valid(CAST(plan AS TEXT))
+            THEN json_extract(CAST(plan AS TEXT),'$.project_id')
+    END)=?2";
+const JOB_COLUMNS: &str = "kind,id,state,completed,total,code";
 
 pub struct Host {
     core: Option<Core>,
@@ -55,6 +66,27 @@ struct JobKey {
     job_id: i64,
 }
 
+#[derive(Deserialize)]
+struct JobsPageArg {
+    before: Option<i64>,
+    limit: u32,
+}
+
+struct JobScope {
+    source: String,
+    project: i64,
+}
+
+impl JobScope {
+    fn current(core: &Core) -> Option<Self> {
+        let scope = core.source().ok()?;
+        Some(Self {
+            source: scope.source.clone(),
+            project: scope.project,
+        })
+    }
+}
+
 #[derive(Serialize, Clone)]
 struct Job {
     kind: Kind,
@@ -63,6 +95,12 @@ struct Job {
     completed: u32,
     total: Option<u32>,
     code: Option<String>,
+}
+
+#[derive(Serialize)]
+struct JobsPage {
+    items: Vec<Job>,
+    next_before: Option<i64>,
 }
 
 struct Encoder {
@@ -185,7 +223,17 @@ impl Host {
     pub fn open(namespace: &str) -> Result<Self> {
         let mut core = Core::open(namespace)?;
         let worker = Arc::new(MediaWorker::installed()?);
+        let scope = JobScope::current(&core);
         let directory = core.catalog.project_transaction(|tx| -> Result<_> {
+            if let Some(scope) = scope {
+                tx.execute(
+                    &format!(
+                        "UPDATE desktop_jobs SET state='interrupted',code='host_restarted'
+                        WHERE state IN ('queued','running','cancelling') AND {JOB_SCOPE}"
+                    ),
+                    params![scope.source, scope.project],
+                )?;
+            }
             Ok(tx
                 .query_row(
                     "SELECT directory FROM desktop_encoder WHERE id=1",
@@ -222,6 +270,16 @@ impl Host {
 
     fn core(&mut self) -> Result<&mut Core> {
         self.core.as_mut().ok_or_else(|| Fault::new("host_busy"))
+    }
+
+    fn job_transaction<T>(
+        &mut self,
+        operation: impl FnOnce(&Transaction<'_>, Option<&JobScope>) -> Result<T>,
+    ) -> Result<T> {
+        let core = self.core()?;
+        let scope = JobScope::current(core);
+        core.catalog
+            .project_transaction(|tx| operation(tx, scope.as_ref()))
     }
 
     fn reap(&mut self) -> Result<()> {
@@ -335,6 +393,10 @@ impl Host {
                     None,
                 )
             }
+            "jobs_page" => {
+                let page = request.decode()?;
+                self.job_transaction(|tx, scope| Ok(json!(read_jobs_page(tx, scope, page)?)))
+            }
             "job_get" | "job_cancel" => {
                 let key: JobKey = request.decode()?;
                 if let Some(active) = self
@@ -347,14 +409,12 @@ impl Host {
                     }
                     return Ok(json!(active.status()));
                 }
-                self.core()?
-                    .catalog
-                    .project_transaction(|tx| Ok(json!(read_job(tx, &key)?)))
+                self.job_transaction(|tx, scope| Ok(json!(read_job(tx, scope, &key)?)))
             }
             "job_retry" => {
                 let key: JobKey = request.decode()?;
-                let work = self.core()?.catalog.project_transaction(|tx| {
-                    let job = read_job(tx, &key)?;
+                let work = self.job_transaction(|tx, scope| {
+                    let job = read_job(tx, scope, &key)?;
                     if !matches!(
                         job.state,
                         "blocked" | "cancelled" | "failed" | "interrupted"
@@ -383,6 +443,7 @@ impl Host {
     }
 
     fn queue(&mut self, mut work: Work, previous: Option<i64>) -> Result<Value> {
+        let project = self.core()?.source()?.project;
         let job = self
             .core()?
             .catalog
@@ -401,6 +462,10 @@ impl Host {
                 VALUES (?1,'queued',?2,?3,?4) RETURNING id",
                     params![kind.code(), total, source, target],
                     |row| row.get(0),
+                )?;
+                tx.execute(
+                    "INSERT INTO desktop_job_projects(job_id,project_id) VALUES (?1,?2)",
+                    params![id, project],
                 )?;
                 if let Work::Export { plan, .. } = &mut work {
                     if previous.is_none() {
@@ -485,41 +550,115 @@ fn save_job(core: &mut Core, job: &Job) -> Result<()> {
     })
 }
 
-fn read_job(tx: &Transaction<'_>, key: &JobKey) -> Result<Job> {
+fn read_jobs_page(
+    tx: &Transaction<'_>,
+    scope: Option<&JobScope>,
+    args: JobsPageArg,
+) -> Result<JobsPage> {
+    if !(1..=JOBS_PAGE_LIMIT).contains(&args.limit) || args.before.is_some_and(|id| id <= 0) {
+        return Err(Fault::new("invalid_request"));
+    }
+    let Some(scope) = scope else {
+        return Ok(JobsPage {
+            items: vec![],
+            next_before: None,
+        });
+    };
+    let mut query = tx.prepare(&format!(
+        "SELECT {JOB_COLUMNS} FROM desktop_jobs WHERE id <= ?3 AND {JOB_SCOPE} ORDER BY id DESC LIMIT ?4"
+    ))?;
+    let bound = args.before.map_or(i64::MAX, |id| id - 1);
+    let rows = query.query_map(
+        params![scope.source, scope.project, bound, args.limit + 1],
+        StoredJob::read,
+    )?;
+    let mut items = rows
+        .map(|row| row?.into_job())
+        .collect::<Result<Vec<_>>>()?;
+    let next_before = if items.len() > args.limit as usize {
+        items.pop();
+        items.last().map(|job| job.job_id)
+    } else {
+        None
+    };
+    Ok(JobsPage { items, next_before })
+}
+
+fn read_job(tx: &Transaction<'_>, scope: Option<&JobScope>, key: &JobKey) -> Result<Job> {
+    let scope = scope.ok_or_else(|| Fault::new("job_missing"))?;
     let row = tx
         .query_row(
-            "SELECT state,completed,total,code FROM desktop_jobs WHERE id=?1 AND kind=?2",
-            params![key.job_id, key.kind.code()],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                ))
-            },
+            &format!(
+                "SELECT {JOB_COLUMNS} FROM desktop_jobs WHERE id=?3 AND kind=?4 AND {JOB_SCOPE}"
+            ),
+            params![scope.source, scope.project, key.job_id, key.kind.code()],
+            StoredJob::read,
         )
         .optional()?
         .ok_or_else(|| Fault::new("job_missing"))?;
-    let state = match row.0.as_str() {
-        "queued" => "queued",
-        "running" => "running",
-        "cancelling" => "cancelling",
-        "succeeded" => "succeeded",
-        "blocked" => "blocked",
-        "cancelled" => "cancelled",
-        "failed" => "failed",
-        "interrupted" => "interrupted",
-        _ => return Err(Fault::new("host_data_invalid")),
-    };
-    Ok(Job {
-        kind: key.kind,
-        job_id: key.job_id,
-        state,
-        completed: row.1,
-        total: row.2,
-        code: row.3,
-    })
+    row.into_job()
+}
+
+struct StoredJob {
+    kind: String,
+    id: i64,
+    state: String,
+    completed: u32,
+    total: Option<u32>,
+    code: Option<String>,
+}
+
+impl StoredJob {
+    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            kind: row.get(0)?,
+            id: row.get(1)?,
+            state: row.get(2)?,
+            completed: row.get(3)?,
+            total: row.get(4)?,
+            code: row.get(5)?,
+        })
+    }
+
+    fn into_job(self) -> Result<Job> {
+        let kind = match self.kind.as_str() {
+            "scan" => Kind::Scan,
+            "export" => Kind::Export,
+            _ => return Err(Fault::new("host_data_invalid")),
+        };
+        let state = match self.state.as_str() {
+            "queued" => "queued",
+            "running" => "running",
+            "cancelling" => "cancelling",
+            "succeeded" => "succeeded",
+            "blocked" => "blocked",
+            "cancelled" => "cancelled",
+            "failed" => "failed",
+            "interrupted" => "interrupted",
+            _ => return Err(Fault::new("host_data_invalid")),
+        };
+        let code = self.code.map(|code| {
+            let bytes = code.as_bytes();
+            if bytes.len() <= 80
+                && bytes.first().is_some_and(u8::is_ascii_lowercase)
+                && bytes
+                    .iter()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_')
+            {
+                code
+            } else {
+                "host_data_invalid".into()
+            }
+        });
+        Ok(Job {
+            kind,
+            job_id: self.id,
+            state,
+            completed: self.completed,
+            total: self.total,
+            code,
+        })
+    }
 }
 
 fn load_work(tx: &Transaction<'_>, key: &JobKey) -> Result<Work> {
