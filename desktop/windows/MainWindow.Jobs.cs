@@ -1,0 +1,233 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace Momentia.Desktop;
+
+public partial class MainWindow
+{
+    private const int ExportSlotLimit = 120;
+    private readonly DispatcherTimer _jobTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
+    private string? _sourcesNext;
+    private long? _entriesNext;
+    private JobInfo? _job;
+    private EncoderInfo? _encoder;
+
+    private async Task LoadSourcesAsync(string? after)
+    {
+        SourcePage page = await CallAsync<SourcePage>("sources_page", new { after, limit = PageSize });
+        if (page.Items.Count > PageSize)
+        {
+            throw new HostFault("protocol_error");
+        }
+        SourcesList.ItemsSource = page.Items;
+        _sourcesNext = page.NextAfter;
+        SourcesList.SelectedIndex = page.Items.Count > 0 ? 0 : -1;
+        await LoadEntriesAsync(null);
+    }
+
+    private async Task LoadEntriesAsync(long? after)
+    {
+        if (SourcesList.SelectedItem is not SourceRow source)
+        {
+            SourceEntriesList.ItemsSource = null;
+            SourceGuidance.Text = "登録済みの保存元がありません。合成デモを作成してください。";
+            _entriesNext = null;
+            return;
+        }
+        SourceGuidance.Text = Labels.Guidance(source.Guidance);
+        Page<SourceEntry> page = await CallAsync<Page<SourceEntry>>("source_entries_page", new
+        {
+            source_id = source.SourceId, after, limit = PageSize
+        });
+        if (!ReferenceEquals(SourcesList.SelectedItem, source))
+        {
+            return;
+        }
+        SourceEntriesList.ItemsSource = Bounded(page, PageSize);
+        _entriesNext = page.NextAfter;
+    }
+
+    private async void SourceSelected(object sender, SelectionChangedEventArgs args)
+    {
+        if (_loaded && _ready && _currentScreen == Screen.Sources)
+        {
+            await RunAsync(() => LoadEntriesAsync(null), clearStatus: false);
+        }
+    }
+    private async void RefreshSources(object sender, RoutedEventArgs args) => await RunAsync(() => LoadSourcesAsync(null));
+    private async void NextSources(object sender, RoutedEventArgs args) => await RunAsync(() => LoadSourcesAsync(_sourcesNext));
+    private async void NextEntries(object sender, RoutedEventArgs args) => await RunAsync(() => LoadEntriesAsync(_entriesNext));
+
+    private async void StartScan(object sender, RoutedEventArgs args)
+    {
+        if (SourcesList.SelectedItem is SourceRow { Kind: "NativeLocal" } source)
+        {
+            await RunAsync(async () =>
+            {
+                SetJob(await CallAsync<JobInfo>("scan_start", new { source_id = source.SourceId }), "scan");
+                Navigate(Screen.Recovery);
+            });
+        }
+    }
+
+    private async Task LoadEncoderAsync()
+    {
+        _encoder = await CallAsync<EncoderInfo>("encoder_get", new { });
+        EncoderText.Text = _encoder.State switch
+        {
+            "verified" => "検証済みエンコーダ",
+            "unconfigured" => "エンコーダ未設定",
+            "unavailable" => "エンコーダを利用できません",
+            _ => throw new HostFault("protocol_error")
+        };
+        if (_encoder.Code is not null)
+        {
+            EncoderText.Text += $"　{Labels.Error(_encoder.Code)}";
+        }
+    }
+
+    private async void ConfigureEncoder(object sender, RoutedEventArgs args)
+    {
+        OpenFolderDialog dialog = new()
+        {
+            Title = "検証対象の FFmpeg / ffprobe があるフォルダーを選択",
+            Multiselect = false
+        };
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;
+        }
+        await RunAsync(async () =>
+        {
+            _encoder = await CallAsync<EncoderInfo>("encoder_configure", new { directory = dialog.FolderName });
+            Hello hello = await CallAsync<Hello>("hello", new { });
+            if (hello.Mode != "synthetic_only")
+            {
+                await DisconnectAsync();
+                throw new HostFault("unsupported_scope");
+            }
+            _canExport = hello.CanExport;
+            await LoadEncoderAsync();
+            if (_encoder?.State == "verified")
+            {
+                ShowStatus("エンコーダの検証結果を確認しました。");
+            }
+        });
+    }
+
+    private async void StartExport(object sender, RoutedEventArgs args)
+    {
+        if (_view?.Plan is not { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } plan ||
+            !_canExport || _encoder?.State != "verified")
+        {
+            return;
+        }
+        SaveFileDialog dialog = new()
+        {
+            Title = "書き出す MP4 の保存先を選択",
+            AddExtension = true,
+            DefaultExt = ".mp4",
+            Filter = "MP4 動画 (*.mp4)|*.mp4",
+            FileName = "Momentia.mp4",
+            OverwritePrompt = false,
+            CheckPathExists = true,
+            ValidateNames = true,
+            RestoreDirectory = true,
+            DereferenceLinks = false
+        };
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;
+        }
+        await RunAsync(async () =>
+        {
+            SetJob(await CallAsync<JobInfo>("export_start", new
+            {
+                project_id = plan.Project, expected_revision = plan.Revision, output_path = dialog.FileName
+            }), "export");
+            Navigate(Screen.Recovery);
+        });
+    }
+
+    private void SetJob(JobInfo job, string kind)
+    {
+        if (job.JobId <= 0 || job.Kind != kind || job.Kind is not ("scan" or "export") ||
+            job.State is not ("queued" or "running" or "cancelling" or "succeeded" or "blocked" or "cancelled" or "failed" or "interrupted") ||
+            job.Total is ulong total && job.Completed > total)
+        {
+            throw new HostFault("protocol_error");
+        }
+        bool becameReady = _job?.Running == true && job.State == "succeeded";
+        _job = job;
+        JobTitle.Text = $"{job.Label}　{Labels.Job(job.State)}";
+        JobDetail.Text = job.Total is ulong count
+            ? $"{job.Completed.ToString("N0", CultureInfo.CurrentCulture)} / {count.ToString("N0", CultureInfo.CurrentCulture)}"
+            : $"処理済み {job.Completed.ToString("N0", CultureInfo.CurrentCulture)}";
+        if (job.Code is not null)
+        {
+            JobDetail.Text += $"　{Labels.Error(job.Code)}";
+        }
+        JobProgress.IsIndeterminate = job.Running && job.Total is null;
+        JobProgress.Value = job.Total is > 0
+            ? 100.0 * job.Completed / job.Total.Value
+            : job.State == "succeeded" ? 100 : 0;
+        if (job.Running)
+        {
+            _jobTimer.Start();
+        }
+        else
+        {
+            _jobTimer.Stop();
+        }
+        if (becameReady)
+        {
+            ShowStatus(job.Kind == "scan"
+                ? "索引の更新が完了しました。期間を設定して選別できます。"
+                : "MP4の書き出しが完了しました。選択した保存先で確認できます。");
+        }
+        UpdateControls();
+    }
+
+    private async Task RefreshJobCoreAsync()
+    {
+        if (_job is JobInfo previous)
+        {
+            SetJob(await CallAsync<JobInfo>("job_get", new { previous.Kind, previous.JobId }), previous.Kind);
+        }
+    }
+
+    private async void OnJobTimer(object? sender, EventArgs args) =>
+        await RunAsync(RefreshJobCoreAsync, clearStatus: false);
+    private async void RefreshJob(object sender, RoutedEventArgs args) =>
+        await RunAsync(RefreshJobCoreAsync);
+
+    private async void CancelJob(object sender, RoutedEventArgs args)
+    {
+        if (_job is { Running: true } job)
+        {
+            await RunAsync(async () => SetJob(await CallAsync<JobInfo>("job_cancel", new { job.Kind, job.JobId }), job.Kind));
+        }
+    }
+
+    private async void RetryJob(object sender, RoutedEventArgs args)
+    {
+        if (_job is { Retryable: true } job)
+        {
+            await RunAsync(async () => SetJob(await CallAsync<JobInfo>("job_retry", new { job.Kind, job.JobId }), job.Kind));
+        }
+    }
+
+    private async void OpenJob(object sender, RoutedEventArgs args)
+    {
+        if (!long.TryParse(JobIdField.Text, out long id) || id <= 0)
+        {
+            ShowStatus("ジョブ番号は正の整数で指定してください。", warning: true);
+            return;
+        }
+        string kind = JobKindPicker.SelectedIndex == 1 ? "scan" : "export";
+        await RunAsync(async () => SetJob(await CallAsync<JobInfo>("job_get", new { kind, job_id = id }), kind));
+    }
+}

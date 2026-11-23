@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <UseAppHost>true</UseAppHost>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\pocs\native-preview\ProcessPrivacy.cs" Link="ProcessPrivacy.cs" />
+    <Compile Remove="tests\**\*.cs" />
+    <EmbeddedResource Include="..\protocol\v1.schema.json" LogicalName="Momentia.Desktop.Protocol.v1.json" />
+    <InternalsVisibleTo Include="Momentia.Desktop.Tests" />
+  </ItemGroup>
+</Project>

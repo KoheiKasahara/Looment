@@ -1,0 +1,202 @@
+using System.Buffers.Binary;
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Windows.Media.Imaging;
+
+namespace Momentia.Desktop;
+
+internal sealed record AssetKey(long MediaId, long RevisionId)
+{
+    internal string Label => $"写真 {MediaId}";
+}
+
+// "day" is a wire field and an invalid date never enters an outbound edit.
+internal sealed record WireDay(int Year, int Month, int Day)
+{
+    internal static WireDay From(DateTime value) => new(value.Year, value.Month, value.Day);
+    internal DateTime ToDateTime() => new(Year, Month, Day);
+    public override string ToString() => $"{Year}/{Month:00}/{Day:00}";
+}
+
+internal sealed record Capture(WireDay Day, int Millis, int? OffsetMinutes)
+{
+    internal string Label =>
+        $"{Day}  {TimeSpan.FromMilliseconds(Millis).ToString(@"hh\:mm", CultureInfo.InvariantCulture)}"
+        + (OffsetMinutes is int offset
+            ? $"  UTC{(offset < 0 ? "−" : "+")}{Math.Abs(offset) / 60:00}:{Math.Abs(offset) % 60:00}"
+            : "  時差不明");
+}
+
+internal sealed record ProjectSettings(
+    string Name, WireDay First, WireDay Last, uint Target, uint? PerMonth, uint PerDay,
+    uint PerEvent, bool GroupBursts, string Output);
+
+internal sealed record ProjectInfo(long Project, long Revision, string Kind, ProjectSettings Settings,
+    bool CanUndo, bool CanRedo)
+{
+    public string Name => Settings.Name;
+    public string Range => $"{Settings.First} — {Settings.Last}";
+}
+
+internal sealed record PlanInfo(long Project, long Revision, string Output, int SlotCount, int NoticeCount,
+    int BlockingNotices, int UnresolvedDates, int Unavailable, int PendingFeatures, int Unfilled,
+    ulong Comparisons, uint MaxComparisonsPerItem, ulong OmittedAnchors, int CappedItems);
+
+internal sealed record ProjectView(ProjectInfo Project, PlanInfo? Plan);
+internal sealed record Hello(string Mode, bool CanExport);
+internal sealed record Page<T>(List<T> Items, long? NextAfter);
+internal sealed record SourcePage(List<SourceRow> Items, string? NextAfter);
+internal sealed record Quality(int Sharpness, int Exposure, int Resolution, int HighFrequency)
+{
+    public string Label => $"鮮明さ {Sharpness / 10}%　露出 {Exposure / 10}%　解像度 {Resolution / 10}%";
+}
+
+internal sealed record ManualProvenance(string? Decision, int? Order, bool CaptureOverridden, bool EventOverridden);
+
+internal sealed record SelectionSlot(
+    int Slot, AssetKey Selected, AssetKey Source, string Reason, ManualProvenance? Manual, Capture? Capture,
+    JsonElement Event, AssetKey? BurstAnchor, Quality Quality)
+{
+    public string Number => (Slot + 1).ToString("00", CultureInfo.InvariantCulture);
+    public string Label => $"{Number}　{Selected.Label}";
+    public string Description => $"{Labels.Reason(Reason)}　{Capture?.Label ?? "撮影日時不明"}";
+}
+
+internal sealed record BurstMember(int Index, AssetKey Asset, AssetKey Source, bool Selected, Quality Quality);
+
+internal sealed record CatalogRow(
+    long MediaId, long? RevisionId, bool Available, bool PendingAnalysis,
+    bool ThumbnailReady, string Format, Capture? Capture, string? Reason)
+{
+    internal AssetKey? Asset => RevisionId is long revision && revision > 0 ? new(MediaId, revision) : null;
+    internal string Status => Available && ThumbnailReady ? "表示可能" : PendingAnalysis ? "解析待ち" : "利用できません";
+}
+
+internal sealed record SourceRow(string SourceId, string Kind, bool Available, string Guidance, ulong Observed,
+    ulong Pending, ulong? Unsupported, ulong? Skipped)
+{
+    public string Label => Labels.Source(Kind);
+    public string Status => $"{(Available ? "利用可能" : "接続待ち")}　{Observed} 件　未取得 {Pending}";
+    public string Counts => $"未対応 {Labels.Count(Unsupported)}　スキップ {Labels.Count(Skipped)}";
+}
+
+internal sealed record CaptureMetadata(
+    string Provenance, Capture? WallTime, string? OffsetStatus,
+    [property: JsonPropertyName("source_mtime_100ns")] ulong? SourceMtime);
+
+internal sealed record SourceEntry(long LocationId, string SourceId, long? MediaId, long? RevisionId,
+    string Format, string Status, string? Reason, CaptureMetadata Capture)
+{
+    public string Label => $"{Labels.Format(Format)}　{Labels.Entry(Status)}";
+    public string Detail => $"{Labels.TimeSource(Capture.Provenance)}　{Capture.WallTime?.Label ?? "日時不明"}"
+        + (Reason is null ? "" : $"　{Labels.Error(Reason)}");
+}
+
+internal sealed record NoticeEntry(int Index, Notice Notice)
+{
+    public string Label => $"{Notice.Target.Label}　{Notice.Label}";
+}
+
+internal sealed record Notice(AssetKey Target, JsonElement Kind, bool BlocksExport)
+{
+    internal string Name => Kind.ValueKind switch
+    {
+        JsonValueKind.String => Kind.GetString() ?? "",
+        JsonValueKind.Object => Kind.EnumerateObject().Select(property => property.Name).FirstOrDefault() ?? "",
+        _ => ""
+    };
+    internal string Label => Labels.Notice(Name);
+}
+
+internal sealed record EncoderInfo(string State, string? Code);
+internal sealed record JobInfo(string Kind, long JobId, string State, ulong Completed, ulong? Total, string? Code)
+{
+    internal bool Running => State is "queued" or "running" or "cancelling";
+    internal bool Retryable => State is "blocked" or "cancelled" or "failed" or "interrupted";
+    internal string Label => $"{(Kind == "scan" ? "索引更新" : "MP4 書き出し")} #{JobId}";
+}
+
+internal sealed record ThumbnailReply(AssetKey Asset, string Mime, int Width, int Height, string Bytes)
+{
+    internal BitmapSource Decode(AssetKey expected)
+    {
+        if (Asset != expected || Mime != "image/png" || Width is < 1 or > 256 || Height is < 1 or > 256 ||
+            Bytes.Length > ((Protocol.ThumbnailBytes + 2) / 3) * 4)
+        {
+            throw new HostFault("thumbnail_invalid");
+        }
+        try
+        {
+            byte[] png = Convert.FromBase64String(Bytes);
+            ReadOnlySpan<byte> signature = [137, 80, 78, 71, 13, 10, 26, 10];
+            if (png.Length < 33 || png.Length > Protocol.ThumbnailBytes || !png.AsSpan().StartsWith(signature) ||
+                !png.AsSpan(12, 4).SequenceEqual("IHDR"u8) ||
+                BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)) != Width ||
+                BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)) != Height)
+            {
+                throw new HostFault("thumbnail_invalid");
+            }
+            using var stream = new MemoryStream(png, writable: false);
+            var decoder = new PngBitmapDecoder(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
+            BitmapSource image = decoder.Frames[0];
+            if (image.PixelWidth != Width || image.PixelHeight != Height)
+            {
+                throw new HostFault("thumbnail_invalid");
+            }
+            image.Freeze();
+            return image;
+        }
+        catch (Exception error) when (error is FormatException or FileFormatException or NotSupportedException or ArgumentException)
+        {
+            throw new HostFault("thumbnail_invalid");
+        }
+    }
+}
+
+internal sealed class PhotoCard(
+    AssetKey? asset, AssetKey? thumbnailKey, string label, string description,
+    bool selected = false, Quality? quality = null) : INotifyPropertyChanged
+{
+    private BitmapSource? _thumbnail;
+    internal AssetKey? Asset { get; } = asset;
+    internal AssetKey? ThumbnailKey { get; } = thumbnailKey;
+    internal Quality? Quality { get; } = quality;
+    internal bool Selected { get; } = selected;
+    public string Label { get; } = label;
+    public string Description { get; } = description;
+    public BitmapSource? Thumbnail
+    {
+        get => _thumbnail;
+        set
+        {
+            if (_thumbnail != value)
+            {
+                _thumbnail = value;
+                Changed();
+            }
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void Changed([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+internal static class Edits
+{
+    internal static object Media(AssetKey asset, string action, object? value) =>
+        new Dictionary<string, object> { ["Media"] = new { @base = asset, change = new Dictionary<string, object?> { [action] = value } } };
+
+    internal static object Clear(AssetKey asset) => new Dictionary<string, object> { ["Media"] = new { @base = asset, change = "Clear" } };
+
+    internal static object[] Replace(SelectionSlot oldSlot, AssetKey replacement) =>
+        [Media(oldSlot.Selected, "Decision", "Exclude"), Media(replacement, "Decision", "Include"),
+            Media(replacement, "Order", oldSlot.Slot)];
+
+    internal static object[] Move(SelectionSlot slot, SelectionSlot other) =>
+        [Media(slot.Selected, "Order", other.Slot), Media(other.Selected, "Order", slot.Slot)];
+}
