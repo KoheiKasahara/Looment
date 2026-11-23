@@ -1,0 +1,31 @@
+<Window x:Class="Momentia.Desktop.LocalPathDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="594" MaxHeight="520" ResizeMode="NoResize" SizeToContent="Height" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner" FontFamily="Yu Gothic UI, Meiryo" FontSize="14" Language="ja-JP"
+        Background="{DynamicResource Canvas}">
+    <Window.Resources>
+        <ResourceDictionary Source="Theme.xaml"/>
+    </Window.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="22">
+            <TextBlock x:Name="Heading" Style="{StaticResource Section}" TextWrapping="Wrap"/>
+            <TextBlock x:Name="DialogGuidance" Style="{StaticResource Body}" TextWrapping="Wrap" Margin="0,5,0,12"/>
+            <StackPanel x:Name="PathFields">
+                <StackPanel x:Name="SuggestionsPanel" Margin="0,0,0,9">
+                    <Label Content="候補フォルダー" Target="{Binding ElementName=SuggestedPaths}"/>
+                    <ComboBox x:Name="SuggestedPaths" AutomationProperties.Name="候補フォルダー"
+                              DisplayMemberPath="Label" SelectionChanged="SuggestionChanged"/>
+                </StackPanel>
+                <Label x:Name="PathLabel" Target="{Binding ElementName=PathText}"/>
+                <TextBox x:Name="PathText" MaxLength="32767" TextChanged="PathChanged"/>
+                <TextBlock x:Name="PathAdvice" Style="{StaticResource Body}" Margin="0,5,0,0"/>
+            </StackPanel>
+            <WrapPanel Margin="0,14,0,0" HorizontalAlignment="Right">
+                <Button x:Name="AcceptPath" Content="この場所を使う" IsDefault="True"
+                        Style="{StaticResource Primary}" Click="Accept"/>
+                <Button x:Name="CancelDialog" Content="キャンセル" IsCancel="True"/>
+            </WrapPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

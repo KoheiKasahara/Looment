@@ -3,7 +3,6 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
-using Microsoft.Win32;
 
 namespace Momentia.Desktop;
 
@@ -18,6 +17,8 @@ public partial class MainWindow
     private bool _loadingJobHistory;
     private JobInfo? _job;
     private EncoderInfo? _encoder;
+    private string? _previousEncoderFolder;
+    private string? _previousExportFolder;
     private (long JobId, string Location)? _chosenExport;
     internal string? EncoderDialogDirectory { private get; init; }
     internal string? ExportDialogDirectory { private get; init; }
@@ -106,19 +107,17 @@ public partial class MainWindow
 
     private async void ConfigureEncoder(object sender, RoutedEventArgs args)
     {
-        OpenFolderDialog dialog = new()
-        {
-            Title = "検証対象の FFmpeg / ffprobe があるフォルダーを選択",
-            InitialDirectory = EncoderDialogDirectory ?? "",
-            Multiselect = false
-        };
         await RunAsync(async () =>
         {
-            if (RunNativeDialog(() => dialog.ShowDialog(this)) != true)
+            string? directory = ChooseLocalPath("エンコーダのフォルダーを選択",
+                "FFmpegとffprobeのあるフォルダーを指定すると、ホストがエンコーダを検証します。",
+                output: false, FolderChoice("今回検証したエンコーダのフォルダー", _previousEncoderFolder),
+                FolderChoice("合成試験のエンコーダフォルダー", EncoderDialogDirectory));
+            if (directory is null)
             {
                 return;
             }
-            _encoder = await CallAsync<EncoderInfo>("encoder_configure", new { directory = dialog.FolderName });
+            _encoder = await CallAsync<EncoderInfo>("encoder_configure", new { directory });
             Hello hello = await CallAsync<Hello>("hello", new { });
             if (hello.Mode != "synthetic_only")
             {
@@ -129,6 +128,7 @@ public partial class MainWindow
             await LoadEncoderAsync();
             if (_encoder?.State == "verified")
             {
+                _previousEncoderFolder = directory;
                 ShowStatus("エンコーダの検証結果を確認しました。");
             }
         });
@@ -146,6 +146,7 @@ public partial class MainWindow
             string? destination = _chooseExportDestination();
             if (destination is null)
             {
+                ShowStatus("書き出し先の選択を取り消しました。");
                 return;
             }
             JobInfo job = await CallAsync<JobInfo>("export_start", new
@@ -160,25 +161,16 @@ public partial class MainWindow
 
     private string? ChooseExportDestination()
     {
-        SaveFileDialog dialog = new()
-        {
-            Title = "書き出す MP4 の保存先を選択",
-            InitialDirectory = ExportDialogDirectory ?? "",
-            AddExtension = true,
-            DefaultExt = ".mp4",
-            Filter = "MP4 動画 (*.mp4)|*.mp4",
-            FileName = "Momentia.mp4",
-            OverwritePrompt = false,
-            CheckPathExists = true,
-            ValidateNames = true,
-            RestoreDirectory = true,
-            DereferenceLinks = false
-        };
-        if (RunNativeDialog(() => dialog.ShowDialog(this)) != true)
+        string? destination = ChooseLocalPath("書き出すMP4の保存先を選択",
+            "候補フォルダーを選んでファイル名を変更するか、MP4のフルパスを入力してください。",
+            output: true, FolderChoice("今回完成したMP4のフォルダー", _previousExportFolder),
+            FolderChoice("合成試験の出力フォルダー", ExportDialogDirectory),
+            FolderChoice("Windowsのビデオフォルダー",
+                Environment.GetFolderPath(Environment.SpecialFolder.MyVideos, Environment.SpecialFolderOption.DoNotVerify)));
+        if (destination is null)
         {
             return null;
         }
-        string destination = dialog.FileName;
         bool knownOneDrive = IsUnderKnownOneDrive(destination, [
             Environment.GetEnvironmentVariable("OneDrive"),
             Environment.GetEnvironmentVariable("OneDriveConsumer"),
@@ -188,8 +180,7 @@ public partial class MainWindow
             ? "OneDrive の設定先に含まれます。保存後に OneDrive が MP4 を転送する場合があります。"
             : "この保存先の同期設定は確認できません。同期フォルダーに保存すると、同期サービスが MP4 を転送する場合があります。";
         string summary = $"{destination}\n\n{OutputVolumeSpace(destination)}\n{sync}";
-        return RunNativeDialog(() => MessageBox.Show(this, summary, "書き出し先の確認", MessageBoxButton.OKCancel,
-            MessageBoxImage.Information, MessageBoxResult.Cancel)) == MessageBoxResult.OK ? destination : null;
+        return ConfirmLocalPath("書き出し先の確認", summary) ? destination : null;
     }
 
     internal static bool IsUnderKnownOneDrive(string destination, IEnumerable<string?> roots)
@@ -249,6 +240,10 @@ public partial class MainWindow
             _chosenExport is { } chosen && chosen.JobId == job.JobId ? chosen.Location : null;
         JobOutputLocation.Text = published ?? "";
         JobOutputPanel.Visibility = published is null ? Visibility.Collapsed : Visibility.Visible;
+        if (published is not null)
+        {
+            _previousExportFolder = Path.GetDirectoryName(published);
+        }
         JobTitle.Text = job.HistoryLabel;
         JobDetail.Text = job.Total is ulong count
             ? $"{job.Completed.ToString("N0", CultureInfo.CurrentCulture)} / {count.ToString("N0", CultureInfo.CurrentCulture)}"

@@ -132,6 +132,17 @@ internal static partial class Program
         Check(!MainWindow.TryOffset("+25:45", out _), "invalid offset rejected");
         Check(MainWindow.IsUnderKnownOneDrive(@"C:\OneDrive\albums\out.mp4", [@"c:\OneDrive\"]), "OneDrive folder");
         Check(!MainWindow.IsUnderKnownOneDrive(@"C:\OneDriveArchive\out.mp4", [null, @"C:\OneDrive"]), "OneDrive sibling");
+        Check(LocalPathInput.TryNormalize("\"C:\\合成場所\\写真\"", output: false, out string? folder) &&
+            folder == @"C:\合成場所\写真", "copy-as-path and Unicode folder");
+        Check(LocalPathInput.TryNormalize(@"Z:\存在しない\作品", output: true, out string? output) &&
+            output == @"Z:\存在しない\作品.mp4", "lexical checking can accept a missing path without probing a drive");
+        Check(!LocalPathInput.TryNormalize(@"\\remote\share\out.mp4", output: true, out _) &&
+            !LocalPathInput.TryNormalize(@"C:relative", output: false, out _) &&
+            !LocalPathInput.TryNormalize(@"C:\folder\..\out.mp4", output: true, out _) &&
+            !LocalPathInput.TryNormalize(@"C:\folder\COM¹.mp4", output: true, out _) &&
+            !LocalPathInput.TryNormalize(@"C:\folder\file.mp4:alternate", output: true, out _) &&
+            !LocalPathInput.TryNormalize("C:\\folder\\file.jpg", output: true, out _) &&
+            !LocalPathInput.TryNormalize("C:\\folder\\name ", output: false, out _), "unsafe and incompatible path syntax");
         Console.WriteLine($"protocol_fixtures={count}");
     }
 

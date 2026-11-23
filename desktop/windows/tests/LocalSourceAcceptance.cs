@@ -123,7 +123,12 @@ internal static partial class Program
                 HostProcess.IsLocalAppDirectory(fixture), "dedicated local generated fixture container");
         }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow { Title = "Momentia 合成保存元試験", SourceDialogDirectory = fixture };
+        var window = new MainWindow
+        {
+            Title = "Momentia 合成保存元試験",
+            ExposeDialogsForTest = true,
+            SourceDialogDirectory = fixture is null ? null : Path.Combine(fixture, "生成した選択元")
+        };
         int status = 1;
         app.Startup += async (_, _) =>
         {
@@ -141,7 +146,9 @@ internal static partial class Program
                 }
                 else
                 {
+                    using var modes = new ModalModeObservation();
                     await CheckSourceDialogsAsync(window, fixture);
+                    modes.CheckUnchanged();
                 }
                 status = 0;
             }

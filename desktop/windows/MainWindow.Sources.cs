@@ -1,11 +1,11 @@
 using System.Windows;
-using Microsoft.Win32;
 
 namespace Momentia.Desktop;
 
 public partial class MainWindow
 {
     private LocalSourcesState? _localSources;
+    private string? _previousLocalSourceFolder;
     internal string? SourceDialogDirectory { private get; init; }
 
     private async Task<LocalSourcesState> LocalSourceStateAsync()
@@ -61,21 +61,20 @@ public partial class MainWindow
             return;
         }
         bool reconnecting = sourceId is not null;
-        var dialog = new OpenFolderDialog
-        {
-            Title = reconnecting ? "再接続する合成フォルダーを選択" : "登録する合成フォルダーを選択",
-            InitialDirectory = SourceDialogDirectory ?? "",
-            Multiselect = false
-        };
         await RunAsync(async () =>
         {
-            if (RunNativeDialog(() => dialog.ShowDialog(this)) != true)
+            string? directory = ChooseLocalPath(
+                reconnecting ? "再接続する合成フォルダーを選択" : "登録する合成フォルダーを選択",
+                "候補を選ぶか、許可された合成フォルダーのパスを入力してください。",
+                output: false, FolderChoice("今回確認した保存元のフォルダー", _previousLocalSourceFolder),
+                FolderChoice("合成試験のフォルダー", SourceDialogDirectory));
+            if (directory is null)
             {
                 ShowStatus("フォルダー選択を取り消しました。");
                 return;
             }
             LocalSourceProposal proposal = await CallAsync<LocalSourceProposal>("local_source_prepare",
-                new { directory = dialog.FolderName, reconnect_source_id = sourceId });
+                new { directory, reconnect_source_id = sourceId });
             string expected = reconnecting ? "reconnect" : "register";
             if (proposal.Intent != expected || !IsSourceUuid(proposal.ConfirmationId) ||
                 proposal.DisplayName.Length is < 1 or > 260 ||
@@ -86,8 +85,7 @@ public partial class MainWindow
             string title = reconnecting ? "合成フォルダーの再接続" : "合成フォルダーの登録";
             string message = $"「{proposal.DisplayName}」を保存元に{(reconnecting ? "再接続" : "登録")}します。\n"
                 + "索引に記録する内容はファイル名、形式、属性です。走査は保存元画面から開始できます。";
-            if (RunNativeDialog(() => MessageBox.Show(this, message, title, MessageBoxButton.OKCancel,
-                    MessageBoxImage.Information, MessageBoxResult.Cancel)) != MessageBoxResult.OK || _closing)
+            if (!ConfirmLocalPath(title, message) || _closing)
             {
                 ShowStatus("保存元の操作を取り消しました。");
                 return;
@@ -104,6 +102,7 @@ public partial class MainWindow
             {
                 throw new HostFault("protocol_error");
             }
+            _previousLocalSourceFolder = directory;
             ShowStatus(reconnecting ? "保存元を再接続しました。メタデータを走査できます。"
                 : "保存元を登録しました。メタデータを走査できます。");
         });

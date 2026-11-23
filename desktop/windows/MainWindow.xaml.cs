@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private bool _canExport;
     private long? _projectsNext;
     private readonly HashSet<long> _knownEdited = [];
+    internal bool ExposeDialogsForTest { private get; init; }
 
     internal MainWindow(IHostSession? testHost = null, Func<string?>? chooseExportDestination = null)
     {
@@ -110,7 +111,7 @@ public partial class MainWindow : Window
         return _host.CallAsync<T>(operation, arguments, cancellation);
     }
 
-    private static T RunNativeDialog<T>(Func<T> show)
+    private static T RunCheckedDialog<T>(Func<T> show)
     {
         if (!ProcessPrivacy.TryRunNativeDialog("Momentia.Desktop.exe", show, out T result))
         {
@@ -118,6 +119,38 @@ public partial class MainWindow : Window
         }
         return result;
     }
+
+    private string? ChooseLocalPath(string title, string guidance, bool output, params KnownFolderChoice?[] choices)
+    {
+        var dialog = CreateLocalPathDialog(title, guidance, output, choices.OfType<KnownFolderChoice>().ToArray());
+        return RunCheckedDialog(dialog.ShowDialog) == true ? dialog.ChosenPath : null;
+    }
+
+    private bool ConfirmLocalPath(string title, string message)
+    {
+        var dialog = CreateLocalPathDialog(title, message, output: false, choices: null);
+        return RunCheckedDialog(dialog.ShowDialog) == true;
+    }
+
+    private LocalPathDialog CreateLocalPathDialog(string title, string guidance, bool output,
+        IReadOnlyList<KnownFolderChoice>? choices)
+    {
+        var dialog = new LocalPathDialog(title, guidance, output, choices);
+        if (ExposeDialogsForTest)
+        {
+            // Give the isolated input tool a distinct window target.
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            dialog.ShowInTaskbar = true;
+        }
+        else
+        {
+            dialog.Owner = this;
+        }
+        return dialog;
+    }
+
+    private static KnownFolderChoice? FolderChoice(string label, string? directory) =>
+        string.IsNullOrEmpty(directory) ? null : new KnownFolderChoice(label, directory);
 
     private async Task RunAsync(Func<Task> action, bool clearStatus = true)
     {
