@@ -178,22 +178,27 @@ internal static partial class Program
                 ref int changed = ref (modal ? ref _modalChanged : ref _outsideChanged);
                 if (Interlocked.Increment(ref changed) == 1)
                 {
-                    Console.WriteLine($"mode_change_modal={modal} phase={Volatile.Read(ref _phase)} expected=0x{_baseline:x} actual=0x{actual:x}");
+                    Console.WriteLine($"mode_change_modal={modal} phase={Volatile.Read(ref _phase)}");
                 }
             }
         }, null, 10, 10);
 
-        internal void CheckModal()
-        {
-            int samples = Volatile.Read(ref _modalSamples);
-            Console.WriteLine($"managed_modal_mode=0x{_baseline:x} samples={samples} final=0x{GetErrorMode():x} "
-                + $"modal_change_samples={Volatile.Read(ref _modalChanged)} outside_change_samples={Volatile.Read(ref _outsideChanged)}");
-            Check((_baseline & 3) == 3 && GetErrorMode() == _baseline &&
-                Volatile.Read(ref _modalChanged) == 0 && samples >= 10, "process error mode during in-window modal operations");
-        }
+        private bool Preserved => (_baseline & 3) == 3 && GetErrorMode() == _baseline;
+        private int Samples => Volatile.Read(ref _modalSamples);
+        private int ModalChanges => Volatile.Read(ref _modalChanged);
+        private int OutsideChanges => Volatile.Read(ref _outsideChanged);
+
+        internal void CheckModal() =>
+            Check(Preserved && ModalChanges == 0 && OutsideChanges == 0 && Samples >= 10,
+                "process error mode throughout the managed modal acceptance flow");
 
         internal void MarkModal(bool active) => Volatile.Write(ref _modal, active ? 1 : 0);
         internal void SetPhase(string phase) => Volatile.Write(ref _phase, phase);
-        public void Dispose() => _sampler.Dispose();
+        public void Dispose()
+        {
+            _sampler.Dispose();
+            Console.WriteLine($"managed_mode_preserved={Preserved} samples={Samples} " +
+                $"modal_change_samples={ModalChanges} outside_change_samples={OutsideChanges}");
+        }
     }
 }

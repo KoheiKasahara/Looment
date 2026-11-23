@@ -29,6 +29,11 @@ internal static partial class Program
             CheckContract(fixtures);
             CheckNativeDialogPolicy();
             CheckFramesAsync().GetAwaiter().GetResult();
+            if (args.SequenceEqual(["--host-launch-policy"]))
+            {
+                CheckHostLaunchPolicyAsync().GetAwaiter().GetResult();
+                return 0;
+            }
             if (args.SequenceEqual(["--host"]))
             {
                 CheckRealHostAsync(null).GetAwaiter().GetResult();

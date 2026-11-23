@@ -17,12 +17,15 @@ internal static class ProcessPrivacy
 
     internal static bool TryApply(string executableName, bool requireInherited, bool testRejectRemoteDestination)
     {
-        uint inherited = GetErrorMode();
-        SetErrorMode(inherited | RequiredErrorMode);
-        bool errorModeApplied = (GetErrorMode() & RequiredErrorMode) == RequiredErrorMode;
-        bool inheritanceVerified = !requireInherited || (inherited & RequiredErrorMode) == RequiredErrorMode;
-        return errorModeApplied && inheritanceVerified && ValidateDumpDestination(executableName, testRejectRemoteDestination);
+        if (!requireInherited)
+        {
+            SetErrorMode(GetErrorMode() | RequiredErrorMode);
+        }
+        return HasRequiredErrorMode() && ValidateDumpDestination(executableName, testRejectRemoteDestination) &&
+            HasRequiredErrorMode();
     }
+
+    internal static bool HasRequiredErrorMode() => (GetErrorMode() & RequiredErrorMode) == RequiredErrorMode;
 
     internal static bool TryRunNativeDialog<T>(string executableName, Func<T> show, out T result,
         bool testRejectRemoteDestination = false)
@@ -58,16 +61,18 @@ internal static class ProcessPrivacy
     internal static bool CheckPreservedErrorMode(string executableName, uint preserved)
     {
         uint expected = preserved | RequiredErrorMode;
-        return ValidateDumpDestination(executableName, testRejectRemoteDestination: false) &&
+        return (GetErrorMode() & expected) == expected && ValidateDumpDestination(executableName) &&
             (GetErrorMode() & expected) == expected;
     }
 
-    private static bool ValidateDumpDestination(string executableName, bool testRejectRemoteDestination)
+    internal static string? ReadOrdinaryKnownFolder(Environment.SpecialFolder folder) =>
+        OrdinaryAbsolute(Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify));
+
+    internal static bool ValidateDumpDestination(string executableName, bool testRejectRemoteDestination = false)
     {
         try
         {
-            string? localProfile = OrdinaryAbsolute(Environment.GetFolderPath(
-                Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify));
+            string? localProfile = ReadOrdinaryKnownFolder(Environment.SpecialFolder.LocalApplicationData);
             if (localProfile is null)
             {
                 return false;
@@ -126,8 +131,7 @@ internal static class ProcessPrivacy
                 {
                     continue;
                 }
-                string? known = name == "LOCALAPPDATA" ? localProfile : OrdinaryAbsolute(Environment.GetFolderPath(
-                    Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify));
+                string? known = name == "LOCALAPPDATA" ? localProfile : ReadOrdinaryKnownFolder(Environment.SpecialFolder.UserProfile);
                 string? supplied = OrdinaryAbsolute(Environment.GetEnvironmentVariable(name) ?? "");
                 string rest = raw[token.Length..];
                 if (known is null || !string.Equals(known, supplied, StringComparison.OrdinalIgnoreCase) ||

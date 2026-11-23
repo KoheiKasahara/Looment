@@ -188,7 +188,8 @@ internal static partial class Program
             {
                 HostProcess unexpected = HostProcess.Launch();
                 unexpected.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            }, "privacy_policy");
+            }, "host_restart_required");
+            Check(GetErrorMode() == (mode & ~2u), "rejected launch does not restore missing mode bits");
         }
         finally
         {
@@ -235,40 +236,28 @@ internal static partial class Program
         Check(Path.GetDirectoryName(oldPath) == fixture && Path.GetDirectoryName(newPath) == fixture &&
             HostProcess.IsLocalAppDirectory(oldPath) && !Directory.Exists(newPath) && !File.Exists(newPath),
             "rename stays within the verified fixture container");
-        Console.WriteLine($"fixture_move_before_mode=0x{GetErrorMode():x}");
         modes.SetPhase("fixture-move");
         Directory.Move(oldPath, newPath);
-        Console.WriteLine($"fixture_move_after_mode=0x{GetErrorMode():x}");
         modes.SetPhase("offline-scan");
         await ScanSourceAndReturnAsync(window, "確認待ち");
         await UntilAsync(() => sources.SelectedItem is SourceRow { Available: false, Observed: 72 } offline &&
             offline.SourceId == enrolled.SourceId);
 
-        Console.WriteLine($"before_reconnect_mode=0x{GetErrorMode():x}");
         modes.SetPhase("host-reconnect");
         var reconnect = Element<Button>(window, "Reconnect");
-        int denied = 0;
         bool Reconnected() => rebind.IsEnabled && sources.SelectedItem is SourceRow
         {
             MetadataOnly: true, Available: false
         } row && row.SourceId == enrolled.SourceId;
-        for (int attempt = 0; attempt < 3 && (attempt == 0 || !Reconnected()); attempt++)
+        bool RestartRequired() => statusBar.IsVisible && status.Text == Labels.Error("host_restart_required");
+        Click(window, "Reconnect");
+        await UntilAsync(() => Reconnected() || RestartRequired());
+        if (RestartRequired())
         {
-            if (attempt > 0)
-            {
-                await Task.Delay(700);
-                Console.WriteLine("source_host_reconnect_user_retry=true");
-            }
-            Click(window, "Reconnect");
-            await UntilAsync(() => reconnect.IsEnabled && (Reconnected() ||
-                (statusBar.IsVisible && status.Text == Labels.Error("privacy_policy"))));
-            if (!Reconnected())
-            {
-                denied++;
-            }
+            Check(!reconnect.IsEnabled && !rebind.IsEnabled, "restart guidance disables further reconnect attempts");
+            throw new InvalidOperationException("source_host_reconnect=restart_required");
         }
-        Console.WriteLine($"source_host_reconnect_denied={denied} source_host_reconnect_succeeded={Reconnected()}");
-        Check(Reconnected(), "explicit host reconnect with the unchanged policy");
+        Console.WriteLine("source_host_reconnect=connected");
         CheckReachable(window, "ReconnectLocalSourceButton");
         modes.SetPhase("enrollment-rebind");
         await Step("Space 移動後の合成フォルダーを選び再接続を確定", rebind, () =>

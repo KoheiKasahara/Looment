@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private bool _ready;
     private bool _busy;
     private bool _closing;
+    private bool _restartRequired;
     private bool _refreshAfterAction;
     private bool _canExport;
     private long? _projectsNext;
@@ -128,7 +129,7 @@ public partial class MainWindow : Window
         uint before = ProcessPrivacy.ReadErrorMode();
         if (!ProcessPrivacy.CheckPreservedErrorMode(executable, before))
         {
-            throw new HostFault("privacy_policy");
+            throw new HostFault(ProcessPrivacy.HasRequiredErrorMode() ? "privacy_policy" : "host_restart_required");
         }
 
         IInputElement? previous = Keyboard.FocusedElement;
@@ -141,7 +142,7 @@ public partial class MainWindow : Window
             bool accepted = await dialog.Completion;
             if (!ProcessPrivacy.CheckPreservedErrorMode(executable, before))
             {
-                throw new HostFault("privacy_policy");
+                throw new HostFault(ProcessPrivacy.HasRequiredErrorMode() ? "privacy_policy" : "host_restart_required");
             }
             return accepted && !_closing;
         }
@@ -169,7 +170,7 @@ public partial class MainWindow : Window
 
     private async Task RunAsync(Func<Task> action, bool clearStatus = true)
     {
-        if (_busy || _closing)
+        if (_busy || _closing || _restartRequired)
         {
             return;
         }
@@ -190,7 +191,11 @@ public partial class MainWindow : Window
             {
                 await ReloadAfterConflictAsync(_view.Project.Project);
             }
-            if (fault.Code is "host_missing" or "host_disconnected" or "host_timeout" or "protocol_error")
+            if (fault.Code == "host_restart_required")
+            {
+                _restartRequired = true;
+            }
+            if (fault.Code is "host_restart_required" or "host_missing" or "host_disconnected" or "host_timeout" or "protocol_error")
             {
                 await DisconnectAsync();
             }
@@ -323,7 +328,7 @@ public partial class MainWindow : Window
         bool editable = project && CurrentPhoto()?.Asset is not null;
         DemoButton.IsEnabled = active;
         RefreshHomeButton.IsEnabled = RefreshSourcesButton.IsEnabled = active;
-        Reconnect.IsEnabled = !_busy;
+        Reconnect.IsEnabled = !_busy && !_restartRequired;
         OpenProjectButton.IsEnabled = active && ProjectsList.SelectedItem is ProjectInfo;
         NextProjectsButton.IsEnabled = active && _projectsNext is not null;
         SaveSettingsButton.IsEnabled = SaveAndPlanButton.IsEnabled = SelectAgainButton.IsEnabled = project;

@@ -27,12 +27,15 @@ internal sealed class HostProcess : IHostSession
         _drainErrors = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
     }
 
-    internal static HostProcess Launch()
+    internal static HostProcess Launch() => Launch(Process.Start);
+
+    internal static HostProcess Launch(Func<ProcessStartInfo, Process?> start, Action? beforeFinalModeCheck = null)
     {
         string directory = AppContext.BaseDirectory;
         string path = Path.Combine(directory, Executable);
         try
         {
+            RequireInheritedDiagnostics();
             if (!IsLocalAppDirectory(directory))
             {
                 throw new HostFault("privacy_policy");
@@ -42,7 +45,7 @@ internal sealed class HostProcess : IHostSession
                 throw new HostFault("host_missing");
             }
             if (IsRedirected(File.GetAttributes(path)) ||
-                !ProcessPrivacy.TryApply(Executable, requireInherited: true, testRejectRemoteDestination: false))
+                !ProcessPrivacy.ValidateDumpDestination(Executable))
             {
                 throw new HostFault("privacy_policy");
             }
@@ -56,7 +59,9 @@ internal sealed class HostProcess : IHostSession
                 WorkingDirectory = directory
             };
             SetLocalEnvironment(settings);
-            return new HostProcess(Process.Start(settings) ?? throw new HostFault("host_unavailable"));
+            beforeFinalModeCheck?.Invoke();
+            RequireInheritedDiagnostics();
+            return new HostProcess(start(settings) ?? throw new HostFault("host_unavailable"));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception or ArgumentException)
         {
@@ -64,10 +69,19 @@ internal sealed class HostProcess : IHostSession
         }
     }
 
+    private static void RequireInheritedDiagnostics()
+    {
+        if (!ProcessPrivacy.HasRequiredErrorMode())
+        {
+            throw new HostFault("host_restart_required");
+        }
+    }
+
     private static void SetLocalEnvironment(ProcessStartInfo settings)
     {
-        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrEmpty(local) || !IsLocalAppDirectory(local))
+        string? local = ProcessPrivacy.ReadOrdinaryKnownFolder(Environment.SpecialFolder.LocalApplicationData);
+        string? profile = ProcessPrivacy.ReadOrdinaryKnownFolder(Environment.SpecialFolder.UserProfile);
+        if (local is null || profile is null || !IsLocalAppDirectory(local) || !IsLocalAppDirectory(profile))
         {
             throw new HostFault("privacy_policy");
         }
@@ -86,8 +100,7 @@ internal sealed class HostProcess : IHostSession
         environment["SystemDrive"] = Path.GetPathRoot(windows)?.TrimEnd('\\') ?? throw new HostFault("privacy_policy");
         environment["PATH"] = system;
         environment["LOCALAPPDATA"] = local;
-        environment["USERPROFILE"] = Environment.GetFolderPath(
-            Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify);
+        environment["USERPROFILE"] = profile;
         foreach (string name in ProcessPrivacy.SynchronizationRoots)
         {
             if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } synchronized)
@@ -106,9 +119,15 @@ internal sealed class HostProcess : IHostSession
         {
             return false;
         }
+        var ancestors = new Stack<DirectoryInfo>();
         for (DirectoryInfo? current = new(directory); current is not null; current = current.Parent)
         {
-            if (IsRedirected(current.Attributes))
+            ancestors.Push(current);
+        }
+        foreach (DirectoryInfo current in ancestors)
+        {
+            FileAttributes attributes = current.Attributes;
+            if ((attributes & FileAttributes.Directory) == 0 || IsRedirected(attributes))
             {
                 return false;
             }
