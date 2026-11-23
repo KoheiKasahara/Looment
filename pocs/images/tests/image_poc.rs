@@ -726,3 +726,31 @@ fn process_memory() -> (usize, usize) {
 fn process_memory() -> (usize, usize) {
     (0, 0)
 }
+
+#[test]
+fn verifies_source_hash_and_keeps_budget_for_the_fitted_frame() {
+    use momentia_image_poc::decode_verified;
+    use sha2::{Digest, Sha256};
+
+    let scratch = Scratch::new();
+    let bytes = with_png_chunk(small_png(), b"eXIf", &exif(6, None, None));
+    let source = scratch.write("verified.png", &bytes);
+    let budget = WorkerBudget::default();
+    assert_eq!(
+        decode_verified(&source, [0; 32], &budget).err(),
+        Some(Skip::SourceChanged)
+    );
+    assert_eq!(budget.reserved_bytes(), 0);
+
+    let verified = decode_verified(&source, Sha256::digest(bytes).into(), &budget).unwrap();
+    let fitted = verified.into_letterbox((1920, 1080)).unwrap();
+    assert!(budget.reserved_bytes() > 32 * momentia_image_poc::MIB);
+    let pixels = fitted.as_rgb8();
+    assert_eq!(pixels.len(), 1920 * 1080 * 3);
+    let value_at = |x: usize, y: usize| pixels[(y * 1920 + x) * 3];
+    assert_eq!(value_at(0, 0), 0);
+    assert_eq!(value_at(600, 0), 44);
+    assert_eq!(value_at(1319, 1079), 33);
+    drop(fitted);
+    assert_eq!(budget.reserved_bytes(), 0);
+}
