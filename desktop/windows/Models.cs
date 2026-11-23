@@ -55,7 +55,8 @@ internal sealed record Quality(int Sharpness, int Exposure, int Resolution, int 
     public string Label => $"鮮明さ {Sharpness / 10}%　露出 {Exposure / 10}%　解像度 {Resolution / 10}%";
 }
 
-internal sealed record ManualProvenance(string? Decision, int? Order, bool CaptureOverridden, bool EventOverridden);
+internal sealed record ManualProvenance(
+    string? Decision, int? Order, bool CaptureOverridden, bool EventOverridden, bool BurstSeparated = false);
 
 internal sealed record SelectionSlot(
     int Slot, AssetKey Selected, AssetKey Source, string Reason, ManualProvenance? Manual, Capture? Capture,
@@ -70,7 +71,8 @@ internal sealed record BurstMember(int Index, AssetKey Asset, AssetKey Source, b
 
 internal sealed record CatalogRow(
     long MediaId, long? RevisionId, bool Available, bool PendingAnalysis,
-    bool ThumbnailReady, string Format, Capture? Capture, string? Reason)
+    bool ThumbnailReady, string Format, Capture? Capture, string? Reason,
+    bool? Selected = null, int? Slot = null)
 {
     internal AssetKey? Asset => RevisionId is long revision && revision > 0 ? new(MediaId, revision) : null;
     internal string Status => Available && ThumbnailReady ? "表示可能" : PendingAnalysis ? "解析待ち" : "利用できません";
@@ -159,13 +161,14 @@ internal sealed record ThumbnailReply(AssetKey Asset, string Mime, int Width, in
 
 internal sealed class PhotoCard(
     AssetKey? asset, AssetKey? thumbnailKey, string label, string description,
-    bool selected = false, Quality? quality = null) : INotifyPropertyChanged
+    bool selected = false, Quality? quality = null, int? selectionSlot = null) : INotifyPropertyChanged
 {
     private BitmapSource? _thumbnail;
     internal AssetKey? Asset { get; } = asset;
     internal AssetKey? ThumbnailKey { get; } = thumbnailKey;
     internal Quality? Quality { get; } = quality;
     internal bool Selected { get; } = selected;
+    internal int? SelectionSlot { get; } = selectionSlot;
     public string Label { get; } = label;
     public string Description { get; } = description;
     public BitmapSource? Thumbnail
@@ -192,6 +195,9 @@ internal static class Edits
         new Dictionary<string, object> { ["Media"] = new { @base = asset, change = new Dictionary<string, object?> { [action] = value } } };
 
     internal static object Clear(AssetKey asset) => new Dictionary<string, object> { ["Media"] = new { @base = asset, change = "Clear" } };
+
+    internal static object SplitBurst(AssetKey anchor, AssetKey member) =>
+        new Dictionary<string, object> { ["SplitBurst"] = new { anchor, member } };
 
     internal static object[] Replace(SelectionSlot oldSlot, AssetKey replacement) =>
         [Media(oldSlot.Selected, "Decision", "Exclude"), Media(replacement, "Decision", "Include"),

@@ -271,12 +271,17 @@ public partial class MainWindow : Window
             (_knownEdited.Contains(editKey.MediaId) || _slots.Any(slot => slot.Selected == editKey && slot.Manual is not null));
         SaveCorrectionButton.IsEnabled = editable;
         SaveEventButton.IsEnabled = editable;
+        CatalogFilter.IsEnabled = project && _view!.Plan is not null;
+        PrevCatalogButton.IsEnabled = active && _catalogBack.Count > 0;
         NextCatalogButton.IsEnabled = active && _catalogNext is not null;
+        NoticeUseSlotCountButton.IsEnabled = TimelineUseSlotCountButton.IsEnabled = project;
         NextBurstButton.IsEnabled = active && _burstNext is not null;
         NextNoticesButton.IsEnabled = project && _noticesNext is not null;
         ClearNoticeButton.IsEnabled = project && NoticesList.SelectedItem is NoticeEntry { Notice.BlocksExport: true };
         SwapButton.IsEnabled = project && BurstSlotPicker.SelectedItem is SelectionSlot &&
             BurstList.SelectedItem is PhotoCard { Selected: false, Asset: not null };
+        SplitBurstButton.IsEnabled = project && _burstCanSplit && BurstSlotPicker.SelectedItem is SelectionSlot { BurstAnchor: not null } &&
+            BurstList.SelectedItem is PhotoCard { Asset: not null };
         var selectedSlot = CurrentSlot();
         EarlierButton.IsEnabled = project && selectedSlot is { Slot: > 0 };
         LaterButton.IsEnabled = project && selectedSlot is not null && selectedSlot.Slot + 1 < _view?.Plan?.SlotCount;
@@ -359,6 +364,10 @@ public partial class MainWindow : Window
         if (_view?.Project.Project != view.Project.Project)
         {
             _knownEdited.Clear();
+            CatalogFilter.SelectedIndex = 0;
+            CatalogList.ItemsSource = null;
+            _catalogBack.Clear();
+            _catalogNext = _catalogAfter = null;
         }
         _view = view;
         _slots = [];
@@ -367,6 +376,7 @@ public partial class MainWindow : Window
         NoticesList.ItemsSource = null;
         _slotBack.Clear();
         _slotsNext = _noticesNext = _burstNext = null;
+        _burstCanSplit = false;
         ResetImages();
         if (fillSettings)
         {
