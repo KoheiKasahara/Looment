@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 
-use crate::store::{Heads, append_version, mutate, read_version};
+use crate::store::{Heads, append_version, can_split_burst, mutate, read_version};
 use crate::{
-    ActiveEdits, ActiveMediaEdit, CatalogSnapshot, ContentEvidence, Decision, Edit, Error,
-    MediaEdit, ProjectId, ProjectState, Revision, RevisionKind,
+    ActiveEdits, ActiveMediaEdit, AssetKey, CatalogItem, CatalogSnapshot, ContentEvidence,
+    Decision, Edit, Error, MediaEdit, ProjectId, ProjectState, Revision, RevisionKind,
 };
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -32,32 +32,15 @@ impl EditState {
                 }
             }
             Edit::Media { base, change } => {
-                if let Some(current) = self.media.get(&base.media_id)
-                    && current.base != base
-                {
-                    return Err(Error::StaleEdit { base: current.base });
-                }
                 if change == MediaEdit::Clear {
-                    self.media
-                        .remove(&base.media_id)
-                        .ok_or(Error::InvalidEdit)?;
+                    let current = self.media.get(&base.media_id).ok_or(Error::InvalidEdit)?;
+                    if current.base != base {
+                        return Err(Error::StaleEdit { base: current.base });
+                    }
+                    self.media.remove(&base.media_id);
                     return Ok(());
                 }
-                let current = self
-                    .media
-                    .entry(base.media_id)
-                    .or_insert_with(|| ActiveMediaEdit {
-                        base,
-                        evidence: record.evidence,
-                        decision: None,
-                        order: None,
-                        capture: None,
-                        event: None,
-                    });
-                if current.evidence.is_some() && current.evidence != record.evidence {
-                    return Err(Error::StaleEdit { base });
-                }
-                current.evidence = record.evidence;
+                let current = self.media_entry(base, record.evidence)?;
                 match change {
                     MediaEdit::Decision(decision) => current.decision = decision,
                     MediaEdit::Order(position) => current.order = position,
@@ -69,12 +52,40 @@ impl EditState {
                     && current.order.is_none()
                     && current.capture.is_none()
                     && current.event.is_none()
+                    && !current.burst_separated
                 {
                     self.media.remove(&base.media_id);
                 }
             }
+            Edit::SplitBurst { member, .. } => {
+                self.media_entry(member, record.evidence)?.burst_separated = true;
+            }
         }
         Ok(())
+    }
+
+    fn media_entry(
+        &mut self,
+        base: AssetKey,
+        evidence: Option<ContentEvidence>,
+    ) -> Result<&mut ActiveMediaEdit, Error> {
+        let current = self.media.entry(base.media_id).or_insert(ActiveMediaEdit {
+            base,
+            evidence,
+            decision: None,
+            order: None,
+            capture: None,
+            event: None,
+            burst_separated: false,
+        });
+        if current.base != base {
+            return Err(Error::StaleEdit { base: current.base });
+        }
+        if current.evidence.is_some() && current.evidence != evidence {
+            return Err(Error::StaleEdit { base });
+        }
+        current.evidence = evidence;
+        Ok(current)
     }
 
     fn visible(self) -> ActiveEdits {
@@ -99,7 +110,7 @@ pub fn apply_edits(
         let mut active = replay(tx, project, version.heads.edit)?;
         let mut operations = Vec::with_capacity(changes.len());
         for &edit in changes {
-            let evidence = validate(edit, &active, snapshot)?;
+            let evidence = validate(tx, project, expected, edit, &active, snapshot)?;
             let operation = RecordedEdit { edit, evidence };
             active.apply(operation)?;
             operations.push(operation);
@@ -129,6 +140,9 @@ pub fn apply_edits(
 }
 
 fn validate(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    revision: Revision,
     edit: Edit,
     active: &EditState,
     snapshot: &CatalogSnapshot,
@@ -154,12 +168,7 @@ fn validate(
             Ok(current.evidence)
         }
         Edit::Media { base, change } => {
-            let item = snapshot
-                .get(base.media_id)
-                .ok_or(Error::MissingAsset(base))?;
-            if item.key != base {
-                return Err(Error::AssetChanged { current: item.key });
-            }
+            let item = current_asset(snapshot, base)?;
             if matches!(change, MediaEdit::Capture(Some(capture)) if capture.as_civil().is_none()) {
                 return Err(Error::InvalidEdit);
             }
@@ -173,7 +182,26 @@ fn validate(
             }
             Ok(item.content)
         }
+        Edit::SplitBurst { anchor, member } => {
+            current_asset(snapshot, anchor)?;
+            let item = current_asset(snapshot, member)?;
+            if !item.available
+                || item.content.is_none()
+                || !can_split_burst(tx, project, revision, anchor, member)?
+            {
+                return Err(Error::InvalidBurstSplit);
+            }
+            Ok(item.content)
+        }
     }
+}
+
+fn current_asset(snapshot: &CatalogSnapshot, key: AssetKey) -> Result<&CatalogItem, Error> {
+    let item = snapshot.get(key.media_id).ok_or(Error::MissingAsset(key))?;
+    if item.key != key {
+        return Err(Error::AssetChanged { current: item.key });
+    }
+    Ok(item)
 }
 
 pub fn edits_at(

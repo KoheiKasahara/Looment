@@ -29,6 +29,8 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 
 更新は `project_id` と `expected_revision` を要求する。再選別前の更新応答に `plan:null` があり得る。書き出しは現在版の保存済み計画に対する明示操作であり、要確認が残る場合は `selection_plan_needs_review` を返す。ジョブのキーは `kind` と `job_id`。進捗の母数が未確定なら `total:null`、リトライは実際に使うジョブキーを返す。
 
+連写分割は `apply_edits` の `{"SplitBurst":{"anchor":AssetKey,"member":AssetKey}}` を使う。期待版は連写一覧を読み出した現行の保存済み選別版とする。指定素材はその連写に属し、グループには2枚以上が必要。再選別後、指定素材を独立した連写単位として扱い、撮影日時・イベント・各枠制限は維持する。採用枠に現れた場合は `manual.burst_separated:true`。Undo/Redoは通常の編集履歴を使う。
+
 v1の `mode` は `synthetic_only`。ホストが合成素材の範囲を強制し、任意の写真パス、URL、shell、任意SQLを受け付けない。要求に含めるパスは利用者が明示選択したエンコーダのディレクトリ／MP4出力パスだけ。ホストが実体の確認と配布・上書きの条件を検証し、保存元のパスはUIへ返さない。
 
 ```powershell

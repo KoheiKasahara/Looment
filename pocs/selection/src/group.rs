@@ -125,6 +125,7 @@ pub(crate) struct TimedCandidate<'a> {
     pub candidate: &'a Candidate,
     pub time: CivilTime,
     pub event: Option<i64>,
+    pub separate_burst: bool,
 }
 
 pub(crate) fn validate(
@@ -161,6 +162,7 @@ pub fn group(candidates: &[Candidate], settings: &Settings) -> Result<Grouping, 
                     candidate,
                     time,
                     event: None,
+                    separate_burst: false,
                 })
         })
         .collect();
@@ -247,8 +249,11 @@ fn group_event(
 
         let texture = entry.candidate.features.texture.usable();
         result.stats.low_texture_items += usize::from(!texture);
-        let allow_match = texture && settings.similarity != Similarity::Disabled;
-        let decision = if allow_match {
+        let allow_match =
+            texture && settings.similarity != Similarity::Disabled && !entry.separate_burst;
+        let decision = if entry.separate_burst {
+            Ok(None)
+        } else if allow_match {
             best_match(
                 entries,
                 &states,

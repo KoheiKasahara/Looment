@@ -455,6 +455,27 @@ pub fn burst_members_page(
     Ok(result)
 }
 
+pub(crate) fn can_split_burst(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    revision: Revision,
+    anchor: AssetKey,
+    member: AssetKey,
+) -> Result<bool, Error> {
+    Ok(tx.query_row(
+        "SELECT
+          EXISTS(SELECT 1 FROM project_burst_members
+            WHERE project_id=?1 AND revision=?2 AND anchor_media=?3 AND anchor_revision=?4 AND position>0)
+          AND EXISTS(SELECT 1 FROM project_burst_members
+            WHERE project_id=?1 AND revision=?2 AND anchor_media=?3 AND anchor_revision=?4
+            AND json_extract(CAST(member AS TEXT),'$.asset.media_id')=?5
+            AND json_extract(CAST(member AS TEXT),'$.asset.revision_id')=?6)",
+        params![project.0, revision.0, anchor.media_id, anchor.revision_id,
+            member.media_id, member.revision_id],
+        |row| row.get(0),
+    )?)
+}
+
 pub fn manifest_seed(
     tx: &Transaction<'_>,
     project: ProjectId,

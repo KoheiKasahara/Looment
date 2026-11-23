@@ -411,7 +411,8 @@
         "decision": {"anyOf":[{"enum":["Include","Pin","Exclude"]},{"type":"null"}]},
         "order": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
         "capture_overridden": {"type":"boolean"},
-        "event_overridden": {"type":"boolean"}
+        "event_overridden": {"type":"boolean"},
+        "burst_separated": {"type":"boolean"}
       },
       "required": ["decision","order","capture_overridden","event_overridden"],
       "additionalProperties": false
@@ -576,6 +577,19 @@
             }
           },
           "required": ["ExcludeContent"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "SplitBurst": {
+              "type": "object",
+              "properties": {"anchor":{"$ref":"#/$defs/AssetKey"},"member":{"$ref":"#/$defs/AssetKey"}},
+              "required": ["anchor","member"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["SplitBurst"],
           "additionalProperties": false
         }
       ]

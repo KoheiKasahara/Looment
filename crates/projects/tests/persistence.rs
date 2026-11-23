@@ -369,6 +369,7 @@ fn time_distribution_reselection_and_manifest_keep_manual_order() {
             order: Some(0),
             capture_overridden: false,
             event_overridden: true,
+            burst_separated: false,
         })
     );
     assert!(manifest.assets[1..].iter().all(|asset| {
@@ -862,4 +863,56 @@ fn two_writers_with_same_base_yield_one_success_and_one_stale_revision() {
     )));
     let winner = transact(&mut db, |tx| current_project(tx, initial.project)).unwrap();
     assert_eq!(winner.revision, Revision(2));
+}
+
+#[test]
+fn split_of_a_replaced_member_becomes_a_blocking_review() {
+    let (_scratch, mut db) = fixture_database();
+    let project = with_project(&mut db, settings(2));
+    let anchor = item(1, 1, Some(capture(1, 3, 1000)));
+    let member = item(2, 1, Some(capture(1, 3, 2000)));
+    let snapshot = CatalogSnapshot::new([anchor.clone(), member.clone()]).unwrap();
+    let grouped = transact(&mut db, |tx| {
+        regenerate(tx, project.project, project.revision, &snapshot)
+    })
+    .unwrap();
+    let edited = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            project.project,
+            grouped.revision,
+            &[Edit::SplitBurst {
+                anchor: anchor.key,
+                member: member.key,
+            }],
+            &snapshot,
+        )
+    })
+    .unwrap();
+    let old = member.key;
+    let mut replaced = member;
+    replaced.key.revision_id += 1;
+    let refreshed = CatalogSnapshot::new([anchor, replaced]).unwrap();
+    let plan = transact(&mut db, |tx| {
+        regenerate(tx, project.project, edited.revision, &refreshed)
+    })
+    .unwrap();
+    let notifications = transact(&mut db, |tx| {
+        review_page(tx, project.project, plan.revision, None, 4)
+    })
+    .unwrap();
+    assert!(notifications.iter().any(|row| row.notice
+        == PlanNotice {
+            target: old,
+            kind: NoticeKind::StaleRevision,
+            blocks_export: true,
+        }));
+    assert!(matches!(
+        transact(&mut db, |tx| manifest_seed(
+            tx,
+            project.project,
+            plan.revision
+        )),
+        Err(Error::NeedsReview)
+    ));
 }

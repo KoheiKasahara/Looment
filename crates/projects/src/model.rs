@@ -235,6 +235,10 @@ pub enum Edit {
         evidence: ContentEvidence,
         exclude: bool,
     },
+    SplitBurst {
+        anchor: AssetKey,
+        member: AssetKey,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -245,6 +249,8 @@ pub struct ActiveMediaEdit {
     pub order: Option<u32>,
     pub capture: Option<LocalCapture>,
     pub event: Option<i64>,
+    #[serde(default)]
+    pub burst_separated: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -326,6 +332,8 @@ pub struct ManualProvenance {
     pub order: Option<u32>,
     pub capture_overridden: bool,
     pub event_overridden: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub burst_separated: bool,
 }
 
 impl From<&ActiveMediaEdit> for ManualProvenance {
@@ -335,6 +343,7 @@ impl From<&ActiveMediaEdit> for ManualProvenance {
             order: edit.order,
             capture_overridden: edit.capture.is_some(),
             event_overridden: edit.event.is_some(),
+            burst_separated: edit.burst_separated,
         }
     }
 }
