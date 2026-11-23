@@ -1,0 +1,437 @@
+use rusqlite::{OptionalExtension, Transaction, params};
+use serde::de::DeserializeOwned;
+
+use crate::{
+    Error, MANIFEST_SEED_VERSION, ManifestAsset, ManifestSeed, PAGE_LIMIT, PagedNotice, PlanHeader,
+    PlanNotice, ProjectId, ProjectSettings, ProjectState, Revision, RevisionKind, SavedSlot,
+};
+
+const SCHEMA_VERSION: i64 = 1;
+
+pub fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
+    let foreign_keys: bool = tx.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
+    if !foreign_keys {
+        return Err(Error::ForeignKeysRequired);
+    }
+    atomic(tx, || {
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS project_schema (
+            singleton INTEGER PRIMARY KEY CHECK (singleton = 1), version INTEGER NOT NULL
+        ) STRICT",
+        )?;
+        let version: Option<i64> = tx
+            .query_row(
+                "SELECT version FROM project_schema WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match version {
+            None => {
+                tx.execute_batch(include_str!("schema.sql"))?;
+                tx.execute(
+                    "INSERT INTO project_schema(singleton, version) VALUES (1, ?1)",
+                    [SCHEMA_VERSION],
+                )?;
+                Ok(())
+            }
+            Some(SCHEMA_VERSION) => Ok(()),
+            Some(version) => Err(Error::UnsupportedSchema(version)),
+        }
+    })
+}
+
+pub(crate) fn atomic<T>(
+    tx: &Transaction<'_>,
+    action: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    tx.execute_batch("SAVEPOINT momentia_project_operation")?;
+    match action() {
+        Ok(value) => {
+            tx.execute_batch("RELEASE momentia_project_operation")?;
+            Ok(value)
+        }
+        Err(error) => {
+            tx.execute_batch(
+                "ROLLBACK TO momentia_project_operation; RELEASE momentia_project_operation",
+            )?;
+            Err(error)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Heads {
+    pub edit: Option<Revision>,
+    pub redo: Option<Revision>,
+}
+
+pub(crate) struct Version {
+    pub state: ProjectState,
+    pub heads: Heads,
+}
+
+pub fn create_project(
+    tx: &Transaction<'_>,
+    settings: &ProjectSettings,
+) -> Result<ProjectState, Error> {
+    settings.to_engine()?;
+    atomic(tx, || {
+        let project = ProjectId(tx.query_row(
+            "INSERT INTO project_roots(current_revision) VALUES (1) RETURNING id",
+            [],
+            |row| row.get(0),
+        )?);
+        append_version(
+            tx,
+            project,
+            Revision(1),
+            settings,
+            Heads::default(),
+            RevisionKind::Created,
+        )
+    })
+}
+
+pub fn update_settings(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    expected: Revision,
+    settings: &ProjectSettings,
+) -> Result<ProjectState, Error> {
+    settings.to_engine()?;
+    mutate(tx, project, expected, |version, next| {
+        append_version(
+            tx,
+            project,
+            next,
+            settings,
+            version.heads,
+            RevisionKind::Settings,
+        )
+    })
+}
+
+pub(crate) fn mutate<T>(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    expected: Revision,
+    action: impl FnOnce(Version, Revision) -> Result<T, Error>,
+) -> Result<T, Error> {
+    atomic(tx, || {
+        // The first statement claims the writer and compares the base, before
+        // replaying edits. The outer protected transaction controls commit.
+        let matched = tx.execute(
+            "UPDATE project_roots SET current_revision = current_revision WHERE id = ?1 AND current_revision = ?2",
+            params![project.0, expected.0],
+        )?;
+        if matched == 0 {
+            return Err(Error::ProjectChanged {
+                current: current_revision(tx, project)?,
+            });
+        }
+        let version = read_version(tx, project, expected)?;
+        let next = Revision(expected.0.checked_add(1).ok_or(Error::RevisionExhausted)?);
+        let result = action(version, next)?;
+        tx.execute(
+            "UPDATE project_roots SET current_revision = ?2 WHERE id = ?1",
+            params![project.0, next.0],
+        )?;
+        Ok(result)
+    })
+}
+
+pub(crate) fn append_version(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    revision: Revision,
+    settings: &ProjectSettings,
+    heads: Heads,
+    kind: RevisionKind,
+) -> Result<ProjectState, Error> {
+    tx.execute(
+        "INSERT INTO project_revisions(project_id, revision, kind, settings, edit_head, redo_head)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            project.0,
+            revision.0,
+            serde_json::to_string(&kind)?,
+            serde_json::to_vec(settings)?,
+            heads.edit.map(|head| head.0),
+            heads.redo.map(|head| head.0)
+        ],
+    )?;
+    Ok(ProjectState {
+        project,
+        revision,
+        kind,
+        settings: settings.clone(),
+        can_undo: heads.edit.is_some(),
+        can_redo: heads.redo.is_some(),
+    })
+}
+
+pub fn project_page(
+    tx: &Transaction<'_>,
+    after: Option<ProjectId>,
+    limit: u32,
+) -> Result<Vec<ProjectState>, Error> {
+    page_size(limit)?;
+    let mut query = tx.prepare(
+        "SELECT id, current_revision FROM project_roots WHERE id > ?1 ORDER BY id LIMIT ?2",
+    )?;
+    let mut rows = query.query(params![after.map_or(0, |id| id.0), limit])?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next()? {
+        let project = ProjectId(row.get(0)?);
+        let revision = Revision(row.get(1)?);
+        result.push(get_revision(tx, project, revision)?);
+    }
+    Ok(result)
+}
+
+pub fn current_project(tx: &Transaction<'_>, project: ProjectId) -> Result<ProjectState, Error> {
+    get_revision(tx, project, current_revision(tx, project)?)
+}
+
+pub fn get_revision(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    revision: Revision,
+) -> Result<ProjectState, Error> {
+    Ok(read_version(tx, project, revision)?.state)
+}
+
+pub(crate) fn current_revision(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+) -> Result<Revision, Error> {
+    tx.query_row(
+        "SELECT current_revision FROM project_roots WHERE id = ?1",
+        [project.0],
+        |row| Ok(Revision(row.get(0)?)),
+    )
+    .optional()?
+    .ok_or(Error::MissingProject)
+}
+
+pub(crate) fn read_version(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    revision: Revision,
+) -> Result<Version, Error> {
+    let (kind, settings, edit, redo): (String, Vec<u8>, Option<i64>, Option<i64>) = tx
+        .query_row(
+            "SELECT kind, settings, edit_head, redo_head FROM project_revisions WHERE project_id = ?1 AND revision = ?2",
+            params![project.0, revision.0], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?.ok_or(Error::MissingProject)?;
+    Ok(Version {
+        state: ProjectState {
+            project,
+            revision,
+            kind: serde_json::from_str(&kind)?,
+            settings: serde_json::from_slice(&settings)?,
+            can_undo: edit.is_some(),
+            can_redo: redo.is_some(),
+        },
+        heads: Heads {
+            edit: edit.map(Revision),
+            redo: redo.map(Revision),
+        },
+    })
+}
+
+pub(crate) fn save_plan(
+    tx: &Transaction<'_>,
+    header: &PlanHeader,
+    slots: &[SavedSlot],
+    notices: &[PlanNotice],
+) -> Result<(), Error> {
+    tx.execute(
+        "INSERT INTO project_plans(project_id, revision, header) VALUES (?1, ?2, ?3)",
+        params![
+            header.project.0,
+            header.revision.0,
+            serde_json::to_vec(header)?
+        ],
+    )?;
+    let mut statement = tx.prepare(
+        "INSERT INTO project_slots(project_id, revision, position, slot) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for slot in slots {
+        statement.execute(params![
+            header.project.0,
+            header.revision.0,
+            slot.slot,
+            serde_json::to_vec(slot)?
+        ])?;
+    }
+    let mut statement = tx.prepare(
+        "INSERT INTO project_notices(project_id, revision, position, notice) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for (position, notice) in notices.iter().enumerate() {
+        statement.execute(params![
+            header.project.0,
+            header.revision.0,
+            position as u32,
+            serde_json::to_vec(notice)?
+        ])?;
+    }
+    Ok(())
+}
+
+pub fn plan_header(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    revision: Revision,
+) -> Result<PlanHeader, Error> {
+    let value: Vec<u8> = tx
+        .query_row(
+            "SELECT header FROM project_plans WHERE project_id = ?1 AND revision = ?2",
+            params![project.0, revision.0],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(Error::MissingPlan)?;
+    let header: PlanHeader = serde_json::from_slice(&value)?;
+    if header.project != project || header.revision != revision {
+        return Err(Error::CorruptData);
+    }
+    Ok(header)
+}
+
+pub fn saved_slots(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    revision: Revision,
+    after: Option<u32>,
+    limit: u32,
+) -> Result<Vec<SavedSlot>, Error> {
+    plan_header(tx, project, revision)?;
+    let rows = records(
+        tx,
+        project,
+        revision,
+        after,
+        limit,
+        "SELECT position, slot FROM project_slots WHERE project_id = ?1 AND revision = ?2
+         AND position > ?3 ORDER BY position LIMIT ?4",
+    )?;
+    rows.into_iter()
+        .map(|(position, slot): (u32, SavedSlot)| {
+            if position != slot.slot {
+                return Err(Error::CorruptData);
+            }
+            Ok(slot)
+        })
+        .collect()
+}
+
+pub fn review_page(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    revision: Revision,
+    after: Option<u32>,
+    limit: u32,
+) -> Result<Vec<PagedNotice>, Error> {
+    plan_header(tx, project, revision)?;
+    records(
+        tx,
+        project,
+        revision,
+        after,
+        limit,
+        "SELECT position, notice FROM project_notices WHERE project_id = ?1 AND revision = ?2
+         AND position > ?3 ORDER BY position LIMIT ?4",
+    )
+    .map(|rows| {
+        rows.into_iter()
+            .map(|(index, notice)| PagedNotice { index, notice })
+            .collect()
+    })
+}
+
+fn records<T: DeserializeOwned>(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    revision: Revision,
+    after: Option<u32>,
+    limit: u32,
+    sql: &'static str,
+) -> Result<Vec<(u32, T)>, Error> {
+    page_size(limit)?;
+    let mut statement = tx.prepare(sql)?;
+    let mut rows = statement.query(params![
+        project.0,
+        revision.0,
+        after.map_or(-1, i64::from),
+        limit
+    ])?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next()? {
+        let data: Vec<u8> = row.get(1)?;
+        result.push((row.get(0)?, serde_json::from_slice(&data)?));
+    }
+    Ok(result)
+}
+
+fn page_size(limit: u32) -> Result<(), Error> {
+    if (1..=PAGE_LIMIT).contains(&limit) {
+        Ok(())
+    } else {
+        Err(Error::InvalidPage)
+    }
+}
+
+pub fn manifest_seed(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    expected: Revision,
+) -> Result<ManifestSeed, Error> {
+    let current = current_revision(tx, project)?;
+    if current != expected {
+        return Err(Error::ProjectChanged { current });
+    }
+    let plan = plan_header(tx, project, current)?;
+    if plan.blocking_notices > 0 {
+        return Err(Error::NeedsReview);
+    }
+    if plan.slot_count == 0 {
+        return Err(Error::EmptyPlan);
+    }
+    let mut assets = Vec::new();
+    while (assets.len() as u64) < u64::from(plan.slot_count) {
+        let after = assets.last().map(|asset: &ManifestAsset| asset.slot);
+        let slots = saved_slots(tx, project, current, after, PAGE_LIMIT)?;
+        if slots.is_empty() {
+            return Err(Error::CorruptData);
+        }
+        for slot in slots {
+            if slot.slot as usize != assets.len() || slot.slot >= plan.slot_count {
+                return Err(Error::CorruptData);
+            }
+            assets.push(ManifestAsset {
+                slot: slot.slot,
+                selected: slot.selected,
+                source: slot.source,
+                content: slot.content,
+            });
+        }
+    }
+    Ok(ManifestSeed {
+        schema_version: MANIFEST_SEED_VERSION,
+        project,
+        project_revision: current,
+        selection_revision: plan.revision,
+        settings_sha256: plan.settings_sha256,
+        catalog_sha256: plan.catalog_sha256,
+        versions: plan.versions,
+        hash_gate: plan.hash_gate,
+        output: plan.output,
+        fps: 30,
+        frames_per_asset: 30,
+        frame_count: u64::from(plan.slot_count) * 30,
+        assets,
+    })
+}

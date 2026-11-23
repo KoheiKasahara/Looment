@@ -1,0 +1,745 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use momentia_projects::*;
+use momentia_selection_poc::{FEATURE_VERSION, IMAGE_HASH_VERSION, IMAGE_NORMALIZATION_VERSION};
+use rusqlite::{Connection, Transaction};
+
+static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
+
+struct Scratch {
+    root: PathBuf,
+}
+
+impl Scratch {
+    fn new() -> Self {
+        let time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let index = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "momentia-project-db-{}-{time}-{index}",
+            std::process::id()
+        ));
+        fs::create_dir(&root).unwrap();
+        Self { root }
+    }
+
+    fn database(&self) -> PathBuf {
+        self.root.join("synthetic.sqlite3")
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.root).expect("only the generated test directory");
+    }
+}
+
+fn connect(path: &Path) -> Connection {
+    let connection = Connection::open(path).unwrap();
+    connection
+        .pragma_update(None, "foreign_keys", true)
+        .unwrap();
+    connection.busy_timeout(Duration::from_secs(10)).unwrap();
+    connection
+}
+
+fn fixture_database() -> (Scratch, Connection) {
+    let scratch = Scratch::new();
+    let mut connection = connect(&scratch.database());
+    let mode: String = connection
+        .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal");
+    transact(&mut connection, migrate).unwrap();
+    (scratch, connection)
+}
+
+fn transact<T>(
+    connection: &mut Connection,
+    operation: impl FnOnce(&Transaction<'_>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let transaction = connection.transaction()?;
+    let result = operation(&transaction)?;
+    transaction.commit()?;
+    Ok(result)
+}
+
+fn day(month: u8, day: u8) -> LocalDay {
+    LocalDay {
+        year: 2026,
+        month,
+        day,
+    }
+}
+
+fn capture(month: u8, date: u8, millis: u32) -> LocalCapture {
+    LocalCapture {
+        day: day(month, date),
+        millis,
+        offset_minutes: None,
+    }
+}
+
+fn settings(target: u32) -> ProjectSettings {
+    ProjectSettings::new(
+        "合成プロジェクト".to_owned(),
+        day(1, 1),
+        day(12, 31),
+        target,
+    )
+}
+
+fn item(media_id: i64, revision_id: i64, capture: Option<LocalCapture>) -> CatalogItem {
+    let mut sha256 = [0; 32];
+    sha256[..8].copy_from_slice(&media_id.to_le_bytes());
+    sha256[8..16].copy_from_slice(&revision_id.to_le_bytes());
+    CatalogItem {
+        key: AssetKey {
+            media_id,
+            revision_id,
+        },
+        content: Some(ContentEvidence {
+            byte_length: 1200,
+            sha256,
+            byte_variant: 0,
+        }),
+        available: true,
+        capture,
+        features: Some(FeatureRecord {
+            normalization_version: IMAGE_NORMALIZATION_VERSION.into(),
+            image_hash_version: IMAGE_HASH_VERSION.into(),
+            feature_version: FEATURE_VERSION.into(),
+            configuration_version: FEATURE_CONFIGURATION_VERSION,
+            dhash: [0; 8],
+            phash: [0; 8],
+            quality: Quality {
+                sharpness: 400,
+                exposure: 700,
+                resolution: 1000,
+                high_frequency: 12,
+            },
+            interdecile_range: 57,
+            edge_permille: 150,
+        }),
+    }
+}
+
+fn media_edit(item: &CatalogItem, change: MediaEdit) -> Edit {
+    Edit::Media {
+        base: item.key,
+        change,
+    }
+}
+
+fn with_project(connection: &mut Connection, settings: ProjectSettings) -> ProjectState {
+    transact(connection, |tx| create_project(tx, &settings)).unwrap()
+}
+
+#[test]
+fn migration_preserves_the_catalog_namespace_and_is_idempotent() {
+    let (scratch, mut db) = fixture_database();
+    let mut other = Connection::open(scratch.root.join("unprotected.sqlite3")).unwrap();
+    other.pragma_update(None, "foreign_keys", false).unwrap();
+    assert!(matches!(
+        transact(&mut other, migrate),
+        Err(Error::ForeignKeysRequired)
+    ));
+    db.pragma_update(None, "user_version", 40).unwrap();
+    db.execute("CREATE TABLE catalog_sentinel (id INTEGER PRIMARY KEY)", [])
+        .unwrap();
+    db.execute("INSERT INTO catalog_sentinel VALUES (91)", [])
+        .unwrap();
+    transact(&mut db, migrate).unwrap();
+    let catalog: i64 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    let sentinel: i64 = db
+        .query_row("SELECT id FROM catalog_sentinel", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!((catalog, sentinel), (40, 91));
+
+    let first = with_project(&mut db, settings(3));
+    let second = with_project(&mut db, settings(4));
+    assert_eq!(
+        transact(&mut db, |tx| project_page(tx, None, 1))
+            .unwrap()
+            .as_slice(),
+        std::slice::from_ref(&first)
+    );
+    assert_eq!(
+        transact(&mut db, |tx| project_page(tx, Some(first.project), 1)).unwrap(),
+        [second]
+    );
+    assert!(matches!(
+        transact(&mut db, |tx| project_page(tx, None, 501)),
+        Err(Error::InvalidPage)
+    ));
+}
+
+#[test]
+fn durable_edit_branch_undo_redo_and_settings_snapshots() {
+    let (scratch, mut db) = fixture_database();
+    let old = with_project(&mut db, settings(3));
+    let photos = [
+        item(1, 1, Some(capture(1, 2, 1000))),
+        item(2, 1, Some(capture(2, 3, 1000))),
+    ];
+    let snapshot = CatalogSnapshot::new(photos.clone()).unwrap();
+    let first = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            old.project,
+            old.revision,
+            &[
+                media_edit(&photos[0], MediaEdit::Decision(Some(Decision::Pin))),
+                media_edit(&photos[0], MediaEdit::Order(Some(1))),
+            ],
+            &snapshot,
+        )
+    })
+    .unwrap();
+    let second = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            old.project,
+            first.revision,
+            &[media_edit(
+                &photos[1],
+                MediaEdit::Decision(Some(Decision::Exclude)),
+            )],
+            &snapshot,
+        )
+    })
+    .unwrap();
+    let saved = transact(&mut db, |tx| {
+        update_settings(tx, old.project, second.revision, &settings(4))
+    })
+    .unwrap();
+    assert_eq!(saved.kind, RevisionKind::Settings);
+    assert!(saved.can_undo && !saved.can_redo);
+    let undone = transact(&mut db, |tx| undo(tx, old.project, saved.revision)).unwrap();
+    let both_undone = transact(&mut db, |tx| undo(tx, old.project, undone.revision)).unwrap();
+    assert!(!both_undone.can_undo && both_undone.can_redo);
+    drop(db);
+
+    let mut db = connect(&scratch.database());
+    let current = transact(&mut db, |tx| current_project(tx, old.project)).unwrap();
+    assert_eq!(current, both_undone);
+    assert_eq!(current.settings.target, 4);
+    let restored = transact(&mut db, |tx| redo(tx, old.project, current.revision)).unwrap();
+    let restored_both = transact(&mut db, |tx| redo(tx, old.project, restored.revision)).unwrap();
+    let active = transact(&mut db, |tx| {
+        edits_at(tx, old.project, restored_both.revision)
+    })
+    .unwrap();
+    assert_eq!(active.media[0].order, Some(1));
+    assert_eq!(active.media[0].decision, Some(Decision::Pin));
+    assert_eq!(active.media[1].decision, Some(Decision::Exclude));
+    let undone_again =
+        transact(&mut db, |tx| undo(tx, old.project, restored_both.revision)).unwrap();
+    let branch = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            old.project,
+            undone_again.revision,
+            &[media_edit(&photos[0], MediaEdit::Event(Some(44)))],
+            &snapshot,
+        )
+    })
+    .unwrap();
+    assert!(matches!(
+        transact(&mut db, |tx| redo(tx, old.project, branch.revision)),
+        Err(Error::NoRedo)
+    ));
+    let historic = transact(&mut db, |tx| edits_at(tx, old.project, second.revision)).unwrap();
+    assert_eq!(historic.media[1].decision, Some(Decision::Exclude));
+    let historical_settings =
+        transact(&mut db, |tx| get_revision(tx, old.project, old.revision)).unwrap();
+    assert_eq!(historical_settings.settings.target, 3);
+}
+
+#[test]
+fn time_distribution_reselection_and_manifest_keep_manual_order() {
+    let (scratch, mut db) = fixture_database();
+    let mut project_settings = settings(4);
+    project_settings.output = OutputLayout::Portrait1080p;
+    project_settings.per_month = Some(1);
+    let created = with_project(&mut db, project_settings);
+    let mut rows: Vec<_> = (1..=12)
+        .map(|month| item(i64::from(month), 1, Some(capture(month, 15, 1000))))
+        .collect();
+    let mut alias = item(30, 1, rows[1].capture);
+    alias.content = rows[1].content;
+    rows.push(alias);
+    let snapshot = CatalogSnapshot::new(rows.clone()).unwrap();
+    let amended = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            created.project,
+            created.revision,
+            &[
+                media_edit(&rows[11], MediaEdit::Decision(Some(Decision::Pin))),
+                media_edit(&rows[11], MediaEdit::Order(Some(0))),
+                media_edit(&rows[11], MediaEdit::Event(Some(51))),
+                Edit::ExcludeContent {
+                    evidence: rows[1].content.unwrap(),
+                    exclude: true,
+                },
+            ],
+            &snapshot,
+        )
+    })
+    .unwrap();
+    let first = transact(&mut db, |tx| {
+        regenerate(tx, created.project, amended.revision, &snapshot)
+    })
+    .unwrap();
+    assert_eq!((first.slot_count, first.blocking_notices), (4, 0));
+    assert!(first.max_comparisons_per_item <= 32);
+    assert_eq!(first.output.dimensions(), (1080, 1920));
+    assert_eq!(
+        first.hash_gate,
+        Some(HashGate {
+            max_dhash: 4,
+            max_phash: 4,
+            candidate_limit: 32
+        })
+    );
+    let page_one = transact(&mut db, |tx| {
+        saved_slots(tx, created.project, first.revision, None, 2)
+    })
+    .unwrap();
+    assert_eq!(page_one[0].selected, rows[11].key);
+    assert_eq!(page_one[0].reason, SlotReason::Pinned);
+    assert_eq!(page_one[0].event, Some(SavedEvent::Manual(51)));
+    let page_two = transact(&mut db, |tx| {
+        saved_slots(tx, created.project, first.revision, Some(1), 2)
+    })
+    .unwrap();
+    let slots = [page_one, page_two].concat();
+    assert!(
+        slots
+            .iter()
+            .all(|slot| slot.content != rows[1].content.unwrap())
+    );
+    assert!(
+        slots
+            .iter()
+            .any(|slot| slot.capture.unwrap().day.month >= 7 && slot.selected != rows[11].key)
+    );
+    drop(db);
+
+    let mut db = connect(&scratch.database());
+    let persisted = transact(&mut db, |tx| {
+        plan_header(tx, created.project, first.revision)
+    })
+    .unwrap();
+    assert_eq!(persisted, first);
+    let manifest = transact(&mut db, |tx| {
+        manifest_seed(tx, created.project, first.revision)
+    })
+    .unwrap();
+    assert_eq!(
+        (
+            manifest.fps,
+            manifest.frames_per_asset,
+            manifest.frame_count
+        ),
+        (30, 30, 120)
+    );
+    assert_eq!(
+        manifest
+            .assets
+            .iter()
+            .map(|asset| asset.selected)
+            .collect::<Vec<_>>(),
+        slots.iter().map(|slot| slot.selected).collect::<Vec<_>>()
+    );
+    rows.reverse();
+    let next_snapshot = CatalogSnapshot::new(rows).unwrap();
+    let second = transact(&mut db, |tx| {
+        regenerate(tx, created.project, first.revision, &next_snapshot)
+    })
+    .unwrap();
+    assert_eq!(first.catalog_sha256, second.catalog_sha256);
+    assert_eq!(first.settings_sha256, second.settings_sha256);
+    let repeated = transact(&mut db, |tx| {
+        saved_slots(tx, created.project, second.revision, None, 4)
+    })
+    .unwrap();
+    assert_eq!(slots, repeated);
+    assert!(
+        matches!(transact(&mut db, |tx| manifest_seed(tx, created.project, first.revision)),
+        Err(Error::ProjectChanged { current }) if current == second.revision)
+    );
+}
+
+#[test]
+fn offline_pin_can_use_verified_alias_and_replaced_asset_is_never_substituted() {
+    let (_scratch, mut db) = fixture_database();
+    let created = with_project(&mut db, settings(2));
+    let original = item(1, 1, Some(capture(1, 6, 1200)));
+    let mut alias = item(2, 1, original.capture);
+    alias.content = original.content;
+    let before = CatalogSnapshot::new([original.clone(), alias.clone()]).unwrap();
+    let pinned = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            created.project,
+            created.revision,
+            &[
+                media_edit(&original, MediaEdit::Decision(Some(Decision::Pin))),
+                media_edit(&original, MediaEdit::Capture(Some(capture(2, 9, 42)))),
+            ],
+            &before,
+        )
+    })
+    .unwrap();
+    let mut offline = original.clone();
+    offline.available = false;
+    let disconnected = CatalogSnapshot::new([offline, alias.clone()]).unwrap();
+    let copied = transact(&mut db, |tx| {
+        regenerate(tx, created.project, pinned.revision, &disconnected)
+    })
+    .unwrap();
+    assert_eq!(
+        (
+            copied.slot_count,
+            copied.unfilled,
+            copied.blocking_notices,
+            copied.unavailable
+        ),
+        (1, 1, 0, 1)
+    );
+    let notices = transact(&mut db, |tx| {
+        review_page(tx, created.project, copied.revision, None, 1)
+    })
+    .unwrap();
+    assert_eq!(
+        notices[0].notice,
+        PlanNotice {
+            target: original.key,
+            kind: NoticeKind::ExactCopy { source: alias.key },
+            blocks_export: false
+        }
+    );
+    let manifest = transact(&mut db, |tx| {
+        manifest_seed(tx, created.project, copied.revision)
+    })
+    .unwrap();
+    assert_eq!(manifest.assets[0].selected, original.key);
+    assert_eq!(manifest.assets[0].source, alias.key);
+    assert_eq!(manifest.assets[0].content, original.content.unwrap());
+    let saved = transact(&mut db, |tx| {
+        saved_slots(tx, created.project, copied.revision, None, 1)
+    })
+    .unwrap();
+    assert_eq!(saved[0].capture, Some(capture(2, 9, 42)));
+
+    let replacement = item(1, 2, original.capture);
+    let changed = CatalogSnapshot::new([replacement.clone(), alias]).unwrap();
+    let reviewed = transact(&mut db, |tx| {
+        regenerate(tx, created.project, copied.revision, &changed)
+    })
+    .unwrap();
+    assert_eq!((reviewed.slot_count, reviewed.blocking_notices), (0, 1));
+    assert!(matches!(
+        transact(&mut db, |tx| manifest_seed(
+            tx,
+            created.project,
+            reviewed.revision
+        )),
+        Err(Error::NeedsReview)
+    ));
+    let notes = transact(&mut db, |tx| {
+        review_page(tx, created.project, reviewed.revision, None, 2)
+    })
+    .unwrap();
+    assert_eq!(
+        notes[0].notice,
+        PlanNotice {
+            target: original.key,
+            kind: NoticeKind::StaleRevision,
+            blocks_export: true
+        }
+    );
+    assert!(
+        matches!(transact(&mut db, |tx| apply_edits(tx, created.project, reviewed.revision,
+        &[media_edit(&original, MediaEdit::Decision(None))], &changed)), Err(Error::AssetChanged { current }) if current == replacement.key)
+    );
+    assert!(
+        matches!(transact(&mut db, |tx| apply_edits(tx, created.project, reviewed.revision,
+        &[media_edit(&replacement, MediaEdit::Decision(Some(Decision::Pin)))], &changed)), Err(Error::StaleEdit { base }) if base == original.key)
+    );
+    let acknowledged = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            created.project,
+            reviewed.revision,
+            &[
+                media_edit(&original, MediaEdit::Clear),
+                media_edit(&replacement, MediaEdit::Decision(Some(Decision::Pin))),
+            ],
+            &changed,
+        )
+    })
+    .unwrap();
+    let confirmed = transact(&mut db, |tx| {
+        regenerate(tx, created.project, acknowledged.revision, &changed)
+    })
+    .unwrap();
+    assert_eq!(confirmed.blocking_notices, 0);
+}
+
+#[test]
+fn review_gates_caps_duplicate_content_unavailable_and_changed_feature_versions() {
+    let (_scratch, mut db) = fixture_database();
+    let mut config = settings(1);
+    config.per_month = Some(1);
+    config.per_day = 1;
+    config.per_event = 1;
+    let project = with_project(&mut db, config);
+    let mut rows = [
+        item(1, 1, Some(capture(3, 1, 1000))),
+        item(2, 1, Some(capture(3, 1, 2000))),
+        item(3, 1, Some(capture(3, 2, 1000))),
+        item(4, 1, Some(capture(3, 3, 1000))),
+        item(5, 1, None),
+    ];
+    rows[1].content = rows[0].content;
+    rows[2].available = false;
+    rows[3].features.as_mut().unwrap().configuration_version += 1;
+    let snapshot = CatalogSnapshot::new(rows.clone()).unwrap();
+    let pinned = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            project.project,
+            project.revision,
+            &[
+                media_edit(&rows[0], MediaEdit::Decision(Some(Decision::Pin))),
+                media_edit(&rows[1], MediaEdit::Decision(Some(Decision::Include))),
+                media_edit(&rows[2], MediaEdit::Decision(Some(Decision::Pin))),
+                media_edit(&rows[3], MediaEdit::Decision(Some(Decision::Pin))),
+                Edit::ExcludeContent {
+                    evidence: rows[0].content.unwrap(),
+                    exclude: true,
+                },
+            ],
+            &snapshot,
+        )
+    })
+    .unwrap();
+    let plan = transact(&mut db, |tx| {
+        regenerate(tx, project.project, pinned.revision, &snapshot)
+    })
+    .unwrap();
+    assert_eq!(
+        (
+            plan.slot_count,
+            plan.unavailable,
+            plan.pending_features,
+            plan.unresolved_dates
+        ),
+        (2, 1, 1, 1)
+    );
+    let notices = transact(&mut db, |tx| {
+        review_page(tx, project.project, plan.revision, None, 500)
+    })
+    .unwrap();
+    for expected in [
+        NoticeKind::Unavailable,
+        NoticeKind::IncompatibleFeatures,
+        NoticeKind::ContentExcluded,
+        NoticeKind::DuplicateContent,
+        NoticeKind::BurstCap,
+        NoticeKind::EventCap,
+        NoticeKind::DayCap,
+        NoticeKind::MonthCap,
+        NoticeKind::TotalCap,
+    ] {
+        assert!(
+            notices
+                .iter()
+                .any(|row| row.notice.kind == expected && row.notice.blocks_export),
+            "{expected:?}"
+        );
+    }
+    assert!(matches!(
+        transact(&mut db, |tx| manifest_seed(
+            tx,
+            project.project,
+            plan.revision
+        )),
+        Err(Error::NeedsReview)
+    ));
+}
+
+#[test]
+fn narrowed_period_keeps_pin_and_invalidates_current_manifest_until_review() {
+    let (_scratch, mut db) = fixture_database();
+    let project = with_project(&mut db, settings(2));
+    let early = item(1, 1, Some(capture(3, 15, 1000)));
+    let late = item(2, 1, Some(capture(11, 15, 1000)));
+    let snapshot = CatalogSnapshot::new([early, late.clone()]).unwrap();
+    let pinned = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            project.project,
+            project.revision,
+            &[media_edit(&late, MediaEdit::Decision(Some(Decision::Pin)))],
+            &snapshot,
+        )
+    })
+    .unwrap();
+    let original = transact(&mut db, |tx| {
+        regenerate(tx, project.project, pinned.revision, &snapshot)
+    })
+    .unwrap();
+    assert_eq!(original.blocking_notices, 0);
+    let mut spring = settings(2);
+    spring.last = day(6, 30);
+    let narrowed = transact(&mut db, |tx| {
+        update_settings(tx, project.project, original.revision, &spring)
+    })
+    .unwrap();
+    assert!(matches!(
+        transact(&mut db, |tx| manifest_seed(
+            tx,
+            project.project,
+            narrowed.revision
+        )),
+        Err(Error::MissingPlan)
+    ));
+    let review = transact(&mut db, |tx| {
+        regenerate(tx, project.project, narrowed.revision, &snapshot)
+    })
+    .unwrap();
+    assert_eq!(review.blocking_notices, 1);
+    assert_ne!(review.settings_sha256, original.settings_sha256);
+    let current_slots = transact(&mut db, |tx| {
+        saved_slots(tx, project.project, review.revision, None, 2)
+    })
+    .unwrap();
+    assert!(
+        current_slots
+            .iter()
+            .any(|slot| slot.selected == late.key && slot.reason == SlotReason::Pinned)
+    );
+    let notices = transact(&mut db, |tx| {
+        review_page(tx, project.project, review.revision, None, 3)
+    })
+    .unwrap();
+    assert_eq!(
+        notices[0].notice,
+        PlanNotice {
+            target: late.key,
+            kind: NoticeKind::OutsidePeriod,
+            blocks_export: true
+        }
+    );
+    assert!(matches!(
+        transact(&mut db, |tx| manifest_seed(
+            tx,
+            project.project,
+            review.revision
+        )),
+        Err(Error::NeedsReview)
+    ));
+    assert_eq!(
+        transact(&mut db, |tx| plan_header(
+            tx,
+            project.project,
+            original.revision
+        ))
+        .unwrap(),
+        original
+    );
+}
+
+#[test]
+fn failed_batch_or_cancelled_outer_transaction_leaves_revision_and_edits_intact() {
+    let (_scratch, mut db) = fixture_database();
+    let project = with_project(&mut db, settings(2));
+    let photo = item(1, 1, Some(capture(1, 15, 1000)));
+    let snapshot = CatalogSnapshot::new([photo.clone()]).unwrap();
+    transact(&mut db, |tx| {
+        let bad_date = LocalCapture {
+            day: day(2, 30),
+            millis: 0,
+            offset_minutes: None,
+        };
+        let result = apply_edits(
+            tx,
+            project.project,
+            project.revision,
+            &[
+                media_edit(&photo, MediaEdit::Decision(Some(Decision::Pin))),
+                media_edit(&photo, MediaEdit::Capture(Some(bad_date))),
+            ],
+            &snapshot,
+        );
+        assert!(matches!(result, Err(Error::InvalidEdit)));
+        assert_eq!(current_project(tx, project.project)?, project);
+        assert!(
+            edits_at(tx, project.project, project.revision)?
+                .media
+                .is_empty()
+        );
+        Ok(())
+    })
+    .unwrap();
+    let result: Result<(), Error> = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            project.project,
+            project.revision,
+            &[media_edit(&photo, MediaEdit::Decision(Some(Decision::Pin)))],
+            &snapshot,
+        )?;
+        Err(Error::InvalidEdit)
+    });
+    assert!(matches!(result, Err(Error::InvalidEdit)));
+    let current = transact(&mut db, |tx| current_project(tx, project.project)).unwrap();
+    assert_eq!(current, project);
+    let errors: i64 = db
+        .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(errors, 0);
+}
+
+#[test]
+fn two_writers_with_same_base_yield_one_success_and_one_stale_revision() {
+    let (scratch, mut db) = fixture_database();
+    let initial = with_project(&mut db, settings(2));
+    let database = scratch.database();
+    let gate = Barrier::new(2);
+    let outcomes = std::thread::scope(|scope| {
+        let compete = |target| {
+            let mut other = connect(&database);
+            gate.wait();
+            transact(&mut other, |tx| {
+                update_settings(tx, initial.project, initial.revision, &settings(target))
+            })
+        };
+        let one = scope.spawn(move || compete(3));
+        let two = scope.spawn(move || compete(4));
+        [one.join().unwrap(), two.join().unwrap()]
+    });
+    assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
+    assert!(outcomes.iter().any(|result| matches!(
+        result,
+        Err(Error::ProjectChanged {
+            current: Revision(2)
+        })
+    )));
+    let winner = transact(&mut db, |tx| current_project(tx, initial.project)).unwrap();
+    assert_eq!(winner.revision, Revision(2));
+}
