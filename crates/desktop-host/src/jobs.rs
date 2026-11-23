@@ -1,0 +1,792 @@
+use crate::{
+    core::{Core, RevisionArgs},
+    protocol::{Fault, Request, Result},
+};
+use momentia_catalog::{
+    ExactContent, JobId, JobState, MediaId, MediaWorker, RevisionId, SourceId, SourceKind,
+};
+use momentia_projects as projects;
+use momentia_renderer as renderer;
+use projects::{ManifestSeed, OutputLayout};
+use renderer::{Control, Phase, ProtectedRoot, RenderPlan, Renderer, RootKind, VerifiedEncoder};
+use rusqlite::{OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+const SCAN_TIME: Duration = Duration::from_secs(90);
+const EXPORT_TIME: Duration = Duration::from_secs(240);
+const MAX_SLOTS: u32 = 120;
+const FPS: u32 = 30;
+
+pub struct Host {
+    core: Option<Core>,
+    worker: Arc<MediaWorker>,
+    protected: Vec<ProtectedRoot>,
+    encoder: Encoder,
+    active: Option<Active>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    Scan,
+    Export,
+}
+
+impl Kind {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Scan => "scan",
+            Self::Export => "export",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct JobKey {
+    kind: Kind,
+    job_id: i64,
+}
+
+#[derive(Serialize, Clone)]
+struct Job {
+    kind: Kind,
+    job_id: i64,
+    state: &'static str,
+    completed: u32,
+    total: Option<u32>,
+    code: Option<String>,
+}
+
+struct Encoder {
+    directory: Option<PathBuf>,
+    verified: bool,
+}
+
+impl Encoder {
+    fn state(&self) -> Value {
+        match (&self.directory, self.verified) {
+            (None, _) => json!({"state":"unconfigured","code":null}),
+            (Some(_), true) => json!({"state":"verified","code":null}),
+            _ => json!({"state":"unavailable","code":"encoder_unverified"}),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct DirectoryArg {
+    directory: PathBuf,
+}
+#[derive(Deserialize)]
+struct ScanArg {
+    source_id: String,
+}
+#[derive(Deserialize)]
+struct ExportArg {
+    #[serde(flatten)]
+    project: RevisionArgs,
+    output_path: PathBuf,
+}
+
+enum Work {
+    Scan { source: SourceId },
+    Export { output: PathBuf, plan: RenderPlan },
+}
+
+impl Work {
+    fn kind(&self) -> Kind {
+        match self {
+            Self::Scan { .. } => Kind::Scan,
+            Self::Export { .. } => Kind::Export,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Signal {
+    cancel: AtomicBool,
+    render: Control,
+    scan: Mutex<ScanProgress>,
+}
+
+#[derive(Default, Clone, Copy)]
+struct ScanProgress {
+    completed: u32,
+    total: Option<u32>,
+}
+
+impl Signal {
+    fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.render.cancel();
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn scan_status(&self) -> ScanProgress {
+        *self.scan.lock().expect("scan progress mutex")
+    }
+
+    fn set_scan(&self, completed: u32, total: Option<u32>) {
+        *self.scan.lock().expect("scan progress mutex") = ScanProgress { completed, total };
+    }
+}
+
+struct Active {
+    job: Job,
+    signal: Arc<Signal>,
+    thread: JoinHandle<(Core, Job, Result<()>)>,
+}
+
+impl Active {
+    fn status(&self) -> Job {
+        let mut job = self.job.clone();
+        job.state = if self.signal.cancelled() {
+            "cancelling"
+        } else {
+            "running"
+        };
+        set_job_progress(&mut job, &self.signal);
+        job
+    }
+}
+
+fn set_job_progress(job: &mut Job, signal: &Signal) {
+    match job.kind {
+        Kind::Scan => {
+            let progress = signal.scan_status();
+            job.completed = progress.completed;
+            job.total = progress.total;
+        }
+        Kind::Export => {
+            let p = signal.render.progress();
+            let frames = job.total.unwrap_or_default() / 2;
+            job.completed = match p.phase {
+                Phase::Ready => 0,
+                Phase::Stage => p.completed * FPS,
+                Phase::Encode => frames + p.completed,
+                _ => frames * 2,
+            }
+            .min(frames.saturating_mul(2).saturating_sub(1));
+        }
+    }
+}
+
+impl Host {
+    pub fn open(namespace: &str) -> Result<Self> {
+        let mut core = Core::open(namespace)?;
+        let worker = Arc::new(MediaWorker::installed()?);
+        let directory = core.catalog.project_transaction(|tx| -> Result<_> {
+            Ok(tx
+                .query_row(
+                    "SELECT directory FROM desktop_encoder WHERE id=1",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .map(PathBuf::from))
+        })?;
+        let verified = directory
+            .as_ref()
+            .is_some_and(|path| VerifiedEncoder::open(path).is_ok());
+        let protected = vec![
+            ProtectedRoot {
+                path: core.workspace.live_catalog_path()?,
+                kind: RootKind::DeclaredProvider,
+            },
+            ProtectedRoot {
+                path: core.workspace.catalog_sandbox_path(namespace)?,
+                kind: RootKind::DeclaredProvider,
+            },
+        ];
+        Ok(Self {
+            core: Some(core),
+            worker,
+            protected,
+            encoder: Encoder {
+                directory,
+                verified,
+            },
+            active: None,
+        })
+    }
+
+    fn core(&mut self) -> Result<&mut Core> {
+        self.core.as_mut().ok_or_else(|| Fault::new("host_busy"))
+    }
+
+    fn reap(&mut self) -> Result<()> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.thread.is_finished())
+        {
+            self.join()?;
+        }
+        Ok(())
+    }
+
+    pub fn shutdown(&mut self) -> Result<()> {
+        if let Some(active) = &self.active {
+            active.signal.cancel();
+            self.join()?;
+        }
+        Ok(())
+    }
+
+    fn join(&mut self) -> Result<()> {
+        let active = self.active.take().expect("job is active");
+        let (core, job, saved) = active
+            .thread
+            .join()
+            .map_err(|_| Fault::new("host_job_interrupted"))?;
+        if job.code.as_deref() == Some("encoder_unverified") {
+            self.encoder.verified = false;
+        }
+        self.core = Some(core);
+        saved.or_else(|_| save_job(self.core()?, &job))
+    }
+
+    pub fn dispatch(&mut self, request: Request) -> Result<Value> {
+        self.reap()?;
+        match request.op.as_str() {
+            "hello" => Ok(json!({"mode":"synthetic_only","can_export":self.encoder.verified})),
+            "encoder_get" => Ok(self.encoder.state()),
+            "encoder_configure" => {
+                let arg: DirectoryArg = request.decode()?;
+                self.core()?;
+                validate_native_path(&arg.directory)?;
+                let verified = VerifiedEncoder::open(&arg.directory).is_ok();
+                if !verified {
+                    return Ok(json!({"state":"unavailable","code":"encoder_unverified"}));
+                }
+                let directory = arg
+                    .directory
+                    .to_str()
+                    .ok_or_else(|| Fault::new("export_path_unsafe"))?;
+                self.core()?
+                    .catalog
+                    .project_transaction(|tx| -> Result<()> {
+                        tx.execute(
+                            "INSERT INTO desktop_encoder(id,directory) VALUES(1,?1)
+                                ON CONFLICT(id) DO UPDATE SET directory=excluded.directory",
+                            [directory],
+                        )?;
+                        Ok(())
+                    })?;
+                self.encoder = Encoder {
+                    directory: Some(arg.directory),
+                    verified,
+                };
+                Ok(self.encoder.state())
+            }
+            "scan_start" => {
+                let arg: ScanArg = request.decode()?;
+                self.core()?.require_source(&arg.source_id)?;
+                self.queue(
+                    Work::Scan {
+                        source: SourceId(arg.source_id),
+                    },
+                    None,
+                )
+            }
+            "export_start" => {
+                let arg: ExportArg = request.decode()?;
+                validate_output(&arg.output_path)?;
+                let core = self.core()?;
+                core.require_project(arg.project.project_id)?;
+                let seed = core
+                    .catalog
+                    .project_transaction(|tx| -> Result<ManifestSeed> {
+                        let current = projects::current_project(tx, arg.project.project_id)?;
+                        if current.revision != arg.project.expected_revision {
+                            return Err(projects::Error::ProjectChanged {
+                                current: current.revision,
+                            }
+                            .into());
+                        }
+                        let header = projects::plan_header(tx, current.project, current.revision)?;
+                        if header.slot_count > MAX_SLOTS {
+                            return Err(Fault::new("export_slot_limit"));
+                        }
+                        Ok(projects::manifest_seed(
+                            tx,
+                            current.project,
+                            current.revision,
+                        )?)
+                    })?;
+                if !self.encoder.verified {
+                    return Err(Fault::new("encoder_unverified"));
+                }
+                self.queue(
+                    Work::Export {
+                        output: arg.output_path,
+                        plan: render_plan(seed),
+                    },
+                    None,
+                )
+            }
+            "job_get" | "job_cancel" => {
+                let key: JobKey = request.decode()?;
+                if let Some(active) = self
+                    .active
+                    .as_ref()
+                    .filter(|active| active.job.kind == key.kind && active.job.job_id == key.job_id)
+                {
+                    if request.op == "job_cancel" {
+                        active.signal.cancel();
+                    }
+                    return Ok(json!(active.status()));
+                }
+                self.core()?
+                    .catalog
+                    .project_transaction(|tx| Ok(json!(read_job(tx, &key)?)))
+            }
+            "job_retry" => {
+                let key: JobKey = request.decode()?;
+                let work = self.core()?.catalog.project_transaction(|tx| {
+                    let job = read_job(tx, &key)?;
+                    if !matches!(
+                        job.state,
+                        "blocked" | "cancelled" | "failed" | "interrupted"
+                    ) {
+                        return Err(Fault::new("job_not_retryable"));
+                    }
+                    load_work(tx, &key)
+                })?;
+                match &work {
+                    Work::Scan { source } => {
+                        self.core()?.require_source(&source.0)?;
+                    }
+                    Work::Export { .. } => {
+                        if !self.encoder.verified {
+                            return Err(Fault::new("encoder_unverified"));
+                        }
+                    }
+                }
+                self.queue(work, Some(key.job_id))
+            }
+            _ => {
+                let worker = Arc::clone(&self.worker);
+                self.core()?.dispatch(&request, &worker)
+            }
+        }
+    }
+
+    fn queue(&mut self, mut work: Work, previous: Option<i64>) -> Result<Value> {
+        let job = self
+            .core()?
+            .catalog
+            .project_transaction(|tx| -> Result<_> {
+                let kind = work.kind();
+                let total = match &work {
+                    Work::Scan { .. } => None,
+                    Work::Export { plan, .. } => Some(plan.slots.len() as u32 * 2 * FPS),
+                };
+                let (source, target) = match &work {
+                    Work::Scan { source } => (Some(source.0.as_str()), None),
+                    Work::Export { output, .. } => (None, output.to_str()),
+                };
+                let id: i64 = tx.query_row(
+                    "INSERT INTO desktop_jobs(kind,state,total,source_id,target)
+                VALUES (?1,'queued',?2,?3,?4) RETURNING id",
+                    params![kind.code(), total, source, target],
+                    |row| row.get(0),
+                )?;
+                if let Work::Export { plan, .. } = &mut work {
+                    if previous.is_none() {
+                        plan.job_id =
+                            u64::try_from(id).map_err(|_| Fault::new("host_data_invalid"))?;
+                    }
+                    tx.execute(
+                        "UPDATE desktop_jobs SET plan=?2 WHERE id=?1",
+                        params![id, serde_json::to_vec(plan)?],
+                    )?;
+                }
+                Ok(Job {
+                    kind,
+                    job_id: id,
+                    state: "queued",
+                    completed: 0,
+                    total,
+                    code: None,
+                })
+            })?;
+        let mut core = self.core.take().expect("the writer queued this job");
+        let signal = Arc::new(Signal::default());
+        let signal_worker = Arc::clone(&signal);
+        let worker = Arc::clone(&self.worker);
+        let encoder = self.encoder.directory.clone();
+        let protected = self.protected.clone();
+        let mut job_worker = job.clone();
+        let thread = thread::spawn(move || {
+            let result = match work {
+                Work::Scan { source } => scan(&mut core, &worker, &source, &signal_worker),
+                Work::Export { output, plan } => export(
+                    &mut core,
+                    &worker,
+                    encoder.as_deref(),
+                    protected,
+                    &output,
+                    plan,
+                    &signal_worker,
+                ),
+            };
+            match result {
+                Ok(()) => {
+                    job_worker.state = "succeeded";
+                    if job_worker.kind == Kind::Scan {
+                        job_worker.total = signal_worker.scan_status().total;
+                    }
+                    job_worker.completed = job_worker.total.unwrap_or_default();
+                }
+                Err(error) => {
+                    job_worker.state = match error.code.as_str() {
+                        "job_cancelled" => "cancelled",
+                        "source_unavailable" | "source_eligibility_unverified" => "blocked",
+                        "host_job_interrupted" => "interrupted",
+                        _ => "failed",
+                    };
+                    set_job_progress(&mut job_worker, &signal_worker);
+                    job_worker.code = Some(error.code);
+                }
+            }
+            let saved = save_job(&mut core, &job_worker);
+            (core, job_worker, saved)
+        });
+        self.active = Some(Active {
+            job: job.clone(),
+            signal,
+            thread,
+        });
+        Ok(json!(job))
+    }
+}
+
+fn save_job(core: &mut Core, job: &Job) -> Result<()> {
+    core.catalog.project_transaction(|tx| {
+        let updated = tx.execute(
+            "UPDATE desktop_jobs SET state=?2,completed=?3,total=?4,code=?5 WHERE id=?1",
+            params![job.job_id, job.state, job.completed, job.total, job.code],
+        )?;
+        if updated != 1 {
+            return Err(Fault::new("job_missing"));
+        }
+        Ok(())
+    })
+}
+
+fn read_job(tx: &Transaction<'_>, key: &JobKey) -> Result<Job> {
+    let row = tx
+        .query_row(
+            "SELECT state,completed,total,code FROM desktop_jobs WHERE id=?1 AND kind=?2",
+            params![key.job_id, key.kind.code()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or_else(|| Fault::new("job_missing"))?;
+    let state = match row.0.as_str() {
+        "queued" => "queued",
+        "running" => "running",
+        "cancelling" => "cancelling",
+        "succeeded" => "succeeded",
+        "blocked" => "blocked",
+        "cancelled" => "cancelled",
+        "failed" => "failed",
+        "interrupted" => "interrupted",
+        _ => return Err(Fault::new("host_data_invalid")),
+    };
+    Ok(Job {
+        kind: key.kind,
+        job_id: key.job_id,
+        state,
+        completed: row.1,
+        total: row.2,
+        code: row.3,
+    })
+}
+
+fn load_work(tx: &Transaction<'_>, key: &JobKey) -> Result<Work> {
+    match key.kind {
+        Kind::Scan => {
+            let source = tx.query_row(
+                "SELECT source_id FROM desktop_jobs WHERE id=?1",
+                [key.job_id],
+                |row| row.get(0),
+            )?;
+            Ok(Work::Scan {
+                source: SourceId(source),
+            })
+        }
+        Kind::Export => {
+            let (path, plan) = tx.query_row(
+                "SELECT target,plan FROM desktop_jobs WHERE id=?1",
+                [key.job_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
+            )?;
+            let output = PathBuf::from(path);
+            validate_output(&output)?;
+            Ok(Work::Export {
+                output,
+                plan: serde_json::from_slice(&plan)?,
+            })
+        }
+    }
+}
+
+fn run_catalog_job(
+    core: &mut Core,
+    worker: &MediaWorker,
+    id: JobId,
+    deadline: Instant,
+    signal: &Signal,
+) -> Result<momentia_catalog::JobRow> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if signal.cancelled() || remaining.is_zero() {
+        core.catalog.cancel_queued(id)?;
+        return Err(Fault::new(if signal.cancelled() {
+            "job_cancelled"
+        } else {
+            "scan_timed_out"
+        }));
+    }
+    let row = core
+        .catalog
+        .run_next(worker, remaining, || {
+            signal.cancelled() || Instant::now() >= deadline
+        })?
+        .filter(|row| row.id == id)
+        .ok_or_else(|| Fault::new("host_job_interrupted"))?;
+    match row.state {
+        JobState::Succeeded => Ok(row),
+        JobState::Blocked => Err(Fault::new("source_unavailable")),
+        JobState::Cancelled if signal.cancelled() => Err(Fault::new("job_cancelled")),
+        JobState::Interrupted | JobState::Cancelled => Err(Fault::new("scan_timed_out")),
+        _ => Err(Fault::new("catalog_worker_failed")),
+    }
+}
+
+fn scan(core: &mut Core, worker: &MediaWorker, source: &SourceId, signal: &Signal) -> Result<()> {
+    let deadline = Instant::now() + SCAN_TIME;
+    let scope = core.require_source(&source.0)?;
+    let lease = core
+        .workspace
+        .pin_source(&scope.directory, &scope.files)
+        .map_err(|_| Fault::new("source_unavailable"))?;
+    let id = core.catalog.queue_scan(source, true)?;
+    let scan = run_catalog_job(core, worker, id, deadline, signal)?;
+    let counts = core.source_row()?;
+    let pending = u32::try_from(counts.pending).map_err(|_| Fault::new("demo_scope_invalid"))?;
+    let observed = u32::try_from(scan.observed).map_err(|_| Fault::new("demo_scope_invalid"))?;
+    let total = observed + pending;
+    signal.set_scan(observed, Some(total));
+    if pending != 0 {
+        let id = core.catalog.queue_analysis(source, 64)?;
+        let analyzed = run_catalog_job(core, worker, id, deadline, signal)?;
+        if analyzed.processed != u64::from(pending) || core.source_row()?.pending != 0 {
+            return Err(Fault::new("catalog_analysis_incomplete"));
+        }
+        signal.set_scan(total, Some(total));
+    }
+    drop(lease);
+    Ok(())
+}
+
+fn render_plan(seed: ManifestSeed) -> RenderPlan {
+    let key = |key: projects::AssetKey| renderer::AssetKey {
+        media_id: key.media_id,
+        revision_id: key.revision_id,
+    };
+    RenderPlan {
+        job_id: 0,
+        project_id: seed.project.0,
+        project_revision: seed.project_revision.0,
+        selection_revision: seed.selection_revision.0,
+        settings_sha256: seed.settings_sha256,
+        versions: renderer::Versions {
+            normalization: seed.versions.normalization,
+            hash: seed.versions.image_hash,
+            metrics: seed.versions.metric,
+            selection: seed.versions.algorithm,
+        },
+        preset: match seed.output {
+            OutputLayout::Landscape1080p => renderer::Preset::Landscape1080p,
+            OutputLayout::Portrait1080p => renderer::Preset::Portrait1080p,
+        },
+        slots: seed
+            .assets
+            .into_iter()
+            .map(|asset| renderer::Slot {
+                position: asset.slot,
+                selected: key(asset.selected),
+                source: key(asset.source),
+                byte_length: asset.content.byte_length,
+                sha256: asset.content.sha256,
+                byte_variant: asset.content.byte_variant,
+                reason: asset.reason.code().into(),
+            })
+            .collect(),
+    }
+}
+
+fn export(
+    core: &mut Core,
+    worker: &MediaWorker,
+    directory: Option<&Path>,
+    mut protected: Vec<ProtectedRoot>,
+    output: &Path,
+    plan: RenderPlan,
+    signal: &Signal,
+) -> Result<()> {
+    if signal.cancelled() {
+        return Err(Fault::new("job_cancelled"));
+    }
+    core.require_project(projects::ProjectId(plan.project_id))?;
+    let scope = core.source()?;
+    if plan.slots.iter().any(|slot| {
+        !scope
+            .files
+            .iter()
+            .any(|file| file.matches_content(slot.byte_length, slot.sha256))
+    }) {
+        return Err(Fault::new("demo_scope_invalid"));
+    }
+    let encoder = VerifiedEncoder::open(directory.ok_or_else(|| Fault::new("encoder_unverified"))?)
+        .map_err(|_| Fault::new("encoder_unverified"))?;
+    // Only the strict catalog supplies roots; non-native rows are lexical-only.
+    let mut after = None;
+    loop {
+        let rows = core.catalog.protected_roots_page(after.as_ref(), 100)?;
+        for root in &rows {
+            protected.push(ProtectedRoot {
+                path: root.root.clone(),
+                kind: if root.kind == SourceKind::NativeLocal && root.source_id.0 == scope.source {
+                    RootKind::Local
+                } else {
+                    RootKind::DeclaredProvider
+                },
+            });
+        }
+        if rows.len() < 100 {
+            break;
+        }
+        after = rows.last().map(|root| root.source_id.clone());
+        if protected.len() > 512 {
+            return Err(Fault::new("demo_scope_invalid"));
+        }
+    }
+    let renderer = Renderer::new(core.workspace.render_path(), encoder).map_err(render_fault)?;
+    let sources: Vec<_> = plan
+        .slots
+        .iter()
+        .map(|slot| {
+            (
+                slot.source,
+                ExactContent {
+                    byte_length: slot.byte_length,
+                    sha256: slot.sha256,
+                    byte_variant: slot.byte_variant,
+                },
+            )
+        })
+        .collect();
+    let mut lease = None;
+    // The renderer can recover a published receipt before requesting any source.
+    renderer
+        .render(
+            plan,
+            output,
+            &protected,
+            EXPORT_TIME,
+            &signal.render,
+            |key| {
+                if lease.is_none() {
+                    lease = Some(
+                        core.workspace
+                            .pin_source(&scope.directory, &scope.files)
+                            .ok()?,
+                    );
+                }
+                let evidence = sources.iter().find(|(source, _)| *source == key)?.1;
+                let approved = core
+                    .catalog
+                    .approve_render_source(
+                        worker,
+                        MediaId(key.media_id),
+                        RevisionId(key.revision_id),
+                        evidence,
+                    )
+                    .ok()?;
+                if approved.source_id.0 != scope.source {
+                    return None;
+                }
+                Some(renderer::SourceLocation {
+                    approved_root: approved.root,
+                    relative_file: approved.relative,
+                })
+            },
+        )
+        .map_err(render_fault)?;
+    Ok(())
+}
+
+fn render_fault(error: renderer::Error) -> Fault {
+    use renderer::Error::*;
+    Fault::new(match error {
+        UnsafePath => "export_path_unsafe",
+        OutputExists => "export_output_exists",
+        Cancelled => "job_cancelled",
+        TimedOut => "export_timed_out",
+        UnverifiedEncoder => "encoder_unverified",
+        SourceUnavailable { .. } | SourceChanged { .. } => "source_unavailable",
+        Image { .. } => "export_image_failed",
+        InvalidManifest => "export_manifest_invalid",
+        ManifestConflict => "export_manifest_conflict",
+        InvalidVideo => "export_validation_failed",
+        Busy => "export_busy",
+        EncoderExit { .. } | Runner => "export_encoder_failed",
+        Io(_) => "export_storage_error",
+    })
+}
+
+fn validate_output(path: &Path) -> Result<()> {
+    validate_native_path(path)?;
+    if !path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
+    {
+        return Err(Fault::new("export_path_unsafe"));
+    }
+    Ok(())
+}
+
+fn validate_native_path(path: &Path) -> Result<()> {
+    let mut components = path.components();
+    if !matches!(components.next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_)))
+        || components.next() != Some(Component::RootDir)
+        || !components.all(|component| {
+            matches!(component, Component::Normal(name)
+            if name.to_str().is_some_and(|name| !name.contains([':', '\0'])
+                && !name.ends_with([' ', '.'])))
+        })
+    {
+        return Err(Fault::new("export_path_unsafe"));
+    }
+    Ok(())
+}

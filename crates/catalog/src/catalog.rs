@@ -1,6 +1,7 @@
 use crate::cache::{self, Cache, Work};
 use crate::model::*;
 use crate::storage;
+use crate::synthetic::{SyntheticFile, SyntheticWorkspace, validate_files};
 use crate::windows::{self, Identity, Root, path_bytes};
 use crate::worker::{self, Analysis, MediaWorker, Observation, Request, Response, SourceRef};
 use momentia_image_poc::{HASH_VERSION, MAX_ENCODED_BYTES, NORMALIZATION_VERSION};
@@ -26,6 +27,8 @@ pub struct Catalog {
     intake: Root,
     cache: Cache,
     _writer: File,
+    synthetic_only: bool,
+    synthetic: Option<(SourceId, Vec<SyntheticFile>)>,
 }
 
 /// Narrow read-only job polling while the catalog's writer owns a background job.
@@ -53,6 +56,50 @@ impl Catalog {
             storage::app_directory(&format!("MomentiaCatalogSandbox-{namespace}"))?,
             cache::CACHE_BYTES,
         )
+    }
+
+    /// Desktop's generated-only catalog; source reads require an explicit binding.
+    pub fn open_desktop_sandbox(namespace: &str) -> Result<Self> {
+        let mut catalog = Self::open_synthetic_sandbox(namespace)?;
+        catalog.synthetic_only = true;
+        catalog
+            .db
+            .execute("UPDATE jobs SET state=6 WHERE state=0", [])?;
+        Ok(catalog)
+    }
+
+    pub fn bind_synthetic_source(
+        &mut self,
+        id: &SourceId,
+        workspace: &SyntheticWorkspace,
+        directory: &str,
+        files: &[SyntheticFile],
+    ) -> Result<()> {
+        if !self.synthetic_only {
+            return Err(CatalogError::IneligibleSource);
+        }
+        validate_files(files)?;
+        let root = workspace.source_path(directory)?;
+        let (kind, stored, identity): (i64, Vec<u8>, Vec<u8>) = self.db.query_row(
+            "SELECT kind,root,identity FROM sources WHERE id=?1 AND only_file IS NULL",
+            [&id.0],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        if kind != 0 || stored != path_bytes(&root) || identity.len() != 24 {
+            return Err(CatalogError::IneligibleSource);
+        }
+        self.synthetic = Some((id.clone(), files.to_vec()));
+        Ok(())
+    }
+
+    fn source_permits(&self, source: &SourceId) -> Result<Option<Vec<SyntheticFile>>> {
+        if !self.synthetic_only {
+            return Ok(None);
+        }
+        match &self.synthetic {
+            Some((id, files)) if id == source => Ok(Some(files.clone())),
+            _ => Err(CatalogError::IneligibleSource),
+        }
     }
 
     fn open_at(app: Root, cache_limit: u64) -> Result<Self> {
@@ -97,6 +144,8 @@ impl Catalog {
             intake,
             cache,
             _writer: writer,
+            synthetic_only: false,
+            synthetic: None,
         };
         catalog.recover()?;
         Ok(catalog)
@@ -365,6 +414,7 @@ impl Catalog {
                     root,
                     identity: identity.try_into().map_err(|_| CatalogError::Corrupt)?,
                     only_file,
+                    permits: self.source_permits(id)?,
                 })
             })
             .transpose()
@@ -823,13 +873,22 @@ impl Catalog {
         })?;
         for group in groups {
             let group = group?;
-            let witness = self.db.query_row("SELECT s.root,s.identity,l.relative,l.identity,l.byte_size,l.mtime,s.only_file,l.format FROM revisions r
+            let witness = self.db.query_row("SELECT s.root,s.identity,l.relative,l.identity,l.byte_size,l.mtime,s.only_file,l.format,s.id FROM revisions r
                 JOIN media m ON m.current_revision=r.id JOIN locations l ON l.media_id=m.id JOIN sources s ON s.id=l.source_id
                 WHERE r.group_id=?1 AND s.available=1 AND l.missing=0 AND l.verified=1 AND l.id<>?2 LIMIT 1", params![group,item.id],
                 |r| Ok((r.get::<_, Vec<u8>>(0)?,r.get::<_, Vec<u8>>(1)?,r.get(2)?,r.get::<_, Vec<u8>>(3)?,
-                    r.get(4)?,r.get(5)?,r.get::<_, Option<Vec<u8>>>(6)?,r.get::<_,String>(7)?))).optional()?;
-            let Some((root, root_identity, relative, identity, bytes, mtime, only_file, format)) =
-                witness
+                    r.get(4)?,r.get(5)?,r.get::<_, Option<Vec<u8>>>(6)?,r.get::<_,String>(7)?,r.get::<_,String>(8)?))).optional()?;
+            let Some((
+                root,
+                root_identity,
+                relative,
+                identity,
+                bytes,
+                mtime,
+                only_file,
+                format,
+                witness_source,
+            )) = witness
             else {
                 continue;
             };
@@ -840,12 +899,18 @@ impl Catalog {
             {
                 continue;
             }
+            let permits = match self.source_permits(&SourceId(witness_source)) {
+                Ok(permits) => permits,
+                Err(CatalogError::IneligibleSource) => continue,
+                Err(error) => return Err(error),
+            };
             let source = SourceRef {
                 root,
                 identity: root_identity
                     .try_into()
                     .map_err(|_| CatalogError::Corrupt)?,
                 only_file,
+                permits,
             };
             let item = Observation {
                 relative,
@@ -1121,6 +1186,15 @@ impl Catalog {
             }).optional()?;
         let (source, root, expected, relative, identity, mtime_100ns, only_file) =
             row.ok_or(CatalogError::Unavailable)?;
+        if let Some(permits) = self.source_permits(&SourceId(source.clone()))?
+            && !permits.iter().any(|permit| {
+                path_bytes(Path::new(&permit.name)) == relative
+                    && permit.identity.as_slice() == identity
+                    && permit.matches_content(evidence.byte_length, evidence.sha256)
+            })
+        {
+            return Err(CatalogError::IneligibleSource);
+        }
         if only_file.is_none() {
             self.verify_provider_scope(&windows::stored_path(&root)?)?;
         }

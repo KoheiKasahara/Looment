@@ -1,0 +1,40 @@
+# Windows デスクトップホスト
+
+WPF は隣接する `momentia-desktop-host.exe` を引数なしで起動する。ホストは Windows の `SEM_FAILCRITICALERRORS` と `SEM_NOGPFAULTERRORBOX` が親から継承されていることを確認する。標準入出力はローカルの JSON Lines v1 に使う。要求64KiBと応答1MiBの上限、版・引数・ID・ページサイズを検証する。生のパス、例外、SQL は応答に出さない。エンコーダのフォルダーと出力先は画面で明示選択する。[通信仕様](../desktop/protocol/README.md)
+
+## 合成デモの範囲
+
+ホストのモードは `synthetic_only`。ローカルに作る生成画像、生成したEXIF、未対応形式と破損画像の見本を使用する。デモのSQLiteと原本フォルダーは通常のカタログ領域から分離する。生成時に記録したボリューム・ファイルID、ファイル長、SHA-256の記録を用い、認めた名前だけをワーカーに渡す。許可済みパスの実体をワーカーのハンドルで照合し、JPEG/PNGは実際にコピーしたバイト列を照合してからデコードする。HEICと動画はメタデータだけ扱う。プレビューは承認済み素材の現行IDと生成時のバイト証拠に結び付ける。
+
+ホストと画像ワーカーは同じリビジョンでビルドし、2本を一緒に置く。許可リストを理解する内部メッセージ v2 は新しいメッセージ名を使い、旧版ワーカーでの受理を防ぐ。ローカル合成試験の範囲は固定NTFS上の生成デモ。私的な写真、実際のGoogle Driveや外付けHDDは試験対象外。
+
+`demo_create` は保存済みプロジェクトを開くか作成する。初期走査は `scan_start` で開始し、正常終了を確認してから再選別できる。再起動後はプロジェクトと編集履歴を開ける。保存元の利用可否は走査で更新する。未対応・解析不能・撮影日未解決は個々の項目および要確認一覧に反映する。選別版を指定した連写候補とサムネイルを開き、採用差し替え、Undo/Redoを実行できる。手動編集は期待版に一致する場合だけ適用する。
+
+## ジョブとMP4
+
+走査と書き出しはアプリ専用SQLiteの単一writerをバックグラウンドへ移して1件ずつ行う。処理中に `job_get` と `job_cancel` を使える。別のカタログ操作には `host_busy` を返す。走査は観測と解析の件数、書き出しはステージとエンコードの実数に基づいて進捗を返す。MP4は検証と公開が完了して成功となる。有効なワーカーとエンコーダの子プロセスは Windows Job Object で管理する。親の標準入力が閉じた場合は進行中の仕事を取り消して終了する。
+
+明示設定されたP0-BのFFmpeg/ffprobeとDLL一式を使用し、開始時にファイルのハッシュを照合する。書き出しの計画・出力先はジョブ作成時に保存する。最大120枚の確定計画から、素材ごとの版・バイト長・SHA-256・衝突区分をレンダラーに渡す。登録済み保存元とアプリ領域を出力先の除外に含める。書き出しはH.264 1080p/30fps、1枚あたり1秒のMP4。既存ファイルへの上書きを拒否する。再起動時の進行中ジョブは中断として扱い、明示的なリトライで元の固定計画と出力先を使う。既に公開したMP4はレンダラーの保存済み受領記録と実体の照合で回復する。[レンダラー](renderer.md)・[P0-B](poc-encoder.md)
+
+## Windows x64 の再現手順
+
+Windows GNU Rust 1.100.0 と、カタログの既定のビルド設定を使う。タスク専用GNU環境の `gcc.exe`、`ar.exe`、`dlltool.exe` を指定する。実行用の2本はWPFのビルド出力と同じディレクトリに置く。
+
+```powershell
+$env:CARGO_TARGET_DIR = Join-Path (Get-Location) 'crates/desktop-host/target'
+cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/catalog/Cargo.toml --bin momentia-media-worker
+cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml
+cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml
+```
+
+独立した結合試験はビルド時に `MOMENTIA_SYNTHETIC_TEST_NAMESPACE` を新しいGUIDに設定してからホストを再ビルドする。製品候補をビルドする場合は未設定のシェルを使う。次のテストは作成した合成写真とジョブだけを対象とし、既存のホスト利用とは別領域で行う。 `--encoder` を指定すると、設定したエンコーダでの書き出し、衝突、取り消し、回復と、独立したffprobeおよびフレーム連結点の復号まで検証する。
+
+```powershell
+$env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
+cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml
+py -B crates/desktop-host/tests/windows_host.py --namespace $env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE --host (Join-Path $env:CARGO_TARGET_DIR 'release/momentia-desktop-host.exe') --encoder '<検証済みのP0-B一式>'
+```
+
+2026-11-23のローカルWindows GNU試験ではカタログ7件、ホスト2件、通信例26件が通過した。ホストの結合試験では11件の原本を観測し、対応9件を解析して計20件の進捗を記録した。HEIC・動画は未対応、破損JPEGはスキップとなった。連写候補2枚からの差し替え、再起動とUndo/Redo、ホスト強制終了後の走査リトライ、既定5枚でのH.264 1920×1080・150フレームと連結点の復号を確認した。書き出し中の取り消しと再試行、公開後の中断を模したジョブ行からの受領記録回復も確認した。出力衝突時の既存MP4、および走査・復号・書き出しを通した原本のSHA-256と更新時刻は一致した。同じファイルID・長さ・更新時刻でバイト列だけ変えた合成素材は走査で拒否した。
+
+Windows GNUのlockは、RustSec `8b75c83c3c9142dd18e93d75b8d895a13d285861` とcargo-audit 0.23.0で指摘0件。PNGを応答するBase64は既存の解決グラフにある `base64 0.22.1`（MIT OR Apache-2.0）を直接参照する。SQLite、画像、選別、レンダラーは各既存クレートの版を共有する。配布する実行ファイル、追加ランタイムと同梱通知は配布前監査の対象。[配布前監査](release-audit.md)

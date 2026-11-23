@@ -12,7 +12,11 @@ mod cache;
 mod catalog;
 mod model;
 #[cfg(feature = "runtime")]
+mod synthetic;
+#[cfg(feature = "runtime")]
 mod worker;
+#[cfg(feature = "runtime")]
+pub use synthetic::{SyntheticFile, SyntheticLease, SyntheticWorkspace};
 
 #[cfg(feature = "runtime")]
 pub use catalog::{Catalog, ProgressReader};
