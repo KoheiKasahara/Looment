@@ -205,6 +205,7 @@ internal static partial class Program
         var rebind = Element<Button>(window, "ReconnectLocalSourceButton");
         var scan = Element<Button>(window, "ScanButton");
         var status = Element<TextBlock>(window, "StatusText");
+        var statusBar = Element<Border>(window, "StatusBar");
         await UntilAsync(() => add.IsEnabled);
         CheckReachable(window, "AddLocalSourceButton");
         Check(sources.Items.Count == 1 && sources.SelectedItem is SourceRow { MetadataOnly: false } && !rebind.IsEnabled,
@@ -260,7 +261,7 @@ internal static partial class Program
             }
             Click(window, "Reconnect");
             await UntilAsync(() => reconnect.IsEnabled && (Reconnected() ||
-                status.Text == Labels.Error("privacy_policy")));
+                (statusBar.IsVisible && status.Text == Labels.Error("privacy_policy"))));
             if (!Reconnected())
             {
                 denied++;
