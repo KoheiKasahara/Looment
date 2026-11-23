@@ -52,6 +52,6 @@ WindowsDesktop Runtime 10.0.15 x64 オフラインインストーラーは公式
 
 ## 統合デモの実ファイル監査
 
-Windows x64 のクリーンな開発ビルド `e7ad2af` で、`Build.ps1 -LinkMaps` の6ファイルを監査した。SHA-256 と PE インポート、`runtimeconfig.json`、ネイティブリンク入力をローカルの `evidence.json` に記録した。WPF は公式 SHA-512 と署名を確認した .NET SDK 10.0.404 で作成。NuGet lock の依存は0件。実行時は別に用意した Core と WindowsDesktop 10.0.15 をロードした。外部ランタイムの再配布を検討する場合は公式配布物の通知を照合する。[WPF のライセンス](https://github.com/dotnet/wpf/blob/v10.0.15/LICENSE.TXT)・[WPF の第三者通知](https://github.com/dotnet/wpf/blob/v10.0.15/THIRD-PARTY-NOTICES.TXT)
+Windows x64 のクリーンな開発ビルド `7c09c66` で、`Build.ps1 -LinkMaps` の6ファイルを監査した。SHA-256 と PE インポート、`runtimeconfig.json`、ネイティブリンク入力をローカルの `evidence.json` に記録した。WPF は公式 SHA-512 と署名を確認した .NET SDK 10.0.404 で作成。NuGet lock の依存は0件。Core と WindowsDesktop はともに 10.0.15 を最小値とし、`LatestPatch` で後続の 10.0 パッチを選ぶ。10.0.12 だけのルートでは exe の直接起動が管理コードの実行前に拒否され、確認用ルートでは実際に両方の 10.0.15 をロードした。外部ランタイムの再配布を検討する場合は公式配布物の通知を照合する。[.NET のランタイム指定](https://learn.microsoft.com/en-us/dotnet/core/project-sdk/msbuild-props#runtimeframeworkversion)・[WPF のライセンス](https://github.com/dotnet/wpf/blob/v10.0.15/LICENSE.TXT)・[WPF の第三者通知](https://github.com/dotnet/wpf/blob/v10.0.15/THIRD-PARTY-NOTICES.TXT)
 
 候補 SBOM 83件、PoC SBOM 327件は CycloneDX 1.6 スキーマで検証した。実際のホスト/ワーカーのリンクマップで Rust 標準ライブラリ、Rust 同梱の GCC 14.2.0 と MinGW-w64 RT v12、SQLite の静的オブジェクトを確認。SQLite の C コンパイルには別途 w64devkit GCC 16.2.0 を使用した。ホストと catalog の Windows GNU 解決グラフと lock 全体の RustSec は指摘0件。Tauri PoC の全 lock の既知警告3件は報告に残し、npm advisory と Windows GNU の対象グラフは指摘0件だった。FFmpeg 9.1 は実際に使った外部8ファイルを照合した。
