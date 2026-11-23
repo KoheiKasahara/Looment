@@ -50,30 +50,27 @@ PE の直接 import は FFmpeg の共有DLL 6個と、Windows 提供の `KERNEL3
 
 ## 再現コマンド
 
-上表のソース・署名・ツールをダウンロードしてハッシュと署名鍵を確認した後、PowerShellでアーカイブを展開する。w64devkit の自己解凍アーカイブは Windows の `tar.exe` で展開できる。ビルド時に使用するDLLの別名は `build.sh` が `LN_S=cp -f` で作成するため、管理者権限や開発者モードは不要。`$scratch` には短いローカルディレクトリを指定し、同じディレクトリに PyPI の `pillow-13.0.0-cp314-cp314-win_amd64.whl` を取得する。wheel の SHA-256 は `f7cbb7a64e7ec664775195e4f81923bc8a93d9451b963f844e59118f63147a7a`。[PyPI の配布ファイル](https://pypi.org/project/pillow/13.0.0/#files)
+公式 FFmpeg 9.1 アーカイブを異なる空ディレクトリに展開し、固定した w64devkit で2回ビルドした。それぞれ8ファイルの SHA-256 が既存台帳と完全に一致した。`build.sh` の `SOURCE_DATE_EPOCH=1795418968` は、もとの2つの exe に入っていた PE の時刻を GNU ld で再現する。6 DLL の PE 時刻は0で、確認したファイルの同一性は SHA-256 で判定する。[GNU ld のタイムスタンプ設定](https://sourceware.org/binutils/docs/ld/Environment.html)・[P0-B のハッシュ台帳](../pocs/encoder/binary-sha256.json)
+
+再構築した一式で、同じ Windows x64 端末のソフトウェア・ハードウェア MFT の横／縦4条件が通った。各出力は1080p、30fps、30秒、900フレームで、全編デコードと失敗時のキャンセル・競合・容量不足注入も確認した。別端末で使う場合は対象 Windows とコーデックの条件を確認する。[Windows の実測条件](#windows実測)
+
+上表のソース・署名・ツールを取得してハッシュと署名鍵を確認する。PowerShell 7.2 以降で [Build-VerifiedSuite.ps1](../pocs/encoder/Build-VerifiedSuite.ps1) を使うと、固定 SHA-256 に一致したアーカイブを新規のローカル作業ディレクトリに展開し、8ファイルすべてが既存台帳の SHA-256 に一致したときだけ新規出力フォルダーに確定する。このスクリプトでも新規ビルドから8件の一致を確認した。w64devkit の自己解凍 exe はアーカイブとして展開する。既存フォルダーへの出力はエラーとなる。ビルドのログと中間ファイルは作業ディレクトリに残る。
+
+`$scratch` には短い既存のローカルディレクトリを指定する。合成検証も行う場合は、同じディレクトリに PyPI の `pillow-13.0.0-cp314-cp314-win_amd64.whl` を取得する。wheel の SHA-256 は `f7cbb7a64e7ec664775195e4f81923bc8a93d9451b963f844e59118f63147a7a`。[PyPI の配布ファイル](https://pypi.org/project/pillow/13.0.0/#files)
 
 ```powershell
 $scratch = Join-Path $env:LOCALAPPDATA 'MomentiaEncoderPoc'
-$repo = (Get-Location).Path
-$src = Join-Path $scratch 'ffmpeg-9.1'
-$kit = Join-Path $scratch 'w64devkit\bin'
-$bin = Join-Path $scratch 'ffmpeg-bin'
-$venv = Join-Path $scratch 'harness-venv'
+$bin = Join-Path $scratch 'ffmpeg-rebuilt'
+pwsh -NoProfile -File pocs/encoder/Build-VerifiedSuite.ps1 `
+    -SourceArchive (Join-Path $scratch 'ffmpeg-9.1.tar.xz') `
+    -ToolchainArchive (Join-Path $scratch 'w64devkit-x64-2.11.0.7z.exe') `
+    -OutputDirectory $bin
+if ($LASTEXITCODE) { throw 'Verified FFmpeg build failed' }
+
+$venv = Join-Path $scratch 'harness-rebuilt-venv'
 $wheel = Join-Path $scratch 'pillow-13.0.0-cp314-cp314-win_amd64.whl'
 $pillowSha = 'f7cbb7a64e7ec664775195e4f81923bc8a93d9451b963f844e59118f63147a7a'
 if ((Get-FileHash -LiteralPath $wheel).Hash -ne $pillowSha) { throw 'Wheel hash mismatch' }
-$previousPath = $env:PATH
-try {
-    $env:PATH = "$kit;$env:SystemRoot\System32;$env:SystemRoot"
-    Push-Location -LiteralPath $src
-    try {
-        & (Join-Path $kit 'sh.exe') (Join-Path $repo 'pocs\encoder\build.sh')
-        if ($LASTEXITCODE) { throw 'FFmpeg build failed' }
-    } finally { Pop-Location }
-} finally { $env:PATH = $previousPath }
-New-Item -ItemType Directory -Path $bin
-Copy-Item -LiteralPath (Join-Path $src 'ffmpeg.exe'), (Join-Path $src 'ffprobe.exe') -Destination $bin
-Get-ChildItem -LiteralPath $src -Recurse -Filter '*-*.dll' | Copy-Item -Destination $bin
 py -3.14 -m venv $venv
 if ($LASTEXITCODE) { throw 'venv setup failed' }
 $python = Join-Path $venv 'Scripts\python.exe'

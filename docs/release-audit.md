@@ -57,3 +57,5 @@ Windows x64 のクリーンな開発ビルド `7c09c66` で、`Build.ps1 -LinkMa
 候補 SBOM 83件、PoC SBOM 327件は CycloneDX 1.6 スキーマで検証した。実際のホスト/ワーカーのリンクマップで Rust 標準ライブラリ、Rust 同梱の GCC 14.2.0 と MinGW-w64 RT v12、SQLite の静的オブジェクトを確認。SQLite の C コンパイルには別途 w64devkit GCC 16.2.0 を使用した。ホストと catalog の Windows GNU 解決グラフと lock 全体の RustSec は指摘0件。Tauri PoC の全 lock の既知警告3件は報告に残し、npm advisory と Windows GNU の対象グラフは指摘0件だった。FFmpeg 9.1 は実際に使った外部8ファイルを照合した。
 
 外部 FFmpeg 9.1 の実物については、再リンクにより GCC 16.2.0、MinGW-w64 14.0.0 と avutil の winpthreads 静的オブジェクトを確認した。GCC と MinGW-w64 の固定ソースアーカイブ、通知、w64devkit のビルド定義を照合した。[FFmpeg の静的ランタイム照合](poc-encoder-native.md)
+
+固定した公式ソースとツールから再構築した FFmpeg も2回とも既存の8つの SHA-256 に一致した。再構築した一式でエンコードし、`--encoder-dir` で既存台帳と PE インポートを、`--ffmpeg-source-archive` で対応ソースの SHA-256 と通知を照合した。[再構築の手順と実測](poc-encoder.md#再現コマンド)

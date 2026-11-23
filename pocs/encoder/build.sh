@@ -2,6 +2,9 @@
 # Run from the root of the authenticated FFmpeg 9.1 source tree with w64devkit.
 set -eu
 
+# GNU ld uses the original P0-B PE timestamp for the two executable images.
+export SOURCE_DATE_EPOCH=1795418968
+
 sh ./configure \
     --target-os=mingw32 --arch=x86_64 --cc=gcc \
     --disable-autodetect --disable-network --disable-everything \
