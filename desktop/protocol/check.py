@@ -78,7 +78,7 @@ def check(full_schema):
         framed(response, limits["reply_bytes"])
         operation = operations[request["op"]]
         args = request["args"]
-        assert set(operation["args"]["required"]) == args.keys()
+        assert set(operation["args"]["required"]) <= args.keys() <= operation["args"]["properties"].keys()
         if "limit" in args:
             assert 1 <= args["limit"] <= limits["page_items"]
         if response["ok"]:

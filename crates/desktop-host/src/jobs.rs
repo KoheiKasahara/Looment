@@ -43,6 +43,8 @@ pub struct Host {
     protected: Vec<ProtectedRoot>,
     encoder: Encoder,
     active: Option<Active>,
+    // Set when a job thread panicked and took the Core with it.
+    failed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,6 +277,7 @@ impl Host {
                 verified,
             },
             active: None,
+            failed: false,
         })
     }
 
@@ -313,10 +316,13 @@ impl Host {
 
     fn join(&mut self) -> Result<()> {
         let active = self.active.take().expect("job is active");
-        let (core, job, saved) = active
-            .thread
-            .join()
-            .map_err(|_| Fault::new("host_job_interrupted"))?;
+        let Ok((core, job, saved)) = active.thread.join() else {
+            // The Core went down with the thread. Refuse every later request with a
+            // connection fault so the client restarts the host, which marks the job
+            // interrupted, instead of answering host_busy for the rest of the session.
+            self.failed = true;
+            return Err(Fault::new("host_job_failed"));
+        };
         if job.code.as_deref() == Some("encoder_unverified") {
             self.encoder.verified = false;
         }
@@ -328,6 +334,9 @@ impl Host {
         #[cfg(feature = "catalog-scale-test")]
         if !crate::catalog_scale::read_operation(&request.op) {
             return Err(Fault::new("source_privacy_gate_pending"));
+        }
+        if self.failed {
+            return Err(Fault::new("host_job_failed"));
         }
         self.reap()?;
         match request.op.as_str() {

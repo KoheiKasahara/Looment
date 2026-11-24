@@ -16,6 +16,7 @@ public partial class MainWindow
     private long? _entriesNext;
     private long? _olderJobs;
     private bool _loadingJobHistory;
+    private bool _polling;
     private JobInfo? _job;
     private EncoderInfo? _encoder;
     private (long JobId, string Location)? _chosenExport;
@@ -295,6 +296,11 @@ public partial class MainWindow
         if (_job is JobInfo previous)
         {
             JobInfo current = await CallAsync<JobInfo>("job_get", new { previous.Kind, previous.JobId });
+            if (_job?.JobId != previous.JobId || _job.Kind != previous.Kind)
+            {
+                // Another action chose a different job while this status was in flight.
+                return;
+            }
             SetJob(current, previous.Kind);
             if (previous.Running && !current.Running && _currentScreen == Screen.Recovery)
             {
@@ -369,8 +375,40 @@ public partial class MainWindow
     private void OpenJobSources(object sender, RoutedEventArgs args) =>
         Navigate(_job is { Action: "image_analysis", State: "succeeded" } ? Screen.Review : Screen.Sources);
 
-    private async void OnJobTimer(object? sender, EventArgs args) =>
-        await RunAsync(RefreshJobCoreAsync, clearStatus: false);
+    // Polling runs beside user actions. Routing it through RunAsync disabled every
+    // control twice a second during a job, which flickered and dropped focus.
+    private async void OnJobTimer(object? sender, EventArgs args)
+    {
+        if (_busy || _polling || _closing || !_ready)
+        {
+            return;
+        }
+        _polling = true;
+        try
+        {
+            await RefreshJobCoreAsync();
+        }
+        catch (HostFault fault) when (_ready && !_closing)
+        {
+            ShowStatus(Labels.Error(fault.Code), warning: true);
+            if (IsConnectionFault(fault.Code))
+            {
+                await DisconnectAsync();
+            }
+        }
+        catch (HostFault)
+        {
+            // The session closed while this status was in flight.
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or FormatException)
+        {
+            ShowStatus("処理状態を確認できません。完了・回復で進捗を更新してください。", warning: true);
+        }
+        finally
+        {
+            _polling = false;
+        }
+    }
     private async void RefreshJob(object sender, RoutedEventArgs args) =>
         await RunAsync(RefreshJobCoreAsync);
 

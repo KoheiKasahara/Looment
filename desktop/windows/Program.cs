@@ -26,6 +26,22 @@ internal static class Program
         CultureInfo.CurrentUICulture = CultureInfo.CurrentCulture;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var window = new MainWindow();
+        var recent = new Queue<long>();
+        app.DispatcherUnhandledException += (_, args) =>
+        {
+            // Keep a stray UI exception from closing the app, but stop on a repeating
+            // failure so a broken layout or render loop does not spin forever.
+            long now = Environment.TickCount64;
+            while (recent.Count > 0 && now - recent.Peek() > 10_000)
+            {
+                recent.Dequeue();
+            }
+            recent.Enqueue(now);
+            if (recent.Count <= 3 && args.Exception is not (OutOfMemoryException or InsufficientExecutionStackException))
+            {
+                args.Handled = window.ReportUnexpected();
+            }
+        };
         window.Closed += async (_, _) =>
         {
             try

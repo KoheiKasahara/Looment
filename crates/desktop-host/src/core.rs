@@ -9,7 +9,7 @@ use momentia_catalog::{
 };
 use momentia_catalog::{
     Catalog, GeneratedLocalProof, LocalAnalysisApproval, LocalSourceEnrollment, LocalSourceIntent,
-    MediaWorker, SourceKind, SyntheticWorkspace,
+    MediaWorker, SourceGuidance, SourceKind, SyntheticWorkspace,
 };
 use momentia_projects as projects;
 use projects::{
@@ -155,6 +155,18 @@ struct EditArgs {
     project_id: ProjectId,
     expected_revision: Revision,
     edits: Vec<Edit>,
+    #[serde(default)]
+    reselect: bool,
+}
+
+// `reselect:true` saves the following selection in the same transaction, so an
+// edit is never committed without its plan.
+#[derive(Deserialize)]
+struct HistoryArgs {
+    project_id: ProjectId,
+    expected_revision: Revision,
+    #[serde(default)]
+    reselect: bool,
 }
 
 impl Core {
@@ -598,8 +610,8 @@ impl Core {
                     .filter(|id| args.after.as_deref().is_none_or(|after| *id > after))
                 {
                     let row = self.source_row_by_id(id)?;
-                    rows.push(json!({"source_id":row.id.0,"kind":format!("{:?}",row.kind),
-                        "guidance":format!("{:?}",row.guidance),"available":row.available,
+                    rows.push(json!({"source_id":row.id.0,"kind":source_kind_code(row.kind),
+                        "guidance":guidance_code(row.guidance),"available":row.available,
                         "observed":row.observed,"pending":row.pending,"unsupported":row.unsupported,"skipped":row.skipped}));
                 }
                 Ok(page(rows, args.limit, |row| {
@@ -664,26 +676,33 @@ impl Core {
                 self.require_project(args.project_id)?;
                 let snapshot = self.snapshot()?;
                 self.catalog.project_transaction(|tx| {
-                    projects::apply_edits(
+                    let state = projects::apply_edits(
                         tx,
                         args.project_id,
                         args.expected_revision,
                         &args.edits,
                         &snapshot,
                     )?;
+                    if args.reselect {
+                        projects::regenerate(tx, args.project_id, state.revision, &snapshot)?;
+                    }
                     view(tx, args.project_id)
                 })
             }
             "undo" | "redo" => {
-                let args: RevisionArgs = request.decode()?;
+                let args: HistoryArgs = request.decode()?;
                 self.require_project(args.project_id)?;
+                let snapshot = args.reselect.then(|| self.snapshot()).transpose()?;
                 self.catalog.project_transaction(|tx| {
                     let operation = if request.op == "undo" {
                         projects::undo
                     } else {
                         projects::redo
                     };
-                    operation(tx, args.project_id, args.expected_revision)?;
+                    let state = operation(tx, args.project_id, args.expected_revision)?;
+                    if let Some(snapshot) = &snapshot {
+                        projects::regenerate(tx, args.project_id, state.revision, snapshot)?;
+                    }
                     view(tx, args.project_id)
                 })
             }
@@ -700,6 +719,28 @@ fn view(tx: &Transaction<'_>, id: ProjectId) -> Result<Value> {
         Err(error) => return Err(error.into()),
     };
     Ok(json!(ProjectView { project, plan }))
+}
+
+// Wire values for the WPF client. Kept explicit so a Rust rename cannot change v1.
+fn source_kind_code(kind: SourceKind) -> &'static str {
+    match kind {
+        SourceKind::NativeLocal => "NativeLocal",
+        SourceKind::DriveMirror => "DriveMirror",
+        SourceKind::DriveStream => "DriveStream",
+        SourceKind::UnverifiedProvider => "UnverifiedProvider",
+    }
+}
+
+fn guidance_code(guidance: SourceGuidance) -> &'static str {
+    match guidance {
+        SourceGuidance::None => "None",
+        SourceGuidance::ReconnectLocalSource => "ReconnectLocalSource",
+        SourceGuidance::PrepareLocalMirrorCopy => "PrepareLocalMirrorCopy",
+        SourceGuidance::SaveSelectedFileOfflineThenCopyLocally => {
+            "SaveSelectedFileOfflineThenCopyLocally"
+        }
+        SourceGuidance::VerifyProviderBeforeReading => "VerifyProviderBeforeReading",
+    }
 }
 
 fn source_entry(row: SourceEntry) -> Value {

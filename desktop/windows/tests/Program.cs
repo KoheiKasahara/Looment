@@ -139,6 +139,17 @@ internal static partial class Program
         Check(MainWindow.TryOffset("", out int? empty) && empty is null, "unknown offset retained");
         Check(MainWindow.TryOffset("-09:30", out int? negative) && negative == -570, "negative offset");
         Check(!MainWindow.TryOffset("+25:45", out _), "invalid offset rejected");
+        var burstFrame = new Capture(new WireDay(2026, 1, 2), 30_615_250, null);
+        Check(MainWindow.CorrectionClock(burstFrame.Millis) == "08:30:15" && MainWindow.CorrectionClock(30_600_000) == "08:30",
+            "correction clock shows seconds only when present");
+        Check(MainWindow.TryCorrectionMillis(" 08:30:15 ", burstFrame, out int kept) && kept == 30_615_250,
+            "date-only correction keeps the stored time");
+        Check(MainWindow.TryCorrectionMillis("09:05", burstFrame, out int edited) && edited == 32_700_000 &&
+            MainWindow.TryCorrectionMillis("09:05:07", null, out int seconds) && seconds == 32_707_000 &&
+            !MainWindow.TryCorrectionMillis("25:00", null, out _), "edited correction time");
+        Check(HostProcess.TimeoutFor("apply_edits") > HostProcess.TimeoutFor("thumbnail"), "replanning gets a longer timeout");
+        Check(!Labels.Error("scan_timed_out").Contains("scan_timed_out", StringComparison.Ordinal) &&
+            !Labels.Error("host_job_failed").Contains("host_job_failed", StringComparison.Ordinal), "job failures have labels");
         Check(MainWindow.IsUnderKnownOneDrive(@"C:\OneDrive\albums\out.mp4", [@"c:\OneDrive\"]), "OneDrive folder");
         Check(!MainWindow.IsUnderKnownOneDrive(@"C:\OneDriveArchive\out.mp4", [null, @"C:\OneDrive"]), "OneDrive sibling");
         Console.WriteLine($"protocol_fixtures={count}");
@@ -657,9 +668,20 @@ internal static partial class Program
                     data["next_after"] = 5;
                 }
             }
-            if (operation == "apply_edits")
+            if (operation is "apply_edits" or "undo" or "redo")
             {
-                LastEdits = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!.AsObject();
+                JsonObject request = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!.AsObject();
+                if (operation == "apply_edits")
+                {
+                    LastEdits = request;
+                }
+                if (request["reselect"]?.GetValue<bool>() == true)
+                {
+                    // The edit and its new selection arrive in one reply.
+                    data = fixtures.Data("reselect");
+                    data["project"]!["revision"] = 5;
+                    data["plan"]!["revision"] = 5;
+                }
             }
             if (operation == "reselect" && LastEdits is not null)
             {

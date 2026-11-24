@@ -9,6 +9,9 @@ internal sealed class HostProcess : IHostSession
 {
     internal const string Executable = "momentia-desktop-host.exe";
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
+    // These run synchronously in the host: hashing the encoder suite or replanning a
+    // large catalog can pass 15 s on a slow disk, and a timeout restarts the host.
+    private static readonly TimeSpan LongRequestTimeout = TimeSpan.FromSeconds(60);
     private readonly Process _process;
     private readonly Stream _requests;
     private readonly FramedReader _replies;
@@ -160,7 +163,7 @@ internal sealed class HostProcess : IHostSession
             uint id = ++_requestId;
             byte[] request = Protocol.Encode(id, operation, arguments);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
-            deadline.CancelAfter(RequestTimeout);
+            deadline.CancelAfter(TimeoutFor(operation));
             try
             {
                 // After write, finish this record even if its view changes. Cancelling a
@@ -193,6 +196,10 @@ internal sealed class HostProcess : IHostSession
             _oneCommand.Release();
         }
     }
+
+    internal static TimeSpan TimeoutFor(string operation) => operation is
+        "encoder_configure" or "demo_create" or "reselect" or "apply_edits" or "undo" or "redo"
+        ? LongRequestTimeout : RequestTimeout;
 
     public async ValueTask DisposeAsync()
     {

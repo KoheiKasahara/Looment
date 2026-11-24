@@ -19,7 +19,7 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 | `project_candidates_page` | 版指定の候補を全候補・採用・不採用でページ取得する |
 | `thumbnail` | 承認済みの `media_id` と `revision_id` を指定し、PNGを1枚取得する |
 | `reselect`、`plan_page`、`notices_page`、`burst_members_page` | 選別を現行版に保存し、採用順・理由・要確認項目と連写内の候補を版指定で読む |
-| `apply_edits`、`undo`、`redo` | #7の編集バッチ、履歴操作を現行版に適用する |
+| `apply_edits`、`undo`、`redo` | #7の編集バッチ、履歴操作を現行版に適用する。`reselect:true` で再選別まで1回で保存する |
 | `encoder_get`、`encoder_configure` | 状態を確認し、利用者が選択したディレクトリ内の信頼済みバイナリをハッシュ照合する |
 | `export_start`、`job_get`、`job_cancel`、`job_retry` | 確定済みの選別版で書き出しを開始し、走査／書き出しの状態を監視・制御する |
 | `jobs_page` | 起動後も、許可された合成プロジェクトのジョブを新しい順に取得する |
@@ -28,7 +28,7 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 
 `project_candidates_page` は許可された保存元の現在のカタログを `media_id` 順に返す。各行の `selected` と0始まりの `slot` は保存済み選別版の全枠と、素材ID・素材revisionの組で照合する。同じファイルの別revisionや書き出しに使う完全一致コピーは元の採用枠を継承しない。 `filter` は `all`、`selected`、`not_selected`。変更したフィルターや選別版では `after:null` から始める。元の選別版と選別後の保存元利用可否は独立して表示できる。
 
-更新は `project_id` と `expected_revision` を要求する。再選別前の更新応答に `plan:null` があり得る。書き出しは現在版の保存済み計画に対する明示操作であり、要確認が残る場合は `selection_plan_needs_review` を返す。ジョブのキーは `kind` と `job_id`。進捗の母数が未確定なら `total:null`、リトライは実際に使うジョブキーを返す。
+更新は `project_id` と `expected_revision` を要求する。再選別前の更新応答に `plan:null` があり得る。`apply_edits`・`undo`・`redo` に任意の `reselect:true` を付けると、同じトランザクションで再選別も保存し、新しい `plan` を返す。再選別できない場合は編集も保存しない。WPFはこの形で編集する。書き出しは現在版の保存済み計画に対する明示操作であり、要確認が残る場合は `selection_plan_needs_review` を返す。ジョブのキーは `kind` と `job_id`。進捗の母数が未確定なら `total:null`、リトライは実際に使うジョブキーを返す。
 
 `jobs_page` は `before:null` から始め、古い履歴には前回の `next_before` を渡す。件数は最大100件で、対象が一つもない場合や末尾には `next_before:null` を返す。各行は `job_get` と同じ状態、進捗、理由コードを返す。保存先や保存元のパスは含めない。書き出し先は、WPFが今回の起動中に自分で選んだ場合に限って保持する。処理中の履歴要求には `host_busy` を返す。
 

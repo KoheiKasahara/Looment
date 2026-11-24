@@ -25,6 +25,8 @@ public partial class MainWindow
     private List<SelectionSlot> _slots = [];
     private AssetKey? _focusBurstSlot;
     private AssetKey? _previewed;
+    private int? _timelineSlot;
+    private (AssetKey Asset, Capture Capture)? _correctionBase;
     private string CatalogFilterValue => CatalogFilter.SelectedIndex switch
     {
         1 => "selected",
@@ -143,17 +145,26 @@ public partial class MainWindow
         CatalogEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         CatalogEmpty.Text = filter == "all" ? "表示できる素材がありません。保存元の索引を確認してください。"
             : "この採用状態の素材はありません。";
-        if (restoreFocus && CatalogList.SelectedItem is PhotoCard selected)
+        if (restoreFocus)
         {
-            CatalogList.ScrollIntoView(selected);
-            _ = CatalogList.Dispatcher.BeginInvoke(() =>
-            {
-                if (ReferenceEquals(CatalogList.SelectedItem, selected))
-                {
-                    (CatalogList.ItemContainerGenerator.ContainerFromItem(selected) as ListBoxItem)?.Focus();
-                }
-            }, System.Windows.Threading.DispatcherPriority.Loaded);
+            FocusSelectedItem(CatalogList);
         }
+    }
+
+    private static void FocusSelectedItem(ListBox list)
+    {
+        if (list.SelectedItem is not { } selected)
+        {
+            return;
+        }
+        list.ScrollIntoView(selected);
+        _ = list.Dispatcher.BeginInvoke(() =>
+        {
+            if (ReferenceEquals(list.SelectedItem, selected))
+            {
+                (list.ItemContainerGenerator.ContainerFromItem(selected) as ListBoxItem)?.Focus();
+            }
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     private async Task LoadSlotsAsync(long? after, bool resetPager)
@@ -248,6 +259,11 @@ public partial class MainWindow
         {
             project_id = project.Project, expected_revision = project.Revision
         }), fillSettings: false);
+        ShowPlanStatus();
+    }
+
+    private void ShowPlanStatus()
+    {
         if (_view?.Plan is not { } plan)
         {
             throw new HostFault("protocol_error");
@@ -258,31 +274,57 @@ public partial class MainWindow
             warning: plan.SlotCount == 0 || plan.BlockingNotices != 0);
     }
 
-    private Task ReloadAfterEditAsync() => _currentScreen switch
+    private Task ReloadAfterEditAsync(bool timelineFocus, int? timelineSlot = null) => _currentScreen switch
     {
         Screen.Review => LoadReviewAsync(preserveCatalogPage: true),
-        Screen.Timeline => LoadSlotsAsync(null, resetPager: true),
+        Screen.Timeline => ReloadTimelineAsync(timelineSlot ?? _timelineSlot ?? 0, timelineFocus),
         _ => Task.CompletedTask
     };
 
-    private async Task ApplyCoreAsync(object[] edits, AssetKey? edited = null)
+    // Stay on the page that holds the chosen slot. Returning to page 1 after each
+    // move left slot 0 selected, so the next Ctrl+Down moved a different photo.
+    private async Task ReloadTimelineAsync(int slot, bool restoreFocus)
+    {
+        if (_view?.Plan is { SlotCount: > 0 } plan)
+        {
+            slot = Math.Clamp(slot, 0, plan.SlotCount - 1);
+        }
+        int page = Math.Max(0, slot) / PageSize;
+        _slotBack.Clear();
+        for (int index = 0; index < page; index++)
+        {
+            _slotBack.Push(index == 0 ? null : (long)index * PageSize - 1);
+        }
+        await LoadSlotsAsync(page == 0 ? null : (long)page * PageSize - 1, resetPager: false);
+        int selected = _slots.FindIndex(item => item.Slot == slot);
+        if (selected >= 0)
+        {
+            TimelineList.SelectedIndex = selected;
+        }
+        if (restoreFocus)
+        {
+            FocusSelectedItem(TimelineList);
+        }
+    }
+
+    private async Task ApplyCoreAsync(object[] edits, AssetKey? edited = null, int? timelineSlot = null)
     {
         if (_view?.Project is not { } project)
         {
             return;
         }
+        bool timelineFocus = TimelineList.IsKeyboardFocusWithin;
+        // The host saves the edit and the new selection in one transaction.
         SetProject(await CallAsync<ProjectView>("apply_edits", new
         {
-            project_id = project.Project, expected_revision = project.Revision, edits
+            project_id = project.Project, expected_revision = project.Revision, edits, reselect = true
         }), fillSettings: false);
         if (edited is not null)
         {
             _knownEdited.Add(edited.MediaId);
         }
-        // A mutation can commit even if the following reselect is refused by the host.
-        // Keep the new revision visible and do not retry the edit automatically.
-        await RegenerateAsync();
-        await ReloadAfterEditAsync();
+        ShowPlanStatus();
+        await ReloadAfterEditAsync(timelineFocus, timelineSlot);
     }
 
     private async Task HistoryCoreAsync(string action)
@@ -291,14 +333,15 @@ public partial class MainWindow
         {
             return;
         }
+        bool timelineFocus = TimelineList.IsKeyboardFocusWithin;
         await RunAsync(async () =>
         {
             SetProject(await CallAsync<ProjectView>(action, new
             {
-                project_id = project.Project, expected_revision = project.Revision
+                project_id = project.Project, expected_revision = project.Revision, reselect = true
             }), fillSettings: false);
-            await RegenerateAsync();
-            await ReloadAfterEditAsync();
+            ShowPlanStatus();
+            await ReloadAfterEditAsync(timelineFocus);
         });
     }
 
@@ -331,6 +374,7 @@ public partial class MainWindow
         ReviewDetails.Text = photo?.Description ?? "";
         CorrectionDate.SelectedDate = null;
         CorrectionTime.Text = CorrectionOffset.Text = CorrectionEvent.Text = "";
+        _correctionBase = null;
         SelectionSlot? saved = await PreviewSlotAsync(photo);
         if (CurrentPhoto() != photo)
         {
@@ -345,15 +389,17 @@ public partial class MainWindow
             }
             if (saved.Capture is { } capture)
             {
+                _correctionBase = (saved.Selected, capture);
                 CorrectionDate.SelectedDate = capture.Day.ToDateTime();
-                CorrectionTime.Text = TimeSpan.FromMilliseconds(capture.Millis).ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+                CorrectionTime.Text = CorrectionClock(capture.Millis);
                 CorrectionOffset.Text = capture.OffsetMinutes is int offset
                     ? $"{(offset < 0 ? "-" : "+")}{Math.Abs(offset) / 60:00}:{Math.Abs(offset) % 60:00}" : "";
             }
             if (saved.Event.ValueKind == System.Text.Json.JsonValueKind.Object &&
-                saved.Event.TryGetProperty("Manual", out var manual))
+                saved.Event.TryGetProperty("Manual", out var manual) &&
+                manual.ValueKind == System.Text.Json.JsonValueKind.Number && manual.TryGetInt64(out long manualEvent))
             {
-                CorrectionEvent.Text = manual.GetInt64().ToString(CultureInfo.InvariantCulture);
+                CorrectionEvent.Text = manualEvent.ToString(CultureInfo.InvariantCulture);
             }
         }
         if (photo?.ThumbnailKey is AssetKey key && _ready)
@@ -516,7 +562,17 @@ public partial class MainWindow
     }
 
     private void NoticeSelected(object sender, SelectionChangedEventArgs args) { if (_loaded) UpdateControls(); }
-    private void TimelineSlotChanged(object sender, SelectionChangedEventArgs args) { if (_loaded) UpdateControls(); }
+    private void TimelineSlotChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (CurrentSlot() is SelectionSlot slot)
+        {
+            _timelineSlot = slot.Slot;
+        }
+        if (_loaded)
+        {
+            UpdateControls();
+        }
+    }
     private async void CatalogFilterChanged(object sender, SelectionChangedEventArgs args)
     {
         if (_loaded && _currentScreen == Screen.Review && _view?.Plan is not null)
@@ -551,8 +607,11 @@ public partial class MainWindow
     }
     private async void NextBurst(object sender, RoutedEventArgs args) => await RunAsync(() => LoadBurstAsync(_burstNext));
     private async void NextNotices(object sender, RoutedEventArgs args) => await RunAsync(() => LoadNoticesAsync(_noticesNext));
-    private async void ReselectClicked(object sender, RoutedEventArgs args) =>
-        await RunAsync(async () => { await RegenerateAsync(); await ReloadAfterEditAsync(); });
+    private async void ReselectClicked(object sender, RoutedEventArgs args)
+    {
+        bool timelineFocus = TimelineList.IsKeyboardFocusWithin;
+        await RunAsync(async () => { await RegenerateAsync(); await ReloadAfterEditAsync(timelineFocus); });
+    }
     private async void UndoClicked(object sender, RoutedEventArgs args) => await HistoryCoreAsync("undo");
     private async void RedoClicked(object sender, RoutedEventArgs args) => await HistoryCoreAsync("redo");
 
@@ -571,8 +630,11 @@ public partial class MainWindow
     {
         if (CurrentPhoto()?.Asset is AssetKey key)
         {
-            await RunAsync(() => ApplyCoreAsync([Edits.Clear(key)]));
-            _knownEdited.Remove(key.MediaId);
+            await RunAsync(async () =>
+            {
+                await ApplyCoreAsync([Edits.Clear(key)]);
+                _knownEdited.Remove(key.MediaId);
+            });
         }
     }
 
@@ -621,13 +683,14 @@ public partial class MainWindow
             return;
         }
         if (CorrectionDate.SelectedDate is not DateTime date ||
-            !TimeOnly.TryParseExact(CorrectionTime.Text, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out TimeOnly time) ||
+            !TryCorrectionMillis(CorrectionTime.Text, _correctionBase is { } current && current.Asset == key ? current.Capture : null,
+                out int millis) ||
             !TryOffset(CorrectionOffset.Text, out int? offset))
         {
             ShowStatus("撮影日・時刻・時差の形式を確認してください。時差が不明なら空欄のまま指定できます。", warning: true);
             return;
         }
-        var capture = new Capture(WireDay.From(date), (int)time.ToTimeSpan().TotalMilliseconds, offset);
+        var capture = new Capture(WireDay.From(date), millis, offset);
         await RunAsync(() => ApplyCoreAsync([Edits.Media(key, "Capture", capture)], key));
     }
 
@@ -648,6 +711,33 @@ public partial class MainWindow
             value = eventId;
         }
         await RunAsync(() => ApplyCoreAsync([Edits.Media(key, "Event", value)], key));
+    }
+
+    // Show seconds when the saved time has them, so a date-only correction does not
+    // move the photo to the start of its minute and out of its burst.
+    internal static string CorrectionClock(int millis)
+    {
+        var time = TimeSpan.FromMilliseconds(millis);
+        return time.ToString(time.Seconds == 0 && time.Milliseconds == 0 ? @"hh\:mm" : @"hh\:mm\:ss", CultureInfo.InvariantCulture);
+    }
+
+    internal static bool TryCorrectionMillis(string text, Capture? saved, out int millis)
+    {
+        text = text.Trim();
+        if (saved is not null && text == CorrectionClock(saved.Millis))
+        {
+            // Unchanged clock text keeps the stored sub-second value.
+            millis = saved.Millis;
+            return true;
+        }
+        millis = 0;
+        if (!TimeOnly.TryParseExact(text, ["HH:mm", "HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None,
+                out TimeOnly time))
+        {
+            return false;
+        }
+        millis = (int)time.ToTimeSpan().TotalMilliseconds;
+        return true;
     }
 
     internal static bool TryOffset(string text, out int? offset)
@@ -721,12 +811,7 @@ public partial class MainWindow
             {
                 throw new HostFault("protocol_error");
             }
-            await ApplyCoreAsync(Edits.Move(slot, other), slot.Selected);
-            var moved = _slots.FindIndex(item => item.Selected == slot.Selected);
-            if (moved >= 0)
-            {
-                TimelineList.SelectedIndex = moved;
-            }
+            await ApplyCoreAsync(Edits.Move(slot, other), slot.Selected, timelineSlot: adjacent);
         });
     }
 
