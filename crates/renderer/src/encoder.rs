@@ -7,29 +7,82 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::{Control, Error, FPS, Phase, Preset, winfs::Directory, winjob::Runner};
+use crate::{
+    Control, Error, Phase, Preset, probe,
+    soundtrack::{SAMPLE_RATE, SoundtrackFormat, fade_out_samples},
+    winfs::Directory,
+    winjob::Runner,
+};
 
 pub(crate) const VERIFIED_BUILD: &str = "ffmpeg-9.1-74e4393595cf2b5857f0da925c4e0dd74ea306e5-p0-b";
+pub(crate) const VERIFIED_SOUNDTRACK_BUILD: &str =
+    "ffmpeg-9.1-74e4393595cf2b5857f0da925c4e0dd74ea306e5-bgm-1";
 const ENCODER_HASHES: &str = include_str!("../../../pocs/encoder/binary-sha256.json");
+// Empty until a reproduced Windows build of build-bgm.sh is registered.
+const SOUNDTRACK_ENCODER_HASHES: &str =
+    include_str!("../../../pocs/encoder/binary-sha256-bgm.json");
 const STDOUT_LIMIT: usize = 2 * 1024 * 1024;
+const SOUNDTRACK_STDOUT_LIMIT: usize = 6 * 1024 * 1024;
+pub(crate) const SOUNDTRACK_BITRATE: &str = "192k";
+
+/// Which registered FFmpeg configuration a directory holds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EncoderSuite {
+    /// The P0-B build: silent H.264 only.
+    VideoOnly,
+    /// The BGM build: P0-B plus local audio decoding and `aac_mf`.
+    Soundtrack,
+}
+
+impl EncoderSuite {
+    fn ledger(self) -> &'static str {
+        match self {
+            Self::VideoOnly => ENCODER_HASHES,
+            Self::Soundtrack => SOUNDTRACK_ENCODER_HASHES,
+        }
+    }
+
+    pub(crate) fn build(self) -> &'static str {
+        match self {
+            Self::VideoOnly => VERIFIED_BUILD,
+            Self::Soundtrack => VERIFIED_SOUNDTRACK_BUILD,
+        }
+    }
+}
 
 pub struct VerifiedEncoder {
     directory: Directory,
     ffmpeg: PathBuf,
     ffprobe: PathBuf,
+    suite: EncoderSuite,
     provenance: [u8; 32],
     _binaries: Vec<File>,
 }
 
+/// A ledger counts only with the eight P0-B file names and lowercase SHA-256
+/// values. An empty or partial ledger never verifies a directory.
+pub(crate) fn registered(suite: EncoderSuite) -> Option<BTreeMap<String, String>> {
+    let parse = |text| serde_json::from_str::<BTreeMap<String, String>>(text).ok();
+    let reference = parse(ENCODER_HASHES)?;
+    let ledger = parse(suite.ledger())?;
+    (ledger.len() == 8
+        && ledger.keys().eq(reference.keys())
+        && ledger.values().all(|value| {
+            value.len() == 64
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        }))
+    .then_some(ledger)
+}
+
 impl VerifiedEncoder {
-    /// Accept the exact native P0-B suite from a trusted, app-managed local directory.
+    /// Accept an exact registered native suite from a trusted, app-managed local directory.
     pub fn open(path: &Path) -> Result<Self, Error> {
         let directory = Directory::open(path, false)?;
-        let hashes: BTreeMap<String, String> =
-            serde_json::from_str(ENCODER_HASHES).map_err(|_| Error::UnverifiedEncoder)?;
+        let hashes = registered(EncoderSuite::VideoOnly).ok_or(Error::UnverifiedEncoder)?;
         // The Windows loader also checks the app directory for system imports.
         for entry in fs::read_dir(directory.path())? {
             let name = entry?.file_name();
@@ -45,25 +98,33 @@ impl VerifiedEncoder {
         }
 
         let mut binaries = Vec::new();
-        for (name, expected) in &hashes {
+        let mut observed = BTreeMap::new();
+        for name in hashes.keys() {
             let mut file = directory.read(OsStr::new(name))?;
             let length = file.metadata()?.len();
             if length > 100_000_000 {
                 return Err(Error::UnverifiedEncoder);
             }
             let digest = crate::transfer(&mut file, &mut std::io::sink(), length, || Ok(()))?;
-            let mut observed = String::with_capacity(64);
+            let mut hex = String::with_capacity(64);
             for byte in digest {
-                write!(&mut observed, "{byte:02x}").expect("write to String");
+                write!(&mut hex, "{byte:02x}").expect("write to String");
             }
-            if observed != *expected {
-                return Err(Error::UnverifiedEncoder);
-            }
+            observed.insert(name.clone(), hex);
             binaries.push(file);
         }
+        let (suite, hashes) = [EncoderSuite::VideoOnly, EncoderSuite::Soundtrack]
+            .into_iter()
+            .find_map(|suite| {
+                registered(suite)
+                    .filter(|ledger| *ledger == observed)
+                    .map(|ledger| (suite, ledger))
+            })
+            .ok_or(Error::UnverifiedEncoder)?;
         Ok(Self {
             ffmpeg: directory.path().join("ffmpeg.exe"),
             ffprobe: directory.path().join("ffprobe.exe"),
+            suite,
             provenance: Sha256::digest(
                 serde_json::to_vec(&hashes).map_err(|_| Error::UnverifiedEncoder)?,
             )
@@ -73,23 +134,35 @@ impl VerifiedEncoder {
         })
     }
 
+    pub fn suite(&self) -> EncoderSuite {
+        self.suite
+    }
+
+    pub fn supports_soundtrack(&self) -> bool {
+        self.suite == EncoderSuite::Soundtrack
+    }
+
     pub(crate) fn provenance(&self) -> [u8; 32] {
         self.provenance
     }
 
-    pub(crate) fn encode(
+    /// Decode the snapshot to exactly `seconds` of 48 kHz stereo PCM: trim a
+    /// longer track, pad a shorter one with silence and fade out the end.
+    pub(crate) fn prepare_soundtrack(
         &self,
         runner: &Runner<'_>,
         work: &Directory,
-        preset: Preset,
-        frames: u32,
-        control: &Control,
+        format: SoundtrackFormat,
+        seconds: u32,
     ) -> Result<(), Error> {
-        // The handle-based suite remains pinned throughout the child runs.
-        let (width, height) = preset.dimensions();
-        let aspect = format!("{width}:{height}");
-        let frames_arg = frames.to_string();
-        let mut last_frame = 0;
+        let samples = seconds * SAMPLE_RATE;
+        let fade = fade_out_samples(seconds);
+        let filter = format!(
+            "aresample={SAMPLE_RATE},aformat=sample_fmts=s16:channel_layouts=stereo,\
+             atrim=end_sample={samples},apad=whole_len={samples},\
+             afade=t=out:start_sample={}:nb_samples={fade}",
+            samples - fade
+        );
         runner.run(
             &self.ffmpeg,
             work.path(),
@@ -103,13 +176,100 @@ impl VerifiedEncoder {
                 "-protocol_whitelist",
                 "file",
                 "-f",
-                "image2",
-                "-framerate",
-                "1",
-                "-start_number",
-                "1",
+                format.demuxer(),
                 "-i",
-                "%06d.ppm",
+                "soundtrack.bin",
+                "-map",
+                "0:a:0",
+                "-map_metadata",
+                "-1",
+                "-map_chapters",
+                "-1",
+                "-vn",
+                "-sn",
+                "-dn",
+                "-af",
+                &filter,
+                "-c:a",
+                "pcm_s16le",
+                "-f",
+                "s16le",
+                "audio.pcm",
+            ],
+            Phase::Soundtrack,
+            0,
+            || {},
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn encode(
+        &self,
+        runner: &Runner<'_>,
+        work: &Directory,
+        preset: Preset,
+        frames: u32,
+        soundtrack: bool,
+        control: &Control,
+    ) -> Result<(), Error> {
+        if soundtrack && !self.supports_soundtrack() {
+            return Err(Error::UnverifiedEncoder);
+        }
+        // The handle-based suite remains pinned throughout the child runs.
+        let (width, height) = preset.dimensions();
+        let aspect = format!("{width}:{height}");
+        let frames_arg = frames.to_string();
+        let sample_rate = SAMPLE_RATE.to_string();
+        let mut last_frame = 0;
+        let inputs: &[&str] = &[
+            "-hide_banner",
+            "-v",
+            "error",
+            "-xerror",
+            "-nostdin",
+            "-n",
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "image2",
+            "-framerate",
+            "1",
+            "-start_number",
+            "1",
+            "-i",
+            "%06d.ppm",
+        ];
+        let streams: &[&str] = if soundtrack {
+            &[
+                "-f",
+                "s16le",
+                "-sample_rate",
+                &sample_rate,
+                "-ch_layout",
+                "stereo",
+                "-i",
+                "audio.pcm",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-map_metadata",
+                "-1",
+                "-map_metadata:s:v",
+                "-1",
+                "-map_metadata:s:a",
+                "-1",
+                "-map_chapters",
+                "-1",
+                "-c:a",
+                "aac_mf",
+                "-b:a",
+                SOUNDTRACK_BITRATE,
+                "-sn",
+                "-dn",
+            ]
+        } else {
+            &[
                 "-map",
                 "0:v:0",
                 "-map_metadata",
@@ -121,43 +281,44 @@ impl VerifiedEncoder {
                 "-an",
                 "-sn",
                 "-dn",
-                "-vf",
-                "scale=out_color_matrix=bt709,format=nv12,fps=30",
-                "-c:v",
-                "h264_mf",
-                "-hw_encoding",
-                "0",
-                "-b:v",
-                "6M",
-                "-frames:v",
-                &frames_arg,
-                "-aspect",
-                &aspect,
-                "-colorspace",
-                "bt709",
-                "-color_primaries",
-                "bt709",
-                "-color_trc",
-                "iec61966-2-1",
-                "-color_range",
-                "tv",
-                "-progress",
-                "progress.txt",
-                "-movflags",
-                "+faststart",
-                "-f",
-                "mp4",
-                "partial.mp4",
-            ],
-            Phase::Encode,
-            0,
-            || {
-                if let Some(frame) = progress_frame(work) {
-                    last_frame = last_frame.max(frame.min(frames));
-                }
-                control.set(Phase::Encode, last_frame, frames);
-            },
-        )?;
+            ]
+        };
+        let video: &[&str] = &[
+            "-vf",
+            "scale=out_color_matrix=bt709,format=nv12,fps=30",
+            "-c:v",
+            "h264_mf",
+            "-hw_encoding",
+            "0",
+            "-b:v",
+            "6M",
+            "-frames:v",
+            &frames_arg,
+            "-aspect",
+            &aspect,
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "iec61966-2-1",
+            "-color_range",
+            "tv",
+            "-progress",
+            "progress.txt",
+            "-movflags",
+            "+faststart",
+            "-f",
+            "mp4",
+            "partial.mp4",
+        ];
+        let args: Vec<&str> = [inputs, streams, video].concat();
+        runner.run(&self.ffmpeg, work.path(), &args, Phase::Encode, 0, || {
+            if let Some(frame) = progress_frame(work) {
+                last_frame = last_frame.max(frame.min(frames));
+            }
+            control.set(Phase::Encode, last_frame, frames);
+        })?;
         Ok(())
     }
 
@@ -167,9 +328,21 @@ impl VerifiedEncoder {
         work: &Directory,
         preset: Preset,
         slots: u32,
+        soundtrack: bool,
         control: &Control,
     ) -> Result<(), Error> {
         control.set(Phase::Probe, 0, 0);
+        let (frames, limit) = if soundtrack {
+            (
+                "frame=stream_index,best_effort_timestamp,nb_samples:stream:format:chapter",
+                SOUNDTRACK_STDOUT_LIMIT,
+            )
+        } else {
+            (
+                "frame=best_effort_timestamp:stream:format:chapter",
+                STDOUT_LIMIT,
+            )
+        };
         let bytes = runner.run(
             &self.ffprobe,
             work.path(),
@@ -186,21 +359,33 @@ impl VerifiedEncoder {
                 "-count_frames",
                 "-show_frames",
                 "-show_entries",
-                "frame=best_effort_timestamp:stream:format:chapter",
+                frames,
                 "-of",
                 "json",
                 "partial.mp4",
             ],
             Phase::Probe,
-            STDOUT_LIMIT,
+            limit,
             || {},
         )?;
-        verify_probe(&bytes, preset, slots)?;
+        probe::verify(&bytes, preset, slots, soundtrack)?;
 
         control.set(Phase::Decode, 0, 0);
-        runner.run(
-            &self.ffmpeg,
-            work.path(),
+        let streams: &[&str] = if soundtrack {
+            &[
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0",
+                "-c:v",
+                "wrapped_avframe",
+                "-c:a",
+                "pcm_s16le",
+            ]
+        } else {
+            &["-map", "0:v:0", "-c:v", "wrapped_avframe"]
+        };
+        let args: Vec<&str> = [
             &[
                 "-hide_banner",
                 "-v",
@@ -215,18 +400,12 @@ impl VerifiedEncoder {
                 "mov",
                 "-i",
                 "partial.mp4",
-                "-map",
-                "0:v:0",
-                "-c:v",
-                "wrapped_avframe",
-                "-f",
-                "null",
-                "-",
-            ],
-            Phase::Decode,
-            0,
-            || {},
-        )?;
+            ][..],
+            streams,
+            &["-f", "null", "-"],
+        ]
+        .concat();
+        runner.run(&self.ffmpeg, work.path(), &args, Phase::Decode, 0, || {})?;
         Ok(())
     }
 
@@ -247,105 +426,4 @@ fn progress_frame(work: &Directory) -> Option<u32> {
         .lines()
         .rev()
         .find_map(|line| line.strip_prefix("frame=")?.trim().parse().ok())
-}
-
-#[derive(Deserialize)]
-struct Probe {
-    frames: Vec<Frame>,
-    streams: Vec<Stream>,
-    chapters: Vec<serde_json::Value>,
-    format: Container,
-}
-
-#[derive(Deserialize)]
-struct Frame {
-    best_effort_timestamp: i64,
-}
-
-#[derive(Deserialize)]
-struct Stream {
-    codec_type: String,
-    codec_name: String,
-    codec_tag_string: String,
-    pix_fmt: String,
-    width: u32,
-    height: u32,
-    sample_aspect_ratio: String,
-    r_frame_rate: String,
-    avg_frame_rate: String,
-    time_base: String,
-    nb_read_frames: String,
-    duration: String,
-    #[serde(default)]
-    tags: BTreeMap<String, String>,
-    #[serde(default)]
-    side_data_list: Vec<serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-struct Container {
-    duration: String,
-    #[serde(default)]
-    tags: BTreeMap<String, String>,
-}
-
-fn verify_probe(bytes: &[u8], preset: Preset, slots: u32) -> Result<(), Error> {
-    let probe: Probe = serde_json::from_slice(bytes).map_err(|_| Error::InvalidVideo)?;
-    let [stream] = probe.streams.as_slice() else {
-        return Err(Error::InvalidVideo);
-    };
-    let expected = slots * FPS;
-    if !probe.chapters.is_empty()
-        || stream.codec_type != "video"
-        || stream.codec_name != "h264"
-        || stream.codec_tag_string != "avc1"
-        || stream.pix_fmt != "yuv420p"
-        || (stream.width, stream.height) != preset.dimensions()
-        || stream.sample_aspect_ratio != "1:1"
-        || !rate_is_fps(&stream.r_frame_rate)
-        || !rate_is_fps(&stream.avg_frame_rate)
-        || stream.nb_read_frames.parse::<u32>().ok() != Some(expected)
-        || probe.frames.len() != expected as usize
-        || !within_one_frame(&stream.duration, slots)
-        || !within_one_frame(&probe.format.duration, slots)
-        || !stream.side_data_list.is_empty()
-        || probe.format.tags.keys().any(|tag| {
-            !matches!(
-                tag.as_str(),
-                "major_brand" | "minor_version" | "compatible_brands" | "encoder"
-            )
-        })
-        || stream.tags.keys().any(|tag| {
-            !matches!(
-                tag.as_str(),
-                "language" | "handler_name" | "vendor_id" | "encoder"
-            )
-        })
-    {
-        return Err(Error::InvalidVideo);
-    }
-    let (num, denom) = fraction(&stream.time_base).ok_or(Error::InvalidVideo)?;
-    if probe.frames.iter().enumerate().any(|(index, frame)| {
-        i128::from(frame.best_effort_timestamp) * i128::from(num) * i128::from(FPS)
-            != index as i128 * i128::from(denom)
-    }) {
-        return Err(Error::InvalidVideo);
-    }
-    Ok(())
-}
-
-fn fraction(value: &str) -> Option<(u32, u32)> {
-    let (num, denom) = value.split_once('/')?;
-    let (num, denom): (u32, u32) = (num.parse().ok()?, denom.parse().ok()?);
-    (num > 0 && denom > 0).then_some((num, denom))
-}
-
-fn rate_is_fps(value: &str) -> bool {
-    fraction(value).is_some_and(|(num, denom)| u64::from(num) == u64::from(denom) * u64::from(FPS))
-}
-
-fn within_one_frame(value: &str, seconds: u32) -> bool {
-    value
-        .parse::<f64>()
-        .is_ok_and(|value| (value - f64::from(seconds)).abs() <= 1.0 / f64::from(FPS))
 }

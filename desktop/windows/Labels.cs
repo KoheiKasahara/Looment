@@ -131,6 +131,11 @@ internal static class Labels
         "export_encoder_failed" => "エンコーダが書き出しに失敗しました。エンコーダの設定を確認して再試行してください。",
         "export_validation_failed" => "書き出した MP4 を確認できませんでした。再試行してください。",
         "export_manifest_invalid" or "export_manifest_conflict" => "書き出しの記録が一致しません。別のファイル名で書き出してください。",
+        "encoder_soundtrack_required" => "BGM を付けるには、BGM 対応の検証済みエンコーダを設定してください。",
+        "export_music_unavailable" => "BGM のファイルが見つかりません。ドライブを接続するか、BGM を選び直してください。",
+        "export_music_changed" => "BGM のファイルが選んだ後に変更されました。BGM を選び直して書き出してください。",
+        "export_music_path_unsafe" => "この BGM は読み込めません。ローカルドライブにある通常のファイルを選んでください。",
+        "export_music_unsupported" => "この BGM は読み込めません。128 MiB 以下の MP3・M4A・FLAC・WAV を選んでください。",
         _ => $"操作を完了できませんでした（{code}）。"
     };
 

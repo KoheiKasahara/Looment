@@ -1,6 +1,6 @@
 use std::{
     ffi::OsStr,
-    fs::File,
+    fs::{self, File},
     io::{Cursor, Read, Write},
     path::{Component, Path},
 };
@@ -14,8 +14,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    AssetKey, Error, Manifest, Slot, SourceLocation, overlaps, transfer, winfs::Directory,
-    winjob::Runner, write_atomic,
+    AssetKey, Error, Manifest, Slot, SourceLocation, VerifiedEncoder, overlaps,
+    soundtrack::{SAMPLE_RATE, SOUNDTRACK_PROCESSING, Soundtrack, SoundtrackReceipt, pcm_bytes},
+    transfer,
+    winfs::Directory,
+    winjob::Runner,
+    write_atomic,
 };
 
 const MAX_PNG: u64 = 16 * 1024 * 1024;
@@ -81,6 +85,119 @@ impl Stage<'_> {
         write_atomic(self.job, &receipt_name, &receipt, true)?;
         self.write_ppm(&stem, pixels.as_rgb8(), (width, height))?;
         Ok(false)
+    }
+
+    /// Leave exactly the plan's duration of decoded PCM as `audio.pcm` in the
+    /// attempt. Returns whether the job's verified PCM was reused.
+    pub(crate) fn soundtrack(
+        &self,
+        track: &Soundtrack,
+        path: Option<&Path>,
+        encoder: &VerifiedEncoder,
+    ) -> Result<bool, Error> {
+        let seconds = self.manifest.plan.slots.len() as u32;
+        let expected = pcm_bytes(seconds);
+        let receipt = |pcm_sha256, pcm_bytes| SoundtrackReceipt {
+            original_sha256: track.sha256,
+            original_bytes: track.byte_length,
+            format: track.format,
+            processing: SOUNDTRACK_PROCESSING.into(),
+            encoder_suite_sha256: encoder.provenance(),
+            samples: seconds * SAMPLE_RATE,
+            pcm_sha256,
+            pcm_bytes,
+        };
+        if let Some(pcm) = self.soundtrack_cache(&receipt, expected) {
+            self.runner.check()?;
+            File::create_new(self.attempt.path().join("audio.pcm"))?.write_all(&pcm)?;
+            return Ok(true);
+        }
+
+        self.snapshot_soundtrack(track, path.ok_or(Error::SoundtrackUnavailable)?)?;
+        encoder
+            .prepare_soundtrack(self.runner, self.attempt, track.format, seconds)
+            .map_err(|error| match error {
+                Error::EncoderExit { .. } => Error::SoundtrackUnsupported,
+                other => other,
+            })?;
+        fs::remove_file(self.attempt.path().join("soundtrack.bin"))?;
+        let mut pcm = Vec::new();
+        self.attempt
+            .read(OsStr::new("audio.pcm"))?
+            .take(expected + 1)
+            .read_to_end(&mut pcm)?;
+        if pcm.len() as u64 != expected {
+            return Err(Error::SoundtrackUnsupported);
+        }
+        let receipt = receipt(Sha256::digest(&pcm).into(), expected);
+        let receipt = serde_json::to_vec(&receipt).map_err(|_| Error::InvalidManifest)?;
+        self.runner.check()?;
+        // As with the PNGs, a crash between the two writes leaves a receipt
+        // that does not describe the PCM, which is then regenerated.
+        write_atomic(self.job, "soundtrack.pcm", &pcm, true)?;
+        write_atomic(self.job, "soundtrack.json", &receipt, true)?;
+        Ok(false)
+    }
+
+    fn soundtrack_cache(
+        &self,
+        expected: &impl Fn([u8; 32], u64) -> SoundtrackReceipt,
+        length: u64,
+    ) -> Option<Vec<u8>> {
+        let mut bytes = Vec::new();
+        self.job
+            .read(OsStr::new("soundtrack.json"))
+            .ok()?
+            .take(4097)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        let saved: SoundtrackReceipt = serde_json::from_slice(&bytes).ok()?;
+        if saved != expected(saved.pcm_sha256, length) {
+            return None;
+        }
+        bytes.clear();
+        self.job
+            .read(OsStr::new("soundtrack.pcm"))
+            .ok()?
+            .take(length + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        let hash: [u8; 32] = Sha256::digest(&bytes).into();
+        (bytes.len() as u64 == length && hash == saved.pcm_sha256).then_some(bytes)
+    }
+
+    /// Copy the music file into the attempt and keep the copy only if the
+    /// same stream matches the frozen length and SHA-256.
+    fn snapshot_soundtrack(&self, track: &Soundtrack, path: &Path) -> Result<(), Error> {
+        let local = |error| match error {
+            Error::Io(_) => Error::SoundtrackUnavailable,
+            Error::UnsafePath => Error::SoundtrackUnsafePath,
+            other => other,
+        };
+        let name = path.file_name().ok_or(Error::SoundtrackUnsafePath)?;
+        let parent = Directory::open(path.parent().ok_or(Error::SoundtrackUnsafePath)?, true)
+            .map_err(local)?;
+        // Never feed the encoder its own binaries or another job's files.
+        if parent.path().starts_with(self.work_root) || parent.path().starts_with(self.encoder_root)
+        {
+            return Err(Error::SoundtrackUnsafePath);
+        }
+        let mut input = parent.read(name).map_err(local)?;
+        if input.metadata()?.len() != track.byte_length {
+            return Err(Error::SoundtrackChanged);
+        }
+        let mut copy = File::create_new(self.attempt.path().join("soundtrack.bin"))?;
+        let digest = transfer(&mut input, &mut copy, track.byte_length, || {
+            self.runner.check()
+        })
+        .map_err(|error| match error {
+            Error::InvalidManifest => Error::SoundtrackChanged,
+            other => other,
+        })?;
+        if digest != track.sha256 {
+            return Err(Error::SoundtrackChanged);
+        }
+        Ok(())
     }
 
     fn write_ppm(

@@ -198,7 +198,8 @@ internal sealed class HostProcess : IHostSession
     }
 
     internal static TimeSpan TimeoutFor(string operation) => operation is
-        "encoder_configure" or "demo_create" or "reselect" or "apply_edits" or "undo" or "redo"
+        // export_start hashes the chosen music file before it queues the job.
+        "encoder_configure" or "demo_create" or "reselect" or "apply_edits" or "undo" or "redo" or "export_start"
         ? LongRequestTimeout : RequestTimeout;
 
     public async ValueTask DisposeAsync()

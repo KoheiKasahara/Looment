@@ -81,6 +81,19 @@ if ($LASTEXITCODE) { throw 'Pillow install failed' }
 
 `run-*` に合成素材、MP4、`results.json`、ffprobeの検査結果、実行ファイルと依存DLLのハッシュ、両exeの `-version`、`-buildconf`、`-L`、`-encoders`、`-protocols` が残る。`--try-hardware` を付けるとソフトウェア検証に加えて明示的にハードウェアの縦横を試し、ハードウェアのいずれかが失敗した場合は終了コード1を返す。製品化時にビルドが変わる場合は実バイナリで証拠を取り直す。
 
+## BGM 用の構成
+
+BGM は P0-B と別の一式にする。[build-bgm.sh](../pocs/encoder/build-bgm.sh) は P0-B の構成に、利用者の音楽を読むデマルチプレクサ（`mp3`、`flac`、`wav`）とデコーダ（`mp3float`、`aac`、`alac`、`flac`、PCM 各種）、生 PCM の入出力（`pcm_s16le`）、Windows Media Foundation の `aac_mf`、音声フィルタ（`aresample`、`afade`、`apad`）を加える。`mov` は P0-B から有効。GPL・nonfree・version3 は無効のままで、追加部品も LGPL 2.1-or-later に含まれる。H.264 と同じく AAC のエンコードは OS の MFT を使う。`aac` デコーダは書き出した MP4 の音声を全編デコードする検証にも使う。
+
+ハッシュ台帳 [binary-sha256-bgm.json](../pocs/encoder/binary-sha256-bgm.json) は空のまま登録していない。空の台帳ではレンダラーが BGM 一式を受け付けない。Windows x64 で次の手順で登録する。
+
+1. `Build-VerifiedSuite.ps1 -Profile BGM -RecordLedger <新しいJSON>` で初回ビルドし、8ファイルの SHA-256 を記録する。この一式は未確認として扱う。
+2. 記録した JSON を `binary-sha256-bgm.json` に置き、`-Profile BGM` だけを付けて別の空ディレクトリに再ビルドする。8件の一致で再現性を確認する。
+3. 再現した一式で `-version`、`-buildconf`、`-L`、`-encoders`（`h264_mf`、`aac_mf`、`ppm`、`pcm_s16le`、`wrapped_avframe`）、`-protocols` を記録し、レンダラーの BGM 試験と実ホストの試験を実行する。
+4. レンダラーとホストを再ビルドする。台帳はビルド時に埋め込まれる。
+
+2026-11-24 に、固定ソース（SHA-256 一致）を Linux x64 で同じ構成からビルドして確認した。Media Foundation は Windows 専用のため、`aac_mf` と `h264_mf` の代わりに FFmpeg の `aac` と `mpeg4` を試験用だけに有効にした。configure は追加部品の名前をすべて受け付け、`aformat`・`atrim`・`anull` は CLI の依存として入った。合成したサイン波の MP3（ID3・カバー画像付きを含む）、AAC と ALAC の M4A、96kHz FLAC、24bit 5.1ch と 8bit モノラルの WAV、音声付き MP4 から、5秒の動画でそれぞれちょうど 960,000 バイト（48kHz・ステレオ・5秒）の PCM ができた。3秒の曲は残りが無音になり、最後の2秒でフェードアウトした。音声のない MP4、音声でないファイル、未知の WAV コーデックはエラー終了した。PCM と画像の多重化、`ffprobe` の出力、映像と音声の全編デコードも通り、その出力でレンダラーの検査を試験した。Windows の `aac_mf` での出力長、プライミング、再生互換と所要時間は未測定。
+
 ## 家族への配布条件
 
 将来の家族向け配布で FFmpeg を同梱する場合、受領者に対する FFmpeg とランタイムのライセンス、著作権表示、免責、対応ソース提供を配布物に含める。FFmpeg 9.1 は主に LGPL-2.1-or-later で、一部の MIT/X11/BSD 系ファイルは各表示も確認する。共有DLLの差し替えを妨げず、対応ソース一式に正確なソース、変更点、ビルド手順・ツールチェーン情報を添える。FFmpeg CLIとDLLの配布義務、Momentia本体のライセンス、Windowsの Media Foundation 利用条件と H.264 の特許条件はそれぞれ判定する。家族への提供も Q08 の配布ゲートで扱う。[FFmpegの固定版ライセンス](https://github.com/FFmpeg/FFmpeg/blob/74e4393595cf2b5857f0da925c4e0dd74ea306e5/LICENSE.md)・[FFmpeg公式チェックリスト](https://ffmpeg.org/legal.html)・[既存ライセンス表](oss-license-matrix.md#6-ffmpegのビルド使用配布)

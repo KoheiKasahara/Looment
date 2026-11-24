@@ -119,7 +119,7 @@ internal sealed record Notice(AssetKey Target, JsonElement Kind, bool BlocksExpo
     internal string Label => Labels.Notice(Name);
 }
 
-internal sealed record EncoderInfo(string State, string? Code);
+internal sealed record EncoderInfo(string State, string? Code, bool Soundtrack);
 internal sealed record JobPage(List<JobInfo> Items, long? NextBefore);
 internal sealed record JobInfo(string Kind, long JobId, string State, ulong Completed, ulong? Total, string? Code,
     string? Action = null)

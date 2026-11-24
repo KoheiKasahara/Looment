@@ -49,6 +49,7 @@ fn plan(job_id: u64, preset: Preset, assets: &[Vec<u8>]) -> RenderPlan {
                 }
             })
             .collect(),
+        soundtrack: None,
     }
 }
 
@@ -130,6 +131,7 @@ fn rejects_changed_slot_order_and_freezes_manifest() {
         destination_id: [1; 32],
         encoder_build: encoder::VERIFIED_BUILD.into(),
         encoder_suite_sha256: [2; 32],
+        soundtrack: None,
     };
     freeze(&root, &manifest).unwrap();
     freeze(&root, &manifest).unwrap();
@@ -560,4 +562,189 @@ fn checks_registered_storage_and_output_roots_without_touching_declared_provider
             Err(Error::UnsafePath)
         );
     }
+}
+
+fn synthetic_wav(sample_rate: u32, channels: u16, tenths: u32) -> Vec<u8> {
+    let frames = sample_rate * tenths / 10;
+    let data = frames * u32::from(channels) * 2;
+    let mut wav = Vec::with_capacity(44 + data as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16_u32.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&channels.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&(sample_rate * u32::from(channels) * 2).to_le_bytes());
+    wav.extend_from_slice(&(channels * 2).to_le_bytes());
+    wav.extend_from_slice(&16_u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data.to_le_bytes());
+    for frame in 0..frames {
+        let phase = f64::from(frame) * 440.0 * std::f64::consts::TAU / f64::from(sample_rate);
+        let sample = (phase.sin() * 8_000.0) as i16;
+        for _ in 0..channels {
+            wav.extend_from_slice(&sample.to_le_bytes());
+        }
+    }
+    wav
+}
+
+#[test]
+fn inspects_music_by_exact_local_bytes() {
+    let scratch = Scratch::new(1);
+    let wav = synthetic_wav(44_100, 1, 5);
+    let path = scratch.source.join("合成の曲.wav");
+    fs::write(&path, &wav).unwrap();
+    assert_eq!(
+        Soundtrack::inspect(&path),
+        Ok(Soundtrack {
+            byte_length: wav.len() as u64,
+            sha256: Sha256::digest(&wav).into(),
+            format: SoundtrackFormat::Wav,
+        })
+    );
+
+    fs::write(scratch.source.join("notes.wav"), b"plain synthetic text").unwrap();
+    fs::write(scratch.source.join("tiny.mp3"), b"ID3").unwrap();
+    fs::hard_link(&path, scratch.source.join("linked.wav")).unwrap();
+    for (name, error) in [
+        ("notes.wav", Error::SoundtrackUnsupported),
+        ("tiny.mp3", Error::SoundtrackUnsupported),
+        ("missing.wav", Error::SoundtrackUnavailable),
+        ("linked.wav", Error::SoundtrackUnsafePath),
+    ] {
+        assert_eq!(
+            Soundtrack::inspect(&scratch.source.join(name)),
+            Err(error),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        Soundtrack::inspect(Path::new("relative.wav")),
+        Err(Error::SoundtrackUnsafePath)
+    );
+}
+
+#[test]
+fn silent_plans_keep_their_stored_form() {
+    let scratch = Scratch::new(1);
+    let silent = plan(91, Preset::Portrait1080p, &scratch.assets);
+    let stored = serde_json::to_value(&silent).unwrap();
+    assert!(stored.get("soundtrack").is_none());
+    assert_eq!(
+        serde_json::from_value::<RenderPlan>(stored).unwrap(),
+        silent
+    );
+
+    let mut music = silent.clone();
+    music.soundtrack = Some(Soundtrack {
+        byte_length: MAX_SOUNDTRACK_BYTES + 1,
+        sha256: [5; 32],
+        format: SoundtrackFormat::Mp3,
+    });
+    assert_eq!(music.validate(), Err(Error::InvalidManifest));
+}
+
+#[test]
+fn an_empty_ledger_registers_no_suite() {
+    assert!(encoder::registered(EncoderSuite::VideoOnly).is_some());
+    let bgm = include_str!("../../../pocs/encoder/binary-sha256-bgm.json");
+    assert_eq!(
+        encoder::registered(EncoderSuite::Soundtrack).is_none(),
+        bgm.trim() == "{}"
+    );
+}
+
+#[test]
+#[ignore = "requires the Windows BGM suite explicitly supplied by the operator"]
+fn renders_music_and_reuses_the_decoded_soundtrack() {
+    let scratch = Scratch::new(2);
+    let renderer = verified_renderer(&scratch);
+    assert!(
+        renderer.encoder.supports_soundtrack(),
+        "supply the BGM suite"
+    );
+    // A one-second mono track is padded with silence to the two-second video.
+    let wav = synthetic_wav(44_100, 1, 10);
+    let music = scratch.source.join("合成の曲.wav");
+    fs::write(&music, &wav).unwrap();
+    let mut plan = plan(97, Preset::Landscape1080p, &scratch.assets);
+    plan.soundtrack = Some(Soundtrack::inspect(&music).unwrap());
+    let output = scratch.output.join("music.mp4");
+    let render = |music: Option<&Path>| {
+        renderer.render_with_soundtrack(
+            plan.clone(),
+            &output,
+            music,
+            &scratch.protected(),
+            Duration::from_secs(60),
+            &Control::default(),
+            |key| scratch.resolve(key),
+        )
+    };
+
+    let first = render(Some(&music)).unwrap();
+    assert_eq!((first.frame_count, first.duration_seconds), (60, 2));
+    assert!(!first.reused_soundtrack);
+    let published = fs::read(&output).unwrap();
+    assert_eq!(<[u8; 32]>::from(Sha256::digest(&published)), first.sha256);
+
+    // Without the original file the verified PCM in the job is enough.
+    fs::remove_file(&output).unwrap();
+    fs::remove_file(&music).unwrap();
+    let again = render(None).unwrap();
+    assert!(again.reused_soundtrack);
+    assert_eq!(again.reused_frames, 2);
+    assert_eq!(
+        <[u8; 32]>::from(Sha256::digest(fs::read(&output).unwrap())),
+        again.sha256
+    );
+
+    // A changed file never replaces the frozen evidence of another job.
+    fs::write(&music, synthetic_wav(48_000, 2, 10)).unwrap();
+    plan.job_id = 98;
+    let changed = scratch.output.join("changed.mp4");
+    assert_eq!(
+        renderer.render_with_soundtrack(
+            plan.clone(),
+            &changed,
+            Some(&music),
+            &scratch.protected(),
+            Duration::from_secs(60),
+            &Control::default(),
+            |key| scratch.resolve(key),
+        ),
+        Err(Error::SoundtrackChanged)
+    );
+    assert!(!changed.exists());
+    scratch.assert_unchanged();
+}
+
+#[test]
+#[ignore = "requires the Windows BGM suite explicitly supplied by the operator"]
+fn stops_on_music_the_suite_cannot_decode() {
+    let scratch = Scratch::new(1);
+    let renderer = verified_renderer(&scratch);
+    let mut bytes = synthetic_wav(44_100, 2, 5);
+    // Keep the RIFF/WAVE signature but corrupt the format chunk.
+    bytes[20..22].copy_from_slice(&0x7777_u16.to_le_bytes());
+    let music = scratch.source.join("broken.wav");
+    fs::write(&music, &bytes).unwrap();
+    let mut plan = plan(99, Preset::Portrait1080p, &scratch.assets);
+    plan.soundtrack = Some(Soundtrack::inspect(&music).unwrap());
+    let output = scratch.output.join("broken.mp4");
+    assert_eq!(
+        renderer.render_with_soundtrack(
+            plan,
+            &output,
+            Some(&music),
+            &scratch.protected(),
+            Duration::from_secs(30),
+            &Control::default(),
+            |key| scratch.resolve(key),
+        ),
+        Err(Error::SoundtrackUnsupported)
+    );
+    assert!(!output.exists());
 }

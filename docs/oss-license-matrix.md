@@ -126,7 +126,7 @@ MIT等の小さな処理を移植する場合も、元repo、固定SHA、元path
 
 採用版のCargo/npm lockから、実行時、build時、optional feature、テスト素材、配布binary、フォント/BGM等を一覧にする。SBOMと第三者表示を生成し、機械判定でunknown/複数license/例外が残ったものは本文を確認する。`cargo deny`/advisoryやnpm auditは補助であり、出力が通ることだけで配布適合を保証しない。
 
-`LICENSES/`・第三者表示・対応source配布物等の具体的な配置は配布Issueで決める。本書自体は将来installerへ必要な全文を代わりに同梱したものではない。公開OSSのサンプル写真にも別権利があり、ライセンス不明の画像や個人写真をfixtureにしない。MVPは無音とする。UIフォント等を同梱する場合はその許諾も登録し、外部配信に依存しない。
+`LICENSES/`・第三者表示・対応source配布物等の具体的な配置は配布Issueで決める。本書自体は将来installerへ必要な全文を代わりに同梱したものではない。公開OSSのサンプル写真にも別権利があり、ライセンス不明の画像や個人写真をfixtureにしない。MVPは無音とする。BGM は利用者が自分で選んだローカルの音楽だけを使い、Momentia は音源を同梱しない。BGM 用の FFmpeg 一式で追加する部品は LGPL 2.1-or-later の範囲にある。UIフォント等を同梱する場合はその許諾も登録し、外部配信に依存しない。
 
 ## 8. 未解決事項
 

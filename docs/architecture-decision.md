@@ -144,7 +144,7 @@ Windows Cloud Files APIのplaceholderフラグがGoogle Driveでも必ず使え�
 | Remotion + browser | Reactで演出可能。ただしChromium/Node、独自ライセンス、実行経路による通信を追加監査 | MVP不採用 |
 | Windows Media Foundation直接 | Windowsとの親和性。COM/encoder/タイムスタンプ処理を独自実装 | FFmpegの代替調査経路 |
 
-画像1枚を30fpsで30フレーム保持し、N枚なら30Nフレーム・N秒。MVPはクロスフェードなし、音声なし。縦横混在はfit＋余白を既定とし、顔や主題の自動クロップを行わない。16:9と9:16を選べる。画像の向きはstaging前に確定させる。
+画像1枚を30fpsで30フレーム保持し、N枚なら30Nフレーム・N秒。MVPはクロスフェードなし、音声なし。BGM は任意で、利用者が選んだローカルの音楽を別の検証済み FFmpeg 一式で 48kHz ステレオの PCM にし、`aac_mf` で AAC にする（[BGM 用の構成](poc-encoder.md#bgm-用の構成)）。縦横混在はfit＋余白を既定とし、顔や主題の自動クロップを行わない。16:9と9:16を選べる。画像の向きはstaging前に確定させる。
 
 ### バイナリとコーデック
 

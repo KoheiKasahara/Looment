@@ -150,6 +150,10 @@ internal static partial class Program
         Check(HostProcess.TimeoutFor("apply_edits") > HostProcess.TimeoutFor("thumbnail"), "replanning gets a longer timeout");
         Check(!Labels.Error("scan_timed_out").Contains("scan_timed_out", StringComparison.Ordinal) &&
             !Labels.Error("host_job_failed").Contains("host_job_failed", StringComparison.Ordinal), "job failures have labels");
+        Check(HostProcess.TimeoutFor("export_start") > HostProcess.TimeoutFor("thumbnail"), "music hashing gets a longer timeout");
+        Check(new[] { "encoder_soundtrack_required", "export_music_unavailable", "export_music_changed",
+            "export_music_path_unsafe", "export_music_unsupported" }.All(code => !Labels.Error(code).Contains(code, StringComparison.Ordinal)),
+            "music failures have labels");
         Check(MainWindow.IsUnderKnownOneDrive(@"C:\OneDrive\albums\out.mp4", [@"c:\OneDrive\"]), "OneDrive folder");
         Check(!MainWindow.IsUnderKnownOneDrive(@"C:\OneDriveArchive\out.mp4", [null, @"C:\OneDrive"]), "OneDrive sibling");
         Console.WriteLine($"protocol_fixtures={count}");

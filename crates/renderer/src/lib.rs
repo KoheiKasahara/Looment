@@ -1,5 +1,7 @@
 mod encoder;
 mod guard;
+mod probe;
+mod soundtrack;
 mod staging;
 mod winfs;
 mod winjob;
@@ -8,7 +10,7 @@ use std::{
     ffi::OsStr,
     fmt,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::{
@@ -18,12 +20,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use encoder::VerifiedEncoder;
+pub use encoder::{EncoderSuite, VerifiedEncoder};
 pub use guard::{ProtectedRoot, RootKind};
 use momentia_image_poc::{MAX_ENCODED_BYTES, RENDER_NORMALIZATION_VERSION, WorkerBudget};
 use momentia_windows_privacy::{Image, check_local_dumps};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
+pub use soundtrack::{MAX_SOUNDTRACK_BYTES, Soundtrack, SoundtrackFormat};
 
 use crate::{
     winfs::{Directory, check_name, move_same_volume, publish_handle},
@@ -84,11 +87,18 @@ pub struct RenderPlan {
     pub versions: Versions,
     pub preset: Preset,
     pub slots: Vec<Slot>,
+    /// Absent in silent plans, so their stored form and manifests stay unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soundtrack: Option<Soundtrack>,
 }
 
 impl RenderPlan {
     fn validate(&self) -> Result<(), Error> {
         if !(1..=MAX_SLOTS).contains(&self.slots.len())
+            || self
+                .soundtrack
+                .as_ref()
+                .is_some_and(|track| !(1..=MAX_SOUNDTRACK_BYTES).contains(&track.byte_length))
             || self.slots.iter().enumerate().any(|(index, slot)| {
                 slot.position as usize != index
                     || slot.reason.len() > 512
@@ -127,6 +137,7 @@ pub enum Phase {
     #[default]
     Ready,
     Stage,
+    Soundtrack,
     Encode,
     Probe,
     Decode,
@@ -192,6 +203,13 @@ pub enum Error {
         reason: momentia_image_poc::Skip,
     },
     InvalidVideo,
+    /// The plan has music but the configured suite is the silent P0-B build.
+    SoundtrackEncoder,
+    SoundtrackUnavailable,
+    SoundtrackChanged,
+    SoundtrackUnsafePath,
+    /// Not a recognized container, too large, or FFmpeg could not decode it.
+    SoundtrackUnsupported,
     OutputExists,
     Cancelled,
     TimedOut,
@@ -222,6 +240,7 @@ pub struct Rendered {
     pub duration_seconds: u32,
     pub sha256: [u8; 32],
     pub reused_frames: usize,
+    pub reused_soundtrack: bool,
     pub recovered_publication: bool,
 }
 
@@ -236,6 +255,8 @@ struct Manifest {
     fps: u32,
     frame_count: u32,
     dimensions: (u32, u32),
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    soundtrack: Option<soundtrack::SoundtrackOutput>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -279,9 +300,36 @@ impl Renderer {
         protected_roots: &[ProtectedRoot],
         timeout: Duration,
         control: &Control,
+        locate: impl FnMut(AssetKey) -> Option<SourceLocation>,
+    ) -> Result<Rendered, Error> {
+        self.render_with_soundtrack(
+            plan,
+            output,
+            None,
+            protected_roots,
+            timeout,
+            control,
+            locate,
+        )
+    }
+
+    /// As `render`, with the backend-approved music file for `plan.soundtrack`.
+    /// The file is only opened when the job holds no verified decoded PCM.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_with_soundtrack(
+        &self,
+        plan: RenderPlan,
+        output: &Path,
+        soundtrack: Option<&Path>,
+        protected_roots: &[ProtectedRoot],
+        timeout: Duration,
+        control: &Control,
         mut locate: impl FnMut(AssetKey) -> Option<SourceLocation>,
     ) -> Result<Rendered, Error> {
         plan.validate()?;
+        if plan.soundtrack.is_some() && !self.encoder.supports_soundtrack() {
+            return Err(Error::SoundtrackEncoder);
+        }
         let runner = Runner {
             cancel: &control.cancelled,
             deadline: Instant::now().checked_add(timeout).ok_or(Error::TimedOut)?,
@@ -322,13 +370,17 @@ impl Renderer {
         }
         let manifest = Manifest {
             version: 1,
-            encoder_build: encoder::VERIFIED_BUILD.into(),
+            encoder_build: self.encoder.suite().build().into(),
             encoder_suite_sha256: self.encoder.provenance(),
             renderer_normalization: RENDER_NORMALIZATION_VERSION.into(),
             frame_count: slots * FPS,
             fps: FPS,
             dimensions: plan.preset.dimensions(),
             destination_id: destination.finalize().into(),
+            soundtrack: plan
+                .soundtrack
+                .as_ref()
+                .map(|_| soundtrack::SoundtrackOutput::new(slots, encoder::SOUNDTRACK_BITRATE)),
             plan,
         };
         let job_name = format!("job-{:016x}", manifest.plan.job_id);
@@ -369,12 +421,20 @@ impl Renderer {
             let reused = stage.process(slot, &mut locate)?;
             reused_frames += usize::from(reused);
         }
+        let mut reused_soundtrack = false;
+        if let Some(track) = &manifest.plan.soundtrack {
+            runner.check()?;
+            control.set(Phase::Soundtrack, 0, 1);
+            reused_soundtrack = stage.soundtrack(track, soundtrack, &self.encoder)?;
+        }
+        let with_soundtrack = manifest.plan.soundtrack.is_some();
 
         self.encoder.encode(
             &runner,
             &attempt,
             manifest.plan.preset,
             manifest.frame_count,
+            with_soundtrack,
             control,
         )?;
 
@@ -401,8 +461,14 @@ impl Renderer {
         let sha256 = transfer(&mut finished, &mut destination, bytes, || runner.check())?;
         copy.sync_all()?;
         drop(copy);
-        self.encoder
-            .validate(&runner, &attempt, manifest.plan.preset, slots, control)?;
+        self.encoder.validate(
+            &runner,
+            &attempt,
+            manifest.plan.preset,
+            slots,
+            with_soundtrack,
+            control,
+        )?;
 
         runner.check()?;
         control.set(Phase::Publish, 0, 0);
@@ -431,7 +497,46 @@ impl Renderer {
             duration_seconds: slots,
             sha256,
             reused_frames,
+            reused_soundtrack,
             recovered_publication: false,
+        })
+    }
+}
+
+impl Soundtrack {
+    /// Record the exact bytes of a backend-approved local music file. The
+    /// path must name a regular file on a fixed or removable local drive; the
+    /// same handle checks as the photo snapshots reject links and online-only
+    /// files. The path is not retained.
+    pub fn inspect(path: &Path) -> Result<Self, Error> {
+        let unavailable = |error| match error {
+            Error::Io(_) => Error::SoundtrackUnavailable,
+            Error::UnsafePath => Error::SoundtrackUnsafePath,
+            other => other,
+        };
+        let name = path.file_name().ok_or(Error::SoundtrackUnsafePath)?;
+        let parent = Directory::open(path.parent().ok_or(Error::SoundtrackUnsafePath)?, true)
+            .map_err(unavailable)?;
+        let mut file = parent.read(name).map_err(unavailable)?;
+        let byte_length = file.metadata()?.len();
+        if !(12..=MAX_SOUNDTRACK_BYTES).contains(&byte_length) {
+            return Err(Error::SoundtrackUnsupported);
+        }
+        let mut head = [0; 12];
+        file.read_exact(&mut head)?;
+        let format = SoundtrackFormat::sniff(&head).ok_or(Error::SoundtrackUnsupported)?;
+        file.seek(SeekFrom::Start(0))?;
+        let sha256 =
+            transfer(&mut file, &mut io::sink(), byte_length, || Ok(())).map_err(|error| {
+                match error {
+                    Error::InvalidManifest => Error::SoundtrackChanged,
+                    other => other,
+                }
+            })?;
+        Ok(Self {
+            byte_length,
+            sha256,
+            format,
         })
     }
 }
@@ -474,6 +579,7 @@ fn recover_publication(
         duration_seconds: manifest.plan.slots.len() as u32,
         sha256: saved.sha256,
         reused_frames: 0,
+        reused_soundtrack: false,
         recovered_publication: true,
     })
 }

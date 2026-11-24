@@ -31,3 +31,10 @@ CREATE TABLE IF NOT EXISTS desktop_job_projects (
 CREATE TABLE IF NOT EXISTS desktop_job_analysis (
     job_id INTEGER PRIMARY KEY REFERENCES desktop_jobs(id) ON DELETE CASCADE
 ) STRICT;
+
+-- The music file chosen for an export. Its byte evidence is in the plan; the
+-- path stays here so the renderer manifest never holds it.
+CREATE TABLE IF NOT EXISTS desktop_job_music (
+    job_id INTEGER PRIMARY KEY REFERENCES desktop_jobs(id) ON DELETE CASCADE,
+    path TEXT NOT NULL CHECK(length(path) BETWEEN 1 AND 32767)
+) STRICT;
