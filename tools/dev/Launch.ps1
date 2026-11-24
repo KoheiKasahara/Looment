@@ -3,8 +3,7 @@ param(
     [string] $Build,
     [string] $RuntimeRoot,
     [switch] $Wait,
-    [switch] $PassThru,
-    [switch] $PersonalLocal
+    [switch] $PassThru
 )
 
 . "$PSScriptRoot\LocalBuild.ps1"
@@ -24,7 +23,7 @@ if (!$IsWindows -or ![Environment]::Is64BitProcess) {
     throw 'Use x64 PowerShell on Windows.'
 }
 $null = Assert-LocalPath $LocalOut
-$purpose = if ($PersonalLocal) { 'personal-local-preview' } else { 'synthetic-developer-demo' }
+$purpose = 'personal-local-preview'
 if ($PSBoundParameters.ContainsKey('Build')) {
     if ($Build -notmatch $StageName) { throw 'Name a build directory from out/local-demo with -Build.' }
     $stage = Assert-LocalPath (Join-Path $LocalOut $Build)
@@ -49,8 +48,7 @@ if ($PSBoundParameters.ContainsKey('Build')) {
         }
     }
     if ($null -eq $metadata) {
-        $buildCommand = if ($PersonalLocal) { 'tools/dev/Build.ps1 -PersonalLocal' } else { 'tools/dev/Build.ps1' }
-        throw "No $purpose build found. Run $buildCommand first."
+        throw "No $purpose build found. Run tools/dev/Build.ps1 first."
     }
 }
 if ($metadata['purpose'] -cne $purpose) {
@@ -85,7 +83,8 @@ $settings.Environment['DOTNET_ROOT_X64'] = $runtime.Root
 $settings.Environment['DOTNET_EnableDiagnostics'] = '0'
 $settings.Environment['DOTNET_DbgEnableMiniDump'] = '0'
 $settings.Environment['COMPlus_DbgEnableMiniDump'] = '0'
-$settings.Environment['MOMENTIA_DESKTOP_EXPECTED_MODE'] = if ($PersonalLocal) { 'personal_local' } else { 'synthetic_only' }
+# Older personal stages read this variable at startup.
+$settings.Environment['MOMENTIA_DESKTOP_EXPECTED_MODE'] = 'personal_local'
 $process = [Diagnostics.Process]::Start($settings)
 if ($PassThru) { Write-Output $process }
 if ($Wait) {

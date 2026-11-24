@@ -1,7 +1,8 @@
 //! Compile-time-only read binding for an externally seeded generated catalog.
 use crate::{
-    DEFAULT_NAMESPACE, demo,
+    demo,
     protocol::{Fault, Result},
+    reserved_namespace,
 };
 use momentia_catalog::{Catalog, SyntheticWorkspace};
 use momentia_projects::{self as projects, ProjectId};
@@ -11,8 +12,7 @@ use std::os::windows::ffi::OsStrExt;
 const PROJECT_NAME: &str = "合成索引 50,000 件";
 
 pub fn check_namespace(namespace: &str) -> Result<()> {
-    // Do not touch the normal sandbox, even in a misconfigured test build.
-    if namespace == DEFAULT_NAMESPACE || cfg!(feature = "local-source-test") {
+    if reserved_namespace(namespace) || cfg!(feature = "local-source-test") {
         return Err(Fault::new("scale_fixture_invalid"));
     }
     Ok(())

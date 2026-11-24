@@ -77,7 +77,7 @@ Windows x64、SDK 10.0.404、Core／Windows Desktop 10.0.15のReleaseを900×620
 
 サムネイル取得対象は0件。画像処理、実家族写真、Drive／外付けドライブ、クラッシュ時の診断はこの測定の対象外。
 
-隣接するホストとworkerには、[実索引の再現手順](desktop-index-scale.md)に従ってシードした読み取り専用の試験構成を使う。通常版の合成デモと隔離する。
+隣接するホストとworkerには、[実索引の再現手順](desktop-index-scale.md)に従ってシードした読み取り専用の試験構成を使う。専用のGUIDで個人用と他の合成試験から領域を分ける。
 
 ```powershell
 dotnet build desktop/windows/tests/Momentia.Desktop.Tests.csproj -c Release -p:RestoreLockedMode=true
