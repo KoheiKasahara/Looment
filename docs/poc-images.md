@@ -18,7 +18,8 @@ cargo +1.100.0 build --manifest-path pocs/images/Cargo.toml --release --locked
 ## デコードと色の範囲
 
 - マジックバイトでJPEG/PNGを判定し、ファイルサイズ・寸法・画像種別をデコーダ呼び出し前に検査する。JPEGは8bitのグレースケールと一般的な3成分のベースライン／プログレッシブを対象とする。PNGは静止画の1〜8bitで、インデックスカラーと透過を含む。APNG、16bit PNG、CMYK JPEG等は理由付きでスキップする。
-- ICC付きはプロファイルの種類を問わず `unsupported_color` にする。Display P3の有効な合成ICCを埋め込んだJPEG/PNGで確認した。ICCの伸長・解釈は行わない。PNGのHDRタグや対象外の `cICP`、sRGB指定がなく標準フォールバック値と異なる `gAMA`/`cHRM`、JPEG/PNG EXIFのsRGB以外の `ColorSpace` も同じ扱い。宣言が確認できるものは `tagged_srgb`、指定のないものは `assumed_srgb`。プロファイル変換とHDR処理は出荷前の色管理ゲートで判断する。
+- RGB JPEGの埋め込みICCはsRGBに変換する。変換できないJPEG ICC、PNGのICCやHDRタグ、対象外の `cICP`、sRGB指定がなく標準フォールバック値と異なる `gAMA`/`cHRM` は `unsupported_color` とする。埋め込みICCがなく、EXIFの `ColorSpace` がsRGB以外の場合も同じ扱い。宣言を確認または変換できたものは `tagged_srgb`、指定のないものは `assumed_srgb`。
+- MPF付きJPEGでは主画像の終端までを復号する。内容照合用のSHA-256には補助データを含むファイル全体を使う。
 - `DateTimeOriginal`、`DateTimeDigitized`、`DateTime` の順で範囲を検証し、対応するサブ秒とoffsetを取得する。offsetなしと不正を区別し、壁時計時刻を保存する。日時がなければファイルmtimeを低信頼の別ソースとして返す。破損EXIFは `invalid` として扱い、向き不明は1。GPS情報の抽出やサムネイルへのコピーは行わない。
 - Windowsでは固定・リムーバブルディスク上の明示指定済みローカルファイルを対象にする。親ディレクトリのredirect、葉のreparse/offline/recall属性や、デバイス・UNCパスを拒否する。葉は `OPEN_REPARSE_POINT` と `OPEN_NO_RECALL` を指定した読み取りハンドルで開き、属性・サイズ・mtimeを同じハンドルで確認する。ディレクトリの同時差し替えとストリーミングプロバイダーの動作保証は #5/#6 のsource境界で扱う。 [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
 
@@ -65,7 +66,7 @@ Cargoの安定リリースを使用し、チェックサムを含め `Cargo.lock
 | `kamadak-exif 0.6.2` | 追加featureなし。サイズが制限されたEXIFを読む | BSD-2-Clause |
 | `sha2 0.11.1` | 追加featureなし。全体SHA-256 | MIT OR Apache-2.0 |
 | `crc32fast 1.5.0` | PNGから統合された `default,std`。チャンクCRC | MIT OR Apache-2.0 |
-| テスト用 `moxcms 0.8.1` | 合成Display P3 ICCを生成。実行時にも `image` が同版を推移依存として使う | BSD-3-Clause OR Apache-2.0 |
+| `moxcms 0.8.1` | JPEGのICC色変換。試験では合成Display P3 ICCも生成 | BSD-3-Clause OR Apache-2.0 |
 
 - JPEGの推移依存は `zune-jpeg 0.5.15` の `default,neon,std,x86` と `zune-core 0.5.3` の `std`。両方MIT／Apache-2.0／Zlibの選択式。PNGは `png 0.18.1`、`flate2 1.1.11` のRust backend（`miniz_oxide`）、`fdeflate 0.3.7` 等。アクティブなcodec依存はRustで、HEIC/AVIF・C zlib・外部変換ツールはリンクしない。
 - DCTの推移依存は `rustdct 0.7.1`、`rustfft 6.4.1` の `avx,default,neon,sse`、`transpose 0.2.3` 等。EXIFの `mutate_once 0.1.2` はBSD-2-Clause、色計算の `moxcms`／`pxfm` はBSD-3-Clause OR Apache-2.0、ビルド時の `unicode-ident` は `(MIT OR Apache-2.0) AND Unicode-3.0`。GNUのrelease実行ファイルのPE importはOS標準DLLのみ。今回の成果物はソースと合成fixtureで、配布用バイナリや同梱codecは含まない。リリース時は実際に同梱・リンクされる成果物を確定し、各選択ライセンスの本文・著作権表示・NOTICEを用意する。CLIに通信処理はなく、実行時通信のパケット捕捉は未実施。
