@@ -326,76 +326,93 @@ impl Stage<'_> {
         slot: &Slot,
         locate: &mut impl FnMut(AssetKey) -> Option<SourceLocation>,
     ) -> Result<tempfile::TempPath, Error> {
-        let unavailable = Error::SourceUnavailable {
+        let location = locate(slot.source).ok_or(Error::SourceUnavailable {
             position: slot.position,
-        };
-        let location = locate(slot.source).ok_or(unavailable)?;
-        if !location
-            .relative_file
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
-        {
-            return Err(Error::UnsafePath);
-        }
-        let root = Directory::open(&location.approved_root, true).map_err(|error| match error {
-            Error::Io(_) => Error::SourceUnavailable {
-                position: slot.position,
-            },
+        })?;
+        snapshot_source(
+            &location,
+            slot.position,
+            slot.byte_length,
+            slot.sha256,
+            self.attempt,
+            &[self.output],
+            &[self.work_root, self.encoder_root],
+            self.runner,
+        )
+    }
+}
+
+/// Copy the exact approved bytes of a source file into `into`. The source
+/// root may not contain any of `outputs` or overlap any of `private`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn snapshot_source(
+    location: &SourceLocation,
+    position: u32,
+    byte_length: u64,
+    sha256: [u8; 32],
+    into: &Directory,
+    outputs: &[&Path],
+    private: &[&Path],
+    runner: &Runner<'_>,
+) -> Result<tempfile::TempPath, Error> {
+    let unavailable = || Error::SourceUnavailable { position };
+    let changed = || Error::SourceChanged { position };
+    if !location
+        .relative_file
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err(Error::UnsafePath);
+    }
+    let root = Directory::open(&location.approved_root, true).map_err(|error| match error {
+        Error::Io(_) => unavailable(),
+        _ => error,
+    })?;
+    if let Some(identity) = &location.identity
+        && root.identity()? != identity.root
+    {
+        return Err(changed());
+    }
+    if outputs.iter().any(|output| output.starts_with(root.path()))
+        || private.iter().any(|path| overlaps(path, root.path()))
+    {
+        return Err(Error::UnsafePath);
+    }
+    let absolute = root.path().join(&location.relative_file);
+    let parent = Directory::open(absolute.parent().ok_or(Error::UnsafePath)?, true)?;
+    if !parent.path().starts_with(root.path()) {
+        return Err(Error::UnsafePath);
+    }
+    let mut input = parent
+        .read(absolute.file_name().ok_or(Error::UnsafePath)?)
+        .map_err(|error| match error {
+            Error::Io(_) => unavailable(),
             _ => error,
         })?;
-        let changed = || Error::SourceChanged {
-            position: slot.position,
-        };
-        if let Some(identity) = &location.identity
-            && root.identity()? != identity.root
-        {
-            return Err(changed());
-        }
-        if self.output.starts_with(root.path())
-            || overlaps(self.work_root, root.path())
-            || overlaps(self.encoder_root, root.path())
-        {
-            return Err(Error::UnsafePath);
-        }
-        let absolute = root.path().join(location.relative_file);
-        let parent = Directory::open(absolute.parent().ok_or(Error::UnsafePath)?, true)?;
-        if !parent.path().starts_with(root.path()) {
-            return Err(Error::UnsafePath);
-        }
-        let mut input = parent
-            .read(absolute.file_name().ok_or(Error::UnsafePath)?)
-            .map_err(|error| match error {
-                Error::Io(_) => Error::SourceUnavailable {
-                    position: slot.position,
-                },
-                _ => error,
-            })?;
-        if let Some(identity) = &location.identity
-            && crate::winfs::file_identity(&input)? != identity.file
-        {
-            return Err(changed());
-        }
-        if input.metadata()?.len() != slot.byte_length {
-            return Err(changed());
-        }
+    if let Some(identity) = &location.identity
+        && crate::winfs::file_identity(&input)? != identity.file
+    {
+        return Err(changed());
+    }
+    if input.metadata()?.len() != byte_length {
+        return Err(changed());
+    }
 
-        let mut owned = tempfile::NamedTempFile::new_in(self.attempt.path())?;
-        let digest = transfer(&mut input, &mut owned, slot.byte_length, || {
-            self.runner.check()
-        })
-        .map_err(|error| {
+    let mut owned = tempfile::NamedTempFile::new_in(into.path())?;
+    let digest = transfer(&mut input, &mut owned, byte_length, || runner.check()).map_err(
+        |error| {
             if error == Error::InvalidManifest {
                 changed()
             } else {
                 error
             }
-        })?;
-        if digest != slot.sha256 {
-            return Err(changed());
-        }
-        owned.as_file().sync_all()?;
-        Ok(owned.into_temp_path())
+        },
+    )?;
+    if digest != sha256 {
+        return Err(changed());
     }
+    owned.as_file().sync_all()?;
+    Ok(owned.into_temp_path())
 }
 
 /// Attempt file name of the `index`th music track (the first keeps its

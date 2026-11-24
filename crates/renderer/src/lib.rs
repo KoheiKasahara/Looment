@@ -903,6 +903,67 @@ impl Soundtrack {
     }
 }
 
+/// Longest side of a preview frame.
+pub const PREVIEW_LONG_SIDE: u32 = 960;
+
+/// A fitted, reduced JPEG of one approved photo for the in-app preview.
+/// Text, motion and transitions are drawn by the UI; this shows exactly how
+/// the export fits the photo into `preset` with `fit`. Nothing is kept: the
+/// snapshot lives in a temporary folder inside `work_root`.
+pub struct PreviewFrame {
+    pub jpeg: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub fn preview_frame(
+    work_root: &Path,
+    location: &SourceLocation,
+    byte_length: u64,
+    sha256: [u8; 32],
+    preset: Preset,
+    fit: PhotoFit,
+) -> Result<PreviewFrame, Error> {
+    if !(1..=MAX_ENCODED_BYTES).contains(&byte_length) {
+        return Err(Error::InvalidManifest);
+    }
+    let cancel = AtomicBool::new(false);
+    let runner = Runner {
+        cancel: &cancel,
+        deadline: Instant::now() + Duration::from_secs(30),
+    };
+    let work = Directory::open(work_root, false)?;
+    let scratch = tempfile::Builder::new()
+        .prefix("preview-")
+        .tempdir_in(work.path())?;
+    let scratch = Directory::open(scratch.path(), false)?;
+    let snapshot =
+        staging::snapshot_source(location, 0, byte_length, sha256, &scratch, &[], &[work.path()], &runner)?;
+    let budget = WorkerBudget::default();
+    let dimensions = preset.dimensions();
+    let image = momentia_image_poc::decode_verified(snapshot.as_ref(), sha256, &budget)
+        .and_then(|image| image.into_frame(dimensions, fit.image()))
+        .map_err(|reason| Error::Image {
+            position: 0,
+            reason,
+        })?
+        .into_image();
+    drop(snapshot);
+    let scale = f64::from(PREVIEW_LONG_SIDE) / f64::from(dimensions.0.max(dimensions.1));
+    let width = (f64::from(dimensions.0) * scale).round() as u32;
+    let height = (f64::from(dimensions.1) * scale).round() as u32;
+    let small = image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle);
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 82)
+        .encode_image(&small)
+        .map_err(|_| Error::InvalidVideo)?;
+    Ok(PreviewFrame {
+        jpeg,
+        width,
+        height,
+    })
+}
+
 fn recover_publication(
     work: &Directory,
     job_name: &str,

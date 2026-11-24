@@ -1,0 +1,693 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+
+namespace Momentia.Desktop;
+
+/// One thing shown in the preview, in playback order.
+internal sealed record PreviewItem(
+    string Kind, AssetKey? Source, AssetKey? Selected, string? Caption, string? DateLabel, TitleSlide? Slide,
+    int Position);
+
+/// A music file for the preview, with its length.
+internal sealed record PreviewTrack(string Path, ulong DurationMs);
+
+/// A quick, approximate playback of the movie before it is exported. Photos
+/// come from the host already fitted exactly as the export fits them; the
+/// zoom, text, slides and transitions are drawn here, so they can differ
+/// slightly from the exported video.
+internal sealed class PreviewWindow : Window
+{
+    private const double MusicBaseVolume = 0.8;
+    private readonly ProjectSettings _settings;
+    private readonly IReadOnlyList<PreviewItem> _items;
+    private readonly Func<PreviewItem, CancellationToken, Task<BitmapSource?>> _load;
+    private readonly IReadOnlyList<PreviewTrack> _tracks;
+    private readonly MusicOptions _music;
+    private readonly PreviewTimeline _timeline;
+    private readonly Dictionary<int, BitmapSource?> _frames = [];
+    private readonly HashSet<int> _loading = [];
+    private readonly CancellationTokenSource _closing = new();
+    private readonly Stopwatch _clock = new();
+    private readonly (int Width, int Height) _size;
+    private readonly Layer _from;
+    private readonly Layer _to;
+    private readonly Rectangle _black = new() { Fill = Brushes.Black, Opacity = 0, IsHitTestVisible = false };
+    private readonly Button _play;
+    private readonly Slider _seek;
+    private readonly TextBlock _time;
+    private readonly TextBlock _where;
+    private readonly MediaPlayer _player = new();
+    private int _playerTrack = -1;
+    private double _offsetMs;
+    private bool _seeking;
+    private bool _rendering;
+
+    internal PreviewWindow(Window owner, ProjectSettings settings, IReadOnlyList<PreviewItem> items,
+        Func<PreviewItem, CancellationToken, Task<BitmapSource?>> load, IReadOnlyList<PreviewTrack> tracks,
+        MusicOptions? music)
+    {
+        Owner = owner;
+        _settings = settings;
+        _items = items;
+        _load = load;
+        _tracks = tracks;
+        _music = music ?? new MusicOptions(0, 100, false);
+        _size = settings.Output switch
+        {
+            "Portrait1080p" => (1080, 1920),
+            "Square1080p" => (1080, 1080),
+            _ => (1920, 1080)
+        };
+        _timeline = new PreviewTimeline(items.Select(item => item.Slide?.DurationMs ?? settings.PhotoDurationMs).ToList(),
+            settings.Transition, settings.TransitionDurationMs,
+            items.Count > 0 && items[0].Slide is not null, items.Count > 0 && items[^1].Slide is not null);
+
+        Title = "プレビュー（仕上がりの確認）";
+        Width = settings.Output == "Landscape1080p" ? 900 : 620;
+        Height = settings.Output == "Portrait1080p" ? 860 : 680;
+        MinWidth = 520;
+        MinHeight = 480;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Background = (Brush)owner.FindResource("Paper");
+        FontFamily = owner.FontFamily;
+        FontSize = owner.FontSize;
+        Language = owner.Language;
+        UseLayoutRounding = true;
+        ShowInTaskbar = false;
+
+        var stage = new Grid { Width = _size.Width, Height = _size.Height, ClipToBounds = true, Background = Brushes.Black };
+        _from = new Layer(_size);
+        _to = new Layer(_size);
+        stage.Children.Add(_from.Root);
+        stage.Children.Add(_to.Root);
+        stage.Children.Add(_black);
+
+        var screen = new Border
+        {
+            Background = Brushes.Black,
+            CornerRadius = new CornerRadius(8),
+            Margin = new Thickness(16, 0, 16, 10),
+            Child = new Viewbox { Stretch = Stretch.Uniform, Child = stage }
+        };
+
+        var hint = new TextBlock
+        {
+            Text = "書き出す前に、だいたいの仕上がりを確認できます。文字の位置や動きは、実際の動画と少しちがうことがあります。" +
+                   "（「編集内容を動画に反映する」で保存した内容を再生します）",
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)owner.FindResource("Muted"),
+            FontSize = 12,
+            Margin = new Thickness(16, 12, 16, 8)
+        };
+
+        _play = new Button { Content = "▶ 再生", MinWidth = 96, MinHeight = 34, Margin = new Thickness(0, 0, 6, 0) };
+        _play.Click += (_, _) => TogglePlay();
+        var restart = new Button { Content = "⏮ 最初から", MinHeight = 34, Margin = new Thickness(0, 0, 10, 0) };
+        restart.Click += (_, _) => Seek(0, keepPlaying: _clock.IsRunning);
+        _seek = new Slider
+        {
+            Minimum = 0,
+            Maximum = Math.Max(1, _timeline.TotalMs),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsMoveToPointEnabled = true
+        };
+        System.Windows.Automation.AutomationProperties.SetName(_seek, "再生位置");
+        _seek.AddHandler(Thumb.DragStartedEvent, new DragStartedEventHandler((_, _) => _seeking = true));
+        _seek.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, _) =>
+        {
+            _seeking = false;
+            Seek(_seek.Value, keepPlaying: _clock.IsRunning);
+        }));
+        _seek.PreviewMouseLeftButtonUp += (_, _) =>
+        {
+            if (!_seeking)
+            {
+                Seek(_seek.Value, keepPlaying: _clock.IsRunning);
+            }
+        };
+        _time = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0), MinWidth = 96 };
+        var close = new Button { Content = "閉じる", MinHeight = 34, Margin = new Thickness(10, 0, 0, 0) };
+        close.Click += (_, _) => Close();
+
+        var controls = new Grid { Margin = new Thickness(16, 0, 16, 6) };
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        foreach ((UIElement element, int column) in new (UIElement, int)[] { (_play, 0), (restart, 1), (_seek, 2), (_time, 3), (close, 4) })
+        {
+            Grid.SetColumn(element, column);
+            controls.Children.Add(element);
+        }
+        _where = new TextBlock
+        {
+            Foreground = (Brush)owner.FindResource("Muted"),
+            FontSize = 12,
+            Margin = new Thickness(16, 0, 16, 12)
+        };
+
+        var root = new DockPanel();
+        DockPanel.SetDock(hint, Dock.Top);
+        DockPanel.SetDock(_where, Dock.Bottom);
+        DockPanel.SetDock(controls, Dock.Bottom);
+        root.Children.Add(hint);
+        root.Children.Add(_where);
+        root.Children.Add(controls);
+        root.Children.Add(screen);
+        Content = root;
+
+        _player.MediaEnded += (_, _) => NextTrack();
+        Loaded += (_, _) =>
+        {
+            Prefetch(0);
+            DrawAt(0);
+        };
+        Closed += (_, _) =>
+        {
+            StopRendering();
+            _closing.Cancel();
+            _player.Close();
+        };
+        KeyDown += (_, args) =>
+        {
+            if (args.Key == System.Windows.Input.Key.Space)
+            {
+                TogglePlay();
+                args.Handled = true;
+            }
+            else if (args.Key == System.Windows.Input.Key.Escape)
+            {
+                Close();
+            }
+        };
+    }
+
+    private double NowMs => _offsetMs + _clock.Elapsed.TotalMilliseconds;
+
+    private void TogglePlay()
+    {
+        if (_clock.IsRunning)
+        {
+            _offsetMs = NowMs;
+            _clock.Reset();
+            _player.Pause();
+            _play.Content = "▶ 再生";
+            StopRendering();
+            return;
+        }
+        if (_offsetMs >= _timeline.TotalMs)
+        {
+            _offsetMs = 0;
+        }
+        _clock.Restart();
+        _play.Content = "⏸ 一時停止";
+        SyncMusic(_offsetMs);
+        if (!_rendering)
+        {
+            CompositionTarget.Rendering += OnRendering;
+            _rendering = true;
+        }
+    }
+
+    private void StopRendering()
+    {
+        if (_rendering)
+        {
+            CompositionTarget.Rendering -= OnRendering;
+            _rendering = false;
+        }
+    }
+
+    private void Seek(double ms, bool keepPlaying)
+    {
+        _offsetMs = Math.Clamp(ms, 0, _timeline.TotalMs);
+        if (keepPlaying)
+        {
+            _clock.Restart();
+            SyncMusic(_offsetMs);
+        }
+        else
+        {
+            _clock.Reset();
+        }
+        DrawAt(_offsetMs);
+    }
+
+    private void OnRendering(object? sender, EventArgs args)
+    {
+        double now = NowMs;
+        if (now >= _timeline.TotalMs)
+        {
+            now = _timeline.TotalMs;
+            _offsetMs = now;
+            _clock.Reset();
+            _player.Pause();
+            _play.Content = "▶ もう一度再生";
+            StopRendering();
+        }
+        DrawAt(now);
+        FadeMusic(now);
+    }
+
+    private void DrawAt(double ms)
+    {
+        PreviewState state = _timeline.At(ms);
+        Prefetch(state.From ?? state.To ?? 0);
+        _black.Opacity = 0;
+        _from.Root.Visibility = Visibility.Collapsed;
+        _to.Root.Visibility = Visibility.Collapsed;
+        double width = _size.Width;
+        switch (state.Kind)
+        {
+            case MixKind.None:
+                Show(_from, state.From, state.FromProgress, 1, 0);
+                break;
+            case MixKind.Crossfade:
+                if (state.From is null || state.To is null)
+                {
+                    // A fade from or to black at the very start or end.
+                    Show(_from, state.From ?? state.To, state.From is null ? state.ToProgress : state.FromProgress, 1, 0);
+                    _black.Opacity = state.From is null ? 1 - Smooth(state.Mix) : Smooth(state.Mix);
+                }
+                else
+                {
+                    Show(_from, state.From, state.FromProgress, 1, 0);
+                    Show(_to, state.To, state.ToProgress, Smooth(state.Mix), 0);
+                }
+                break;
+            case MixKind.FadeBlack:
+                if (state.Mix < 0.5)
+                {
+                    Show(_from, state.From, state.FromProgress, 1, 0);
+                    _black.Opacity = Smooth(state.Mix * 2);
+                }
+                else
+                {
+                    Show(_from, state.To, state.ToProgress, 1, 0);
+                    _black.Opacity = 1 - Smooth((state.Mix - 0.5) * 2);
+                }
+                break;
+            case MixKind.SlideLeft:
+                double shift = Smooth(state.Mix) * width;
+                Show(_from, state.From, state.FromProgress, 1, -shift);
+                Show(_to, state.To, state.ToProgress, 1, width - shift);
+                break;
+        }
+        if (!_seeking)
+        {
+            _seek.Value = ms;
+        }
+        _time.Text = $"{DurationFormatting.Clock((ulong)ms)} / {DurationFormatting.Clock((ulong)_timeline.TotalMs)}";
+        int current = state.To is int to && state.Mix >= 0.5 ? to : state.From ?? state.To ?? 0;
+        PreviewItem item = _items[Math.Clamp(current, 0, _items.Count - 1)];
+        int photos = _items.Count(entry => entry.Slide is null);
+        _where.Text = item.Slide is not null
+            ? $"いま：{(current == 0 ? "オープニング" : "エンディング")}の文字スライド"
+            : $"いま：{item.Position + 1} 枚目 / 全 {photos} 枚" + (item.Kind == "video" ? "（動画素材：書き出すと実際の動画が流れます）" : "");
+    }
+
+    private void Show(Layer layer, int? index, double progress, double opacity, double shiftX)
+    {
+        if (index is not int i || i < 0 || i >= _items.Count)
+        {
+            return;
+        }
+        PreviewItem item = _items[i];
+        layer.Root.Visibility = Visibility.Visible;
+        layer.Root.Opacity = opacity;
+        layer.Root.RenderTransform = new TranslateTransform(shiftX, 0);
+        if (item.Slide is { } slide)
+        {
+            layer.ShowSlide(slide);
+            return;
+        }
+        _frames.TryGetValue(i, out BitmapSource? frame);
+        Matrix zoom = Matrix.Identity;
+        if (_settings.Motion == "KenBurns" && item.Kind != "video")
+        {
+            (double z, double cx, double cy) = KenBurns(item.Position, progress, _size);
+            zoom = new Matrix(z, 0, 0, z, _size.Width / 2.0 - z * cx, _size.Height / 2.0 - z * cy);
+        }
+        layer.ShowPhoto(frame, zoom, item.Caption, item.DateLabel, loading: !_frames.ContainsKey(i));
+    }
+
+    /// The same pattern as the export (crates/frames: KenBurns::for_position).
+    private static (double Zoom, double Cx, double Cy) KenBurns(int position, double t, (int Width, int Height) size)
+    {
+        const double strong = 1.12;
+        const double drift = 0.025;
+        (double z0, double z1, double x0, double y0, double x1, double y1) = (position % 4) switch
+        {
+            0 => (1.0, strong, 0.5, 0.5, 0.5 + drift, 0.5 - drift),
+            1 => (strong, 1.0, 0.5 - drift, 0.5, 0.5, 0.5),
+            2 => (1.0, strong, 0.5, 0.5, 0.5 - drift, 0.5 + drift),
+            _ => (strong, 1.0, 0.5 + drift, 0.5 + drift, 0.5, 0.5)
+        };
+        t = Math.Clamp(t, -0.25, 1.25);
+        double zoom = Math.Clamp(z0 + (z1 - z0) * t, 1.0, Math.Max(z0, z1));
+        double w = size.Width;
+        double h = size.Height;
+        double cx = Math.Clamp((x0 + (x1 - x0) * t) * w, w / (2 * zoom), w - w / (2 * zoom));
+        double cy = Math.Clamp((y0 + (y1 - y0) * t) * h, h / (2 * zoom), h - h / (2 * zoom));
+        return (zoom, cx, cy);
+    }
+
+    private static double Smooth(double t)
+    {
+        t = Math.Clamp(t, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    private async void Prefetch(int index)
+    {
+        for (int i = Math.Max(0, index - 1); i < Math.Min(_items.Count, index + 4); i++)
+        {
+            if (_items[i].Slide is not null || _frames.ContainsKey(i) || !_loading.Add(i))
+            {
+                continue;
+            }
+            try
+            {
+                BitmapSource? frame = await _load(_items[i], _closing.Token);
+                _frames[i] = frame;
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            finally
+            {
+                _loading.Remove(i);
+            }
+            if (!_clock.IsRunning && !_closing.IsCancellationRequested)
+            {
+                DrawAt(_offsetMs);
+            }
+        }
+    }
+
+    // ---- Music: the tracks play one after another from the chosen start.
+
+    private ulong MusicTotalMs => (ulong)_tracks.Sum(track => (long)track.DurationMs);
+
+    private void SyncMusic(double videoMs)
+    {
+        if (_tracks.Count == 0 || MusicTotalMs == 0)
+        {
+            return;
+        }
+        double position = _music.StartMs + videoMs;
+        if (position >= MusicTotalMs)
+        {
+            if (!_music.LoopMusic)
+            {
+                _player.Pause();
+                return;
+            }
+            position %= MusicTotalMs;
+        }
+        int track = 0;
+        while (track < _tracks.Count - 1 && position >= _tracks[track].DurationMs)
+        {
+            position -= _tracks[track].DurationMs;
+            track++;
+        }
+        PlayTrack(track, TimeSpan.FromMilliseconds(position));
+    }
+
+    private void PlayTrack(int track, TimeSpan position)
+    {
+        if (_playerTrack != track)
+        {
+            _player.Open(new Uri(_tracks[track].Path, UriKind.Absolute));
+            _playerTrack = track;
+        }
+        _player.Position = position;
+        _player.Volume = MusicBaseVolume * Math.Min(_music.VolumePercent, (ushort)125) / 100.0;
+        _player.Play();
+    }
+
+    private void NextTrack()
+    {
+        if (!_clock.IsRunning || _tracks.Count == 0)
+        {
+            return;
+        }
+        int next = _playerTrack + 1;
+        if (next >= _tracks.Count)
+        {
+            if (!_music.LoopMusic)
+            {
+                return;
+            }
+            next = 0;
+        }
+        PlayTrack(next, TimeSpan.Zero);
+    }
+
+    private void FadeMusic(double videoMs)
+    {
+        if (_tracks.Count == 0)
+        {
+            return;
+        }
+        double remaining = _timeline.TotalMs - videoMs;
+        double level = Math.Clamp(remaining / 2000.0, 0, 1);
+        _player.Volume = MusicBaseVolume * Math.Min(_music.VolumePercent, (ushort)125) / 100.0 * level;
+    }
+
+    /// One picture layer: a photo (with zoom), its caption and date, or a title slide.
+    private sealed class Layer
+    {
+        private readonly (int Width, int Height) _size;
+        private readonly Image _image = new() { Stretch = Stretch.Fill };
+        private readonly Grid _picture = new();
+        private readonly Border _caption;
+        private readonly TextBlock _captionText;
+        private readonly Border _date;
+        private readonly TextBlock _dateText;
+        private readonly TextBlock _loading;
+        private readonly Border _slide;
+        private readonly TextBlock _slideTitle;
+        private readonly Border _slideBar;
+        private readonly TextBlock _slideSubtitle;
+
+        internal Grid Root { get; } = new() { ClipToBounds = true };
+
+        internal Layer((int Width, int Height) size)
+        {
+            _size = size;
+            bool portrait = size.Height > size.Width;
+            _picture.Children.Add(_image);
+            Root.Children.Add(_picture);
+
+            _captionText = new TextBlock
+            {
+                Foreground = Brushes.White,
+                FontSize = portrait ? 40 : 44,
+                FontWeight = FontWeights.SemiBold,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(size.Width * 0.08, 40, size.Width * 0.08, portrait ? 72 : 46),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 6, ShadowDepth = 2, Opacity = 0.75 }
+            };
+            _caption = new Border
+            {
+                VerticalAlignment = VerticalAlignment.Bottom,
+                MinHeight = size.Height / 4.0,
+                Background = new LinearGradientBrush(Color.FromArgb(0, 0, 0, 0), Color.FromArgb(165, 0, 0, 0), 90),
+                Child = _captionText
+            };
+            Root.Children.Add(_caption);
+
+            _dateText = new TextBlock
+            {
+                Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 248)),
+                FontSize = portrait ? 28 : 30,
+                FontWeight = FontWeights.SemiBold
+            };
+            _date = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(150, 18, 22, 20)),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(16, 8, 16, 8),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(portrait ? 36 : 32),
+                Child = _dateText
+            };
+            Root.Children.Add(_date);
+
+            _loading = new TextBlock
+            {
+                Text = "写真を読み込み中…",
+                Foreground = Brushes.White,
+                FontSize = 40,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Root.Children.Add(_loading);
+
+            _slideTitle = new TextBlock
+            {
+                FontSize = portrait ? 68 : 84,
+                FontWeight = FontWeights.Bold,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = size.Width * 0.8
+            };
+            _slideBar = new Border { Width = portrait ? 110 : 140, Height = 4, Margin = new Thickness(0, 28, 0, 28) };
+            _slideSubtitle = new TextBlock
+            {
+                FontSize = portrait ? 36 : 42,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = size.Width * 0.8
+            };
+            var slideText = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+            slideText.Children.Add(_slideTitle);
+            slideText.Children.Add(_slideBar);
+            slideText.Children.Add(_slideSubtitle);
+            _slide = new Border { Child = slideText };
+            Root.Children.Add(_slide);
+        }
+
+        internal void ShowSlide(TitleSlide slide)
+        {
+            (Color top, Color bottom, Color title, Color subtitle, Color accent) = slide.Theme switch
+            {
+                "Warm" => (Color.FromRgb(246, 240, 228), Color.FromRgb(234, 224, 206), Color.FromRgb(38, 36, 32),
+                    Color.FromRgb(98, 90, 80), Color.FromRgb(75, 122, 94)),
+                "Forest" => (Color.FromRgb(32, 54, 42), Color.FromRgb(18, 34, 25), Color.FromRgb(247, 250, 248),
+                    Color.FromRgb(184, 206, 192), Color.FromRgb(134, 184, 152)),
+                _ => (Color.FromRgb(30, 36, 40), Color.FromRgb(16, 19, 21), Color.FromRgb(248, 246, 242),
+                    Color.FromRgb(197, 204, 200), Color.FromRgb(127, 168, 140))
+            };
+            _slide.Visibility = Visibility.Visible;
+            _slide.Background = new LinearGradientBrush(top, bottom, 90);
+            _slideTitle.Text = slide.Title;
+            _slideTitle.Foreground = new SolidColorBrush(title);
+            _slideBar.Background = new SolidColorBrush(accent);
+            _slideSubtitle.Text = slide.Subtitle;
+            _slideSubtitle.Foreground = new SolidColorBrush(subtitle);
+            _slideSubtitle.Visibility = string.IsNullOrWhiteSpace(slide.Subtitle) ? Visibility.Collapsed : Visibility.Visible;
+            _picture.Visibility = Visibility.Collapsed;
+            _caption.Visibility = Visibility.Collapsed;
+            _date.Visibility = Visibility.Collapsed;
+            _loading.Visibility = Visibility.Collapsed;
+        }
+
+        internal void ShowPhoto(BitmapSource? frame, Matrix zoom, string? caption, string? date, bool loading)
+        {
+            _slide.Visibility = Visibility.Collapsed;
+            _picture.Visibility = Visibility.Visible;
+            _image.Source = frame;
+            _picture.RenderTransform = new MatrixTransform(zoom);
+            _loading.Visibility = loading && frame is null ? Visibility.Visible : Visibility.Collapsed;
+            if (!loading && frame is null)
+            {
+                _loading.Text = "この写真はプレビューできません";
+                _loading.Visibility = Visibility.Visible;
+            }
+            _caption.Visibility = string.IsNullOrWhiteSpace(caption) ? Visibility.Collapsed : Visibility.Visible;
+            _captionText.Text = caption ?? "";
+            _date.Visibility = string.IsNullOrWhiteSpace(date) ? Visibility.Collapsed : Visibility.Visible;
+            _dateText.Text = date ?? "";
+            _date.VerticalAlignment = string.IsNullOrWhiteSpace(caption) ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        }
+    }
+}
+
+internal enum MixKind { None, Crossfade, FadeBlack, SlideLeft }
+
+internal readonly record struct PreviewState(
+    MixKind Kind, int? From, double FromProgress, int? To, double ToProgress, double Mix);
+
+/// Where the movie is at a given moment. Transition lengths follow the
+/// export exactly (crates/frames: Timeline), in 100 ms steps.
+internal sealed class PreviewTimeline
+{
+    private readonly List<uint> _durations;
+    private readonly List<double> _starts = [];
+    private readonly MixKind _kind;
+    private readonly List<double> _pre = [];
+    private readonly List<double> _post = [];
+    private readonly double _fadeIn;
+    private readonly double _fadeOut;
+
+    internal double TotalMs { get; }
+
+    internal PreviewTimeline(List<uint> durations, string transition, uint transitionMs, bool hasOpening, bool hasEnding)
+    {
+        _durations = durations;
+        double start = 0;
+        foreach (uint duration in durations)
+        {
+            _starts.Add(start);
+            start += duration;
+        }
+        TotalMs = start;
+        _kind = transition switch
+        {
+            "Crossfade" => MixKind.Crossfade,
+            "FadeBlack" => MixKind.FadeBlack,
+            "SlideLeft" => MixKind.SlideLeft,
+            _ => MixKind.None
+        };
+        if (_kind == MixKind.None || durations.Count == 0)
+        {
+            return;
+        }
+        uint requested = transitionMs / 100;
+        for (int i = 0; i + 1 < durations.Count; i++)
+        {
+            uint length = Math.Min(requested, Math.Min(durations[i] / 100 / 2, durations[i + 1] / 100 / 2));
+            _pre.Add(length / 2 * 100);
+            _post.Add((length - length / 2) * 100);
+        }
+        _fadeIn = hasOpening ? Math.Min(requested, durations[0] / 100 / 3) * 100 : 0;
+        _fadeOut = hasEnding ? Math.Min(requested, durations[^1] / 100 / 3) * 100 : 0;
+    }
+
+    internal PreviewState At(double ms)
+    {
+        if (_durations.Count == 0)
+        {
+            return new PreviewState(MixKind.None, null, 0, null, 0, 0);
+        }
+        ms = Math.Clamp(ms, 0, Math.Max(0, TotalMs - 0.001));
+        int i = _starts.FindLastIndex(start => start <= ms);
+        i = Math.Max(0, i);
+        double Progress(int index) => (ms - _starts[index]) / _durations[index];
+        if (_kind != MixKind.None)
+        {
+            if (i == 0 && ms < _fadeIn)
+            {
+                return new PreviewState(MixKind.Crossfade, null, 0, 0, Progress(0), ms / _fadeIn);
+            }
+            if (i == _durations.Count - 1 && _fadeOut > 0 && ms >= TotalMs - _fadeOut)
+            {
+                return new PreviewState(MixKind.Crossfade, i, Progress(i), null, 0, (ms - (TotalMs - _fadeOut)) / _fadeOut);
+            }
+            if (i > 0 && ms < _starts[i] + _post[i - 1])
+            {
+                double span = _pre[i - 1] + _post[i - 1];
+                return new PreviewState(_kind, i - 1, Progress(i - 1), i, Progress(i), (ms - (_starts[i] - _pre[i - 1])) / span);
+            }
+            if (i + 1 < _durations.Count && ms >= _starts[i + 1] - _pre[i] && _pre[i] + _post[i] > 0)
+            {
+                double span = _pre[i] + _post[i];
+                return new PreviewState(_kind, i, Progress(i), i + 1, (ms - _starts[i + 1]) / _durations[i + 1],
+                    (ms - (_starts[i + 1] - _pre[i])) / span);
+            }
+        }
+        return new PreviewState(MixKind.None, i, Progress(i), null, 0, 0);
+    }
+}

@@ -84,6 +84,10 @@
       },
       "reply": {"$ref":"#/$defs/Thumbnail"}
     },
+    "preview_frame": {
+      "args": {"type":"object","properties":{"asset":{"$ref":"#/$defs/AssetKey"},"output":{"$ref":"#/$defs/Layout"},"photo_fit":{"$ref":"#/$defs/PhotoFit"}},"required":["asset","output"],"additionalProperties":false},
+      "reply": {"$ref":"#/$defs/PreviewFrame"}
+    },
     "plan_page": {
       "args": {
         "type": "object",
@@ -878,6 +882,18 @@
       "required": ["asset","mime","width","height","bytes"],
       "additionalProperties": false
     },
+    "PreviewFrame": {
+      "type": "object",
+      "properties": {
+        "asset": {"$ref":"#/$defs/AssetKey"},
+        "mime": {"const":"image/jpeg"},
+        "width": {"type":"integer","minimum":1,"maximum":960},
+        "height": {"type":"integer","minimum":1,"maximum":960},
+        "bytes": {"type":"string","contentEncoding":"base64","maxLength":1000000,"minLength":1}
+      },
+      "required": ["asset","mime","width","height","bytes"],
+      "additionalProperties": false
+    },
     "State": {
       "type": "object",
       "properties": {"mode":{"enum":["synthetic_only","personal_local"]},"can_export":{"type":"boolean"}},
@@ -944,6 +960,7 @@
             "catalog_page",
             "project_candidates_page",
             "thumbnail",
+            "preview_frame",
             "plan_page",
             "notices_page",
             "reselect",
@@ -1001,6 +1018,10 @@
         {
           "if": {"properties":{"op":{"const":"project_candidates_page"}}},
           "then": {"properties":{"args":{"$ref":"#/x-operations/project_candidates_page/args"}}}
+        },
+        {
+          "if": {"properties":{"op":{"const":"preview_frame"}}},
+          "then": {"properties":{"args":{"$ref":"#/x-operations/preview_frame/args"}}}
         },
         {
           "if": {"properties":{"op":{"const":"thumbnail"}}},

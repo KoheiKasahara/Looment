@@ -881,9 +881,14 @@
                                                 <TextBlock x:Name="TimelineHeading" Text="動画の再生順（1枚 1秒）" Style="{StaticResource Section}" Margin="0"/>
                                                 <TextBlock x:Name="TimelineSummary" Text="まだ写真が選ばれていません" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
                                             </StackPanel>
-                                            <Button x:Name="TimelineUseSlotCountButton" Grid.Column="1" Content="今の枚数で決定"
-                                                    Style="{StaticResource SoftButton}" Visibility="Collapsed" Click="UseSlotCount"
-                                                    VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button x:Name="TimelineUseSlotCountButton" Content="今の枚数で決定"
+                                                        Style="{StaticResource SoftButton}" Visibility="Collapsed" Click="UseSlotCount"
+                                                        VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                                <Button x:Name="TimelinePreviewButton" Content="▶ プレビューで確認" Style="{StaticResource SoftButton}"
+                                                        Click="OpenPreview" VerticalAlignment="Center" Margin="8,0,0,0"
+                                                        ToolTip="書き出す前に、動画のだいたいの仕上がりをこの画面で再生します"/>
+                                            </StackPanel>
                                         </Grid>
 
                                         <!-- Compact Summary Banner of Title Slides & Animation -->
@@ -1240,6 +1245,9 @@
                                         </StackPanel>
                                     </Border>
 
+                                    <Button x:Name="ExportPreviewButton" Content="▶ 書き出す前にプレビューで確認" Style="{StaticResource SoftButton}"
+                                            HorizontalAlignment="Stretch" MinHeight="36" Click="OpenPreview" Margin="0,0,0,8"
+                                            ToolTip="BGM や切替アニメーションも含めて、だいたいの仕上がりを再生します"/>
                                     <!-- Main Export CTA (Always prominent and reachable at 900x620) -->
                                     <Button x:Name="ExportButton" Content="動画を保存する（MP4書き出し）" Style="{StaticResource Primary}"
                                             HorizontalAlignment="Stretch" MinHeight="44" FontSize="14.5" Click="StartExport" Margin="0,0,0,6"/>

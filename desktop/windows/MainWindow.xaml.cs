@@ -471,6 +471,9 @@ public partial class MainWindow : Window
         SlotCaptionBox.IsEnabled = SaveCaptionButton.IsEnabled = project && selectedSlot is not null;
         ClearCaptionButton.IsEnabled = project && selectedSlot is { Caption: { Length: > 0 } };
         SaveVideoEditButton.IsEnabled = project;
+        // Preview reads photos through the host, which is busy while a job runs.
+        TimelinePreviewButton.IsEnabled = ExportPreviewButton.IsEnabled =
+            project && _view?.Plan is { SlotCount: > 0 } && !(_job?.Running ?? false);
         NextSlotsButton.IsEnabled = project && _slotsNext is not null;
         PrevSlotsButton.IsEnabled = project && _slotBack.Count > 0;
 
