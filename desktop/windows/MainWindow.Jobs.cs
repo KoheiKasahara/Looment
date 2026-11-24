@@ -28,10 +28,11 @@ public partial class MainWindow
 
     private async Task LoadSourcesAsync(string? after, string? preferSource = null)
     {
-        _localSources = await LocalSourceStateAsync();
+        _localSources = await ReadLocalSourceStateAsync(_host ?? throw new HostFault("host_disconnected"));
         string? metadataSource = _localSources.SourceId;
         SourcePage page = await CallAsync<SourcePage>("sources_page", new { after, limit = PageSize });
-        if (page.Items.Count > PageSize)
+        if (page.Items.Count > PageSize || _personalLocal && (page.Items.Count > 1 || page.NextAfter is not null ||
+            page.Items.Any(row => row.SourceId != metadataSource || row.Kind != "NativeLocal")))
         {
             throw new HostFault("protocol_error");
         }
@@ -171,7 +172,7 @@ public partial class MainWindow
             }
             _encoder = await CallAsync<EncoderInfo>("encoder_configure", new { directory = dialog.FolderName });
             Hello hello = await CallAsync<Hello>("hello", new { });
-            if (hello.Mode != (_personalLocal ? "personal_local" : "synthetic_only"))
+            if (hello.Mode != _expectedMode)
             {
                 await DisconnectAsync();
                 throw new HostFault("unsupported_scope");

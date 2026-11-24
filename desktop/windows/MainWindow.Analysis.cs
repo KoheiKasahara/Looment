@@ -70,6 +70,7 @@ public partial class MainWindow
         {
             Name = "AnalysisSummary", Style = (Style)FindResource("Body"),
             Text = $"JPEG・PNG {count:N0} 件を読み取り、候補の比較情報とサムネイルを作ります。\n原本は読み取り専用で扱います。"
+                + (_personalLocal ? "\n比較情報とサムネイルはこのPCに保存されます。" : "")
         };
         var cancel = new Button
         {

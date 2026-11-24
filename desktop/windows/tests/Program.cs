@@ -100,6 +100,14 @@ internal static partial class Program
             {
                 return RunLocalAnalysisAcceptance(Path.GetFullPath(generatedDirectory), Path.GetFullPath(analysisEncoderDirectory));
             }
+            if (args.SequenceEqual(["--desktop-mode-boundary"]))
+            {
+                return RunModeBoundaryAcceptance();
+            }
+            if (args is ["--local-personal-analysis", string personalFixture, string personalEncoder])
+            {
+                return RunLocalAnalysisAcceptance(Path.GetFullPath(personalFixture), Path.GetFullPath(personalEncoder), personal: true);
+            }
             if (args.Length != 0)
             {
                 return 64;
@@ -156,6 +164,13 @@ internal static partial class Program
             "music failures have labels");
         Check(MainWindow.IsUnderKnownOneDrive(@"C:\OneDrive\albums\out.mp4", [@"c:\OneDrive\"]), "OneDrive folder");
         Check(!MainWindow.IsUnderKnownOneDrive(@"C:\OneDriveArchive\out.mp4", [null, @"C:\OneDrive"]), "OneDrive sibling");
+        Check(MainWindow.PersonalFolderPath(@"""C:\写真\生成素材""") == @"C:\写真\生成素材" &&
+            MainWindow.PersonalFolderPath(@"C:\写真\生成素材\") == @"C:\写真\生成素材\", "ordinary pasted folder paths");
+        Check(new[] { @"\\server\share", @"\\?\C:\写真", @"C:相対", @"C:\", @"C:\写真\..\別", @"C:\写真:stream" }
+            .All(path => MainWindow.PersonalFolderPath(path) is null), "non-ordinary and non-folder path syntax is refused");
+        Check(!MainWindow.LocalSourceStateMatches("synthetic_only", new("privacy_gate_pending", Guid.NewGuid().ToString())) &&
+            !MainWindow.LocalSourceStateMatches("personal_local", new("personal_local", "not-a-source-id")),
+            "source gate cannot carry an invalid identity");
         Console.WriteLine($"protocol_fixtures={count}");
     }
 

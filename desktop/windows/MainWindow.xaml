@@ -87,6 +87,8 @@
             </ListBox>
             <StackPanel Grid.Row="2" Margin="24,10,12,0">
                 <TextBlock x:Name="ModeCaption" Text="合成素材のみ" Foreground="{StaticResource RailText}" FontSize="13"/>
+                <TextBlock x:Name="PrivacyPreviewNotice" Visibility="Collapsed" Foreground="{StaticResource RailMuted}"
+                           Text="プライバシー検証は未完了です。生成素材で試してください。" TextWrapping="Wrap" Margin="0,5,0,0"/>
                 <TextBlock Text="Alt + 1〜6 で画面切替" Foreground="{StaticResource RailMuted}" FontSize="12" Margin="0,5,0,0"/>
             </StackPanel>
         </Grid>

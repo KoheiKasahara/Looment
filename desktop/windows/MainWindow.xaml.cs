@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -27,14 +28,26 @@ public partial class MainWindow : Window
     private bool _closing;
     private bool _refreshAfterAction;
     private bool _canExport;
+    private readonly string _expectedMode;
+    private bool _personalLocal => _expectedMode == "personal_local";
     private long? _projectsNext;
     private readonly HashSet<long> _knownEdited = [];
 
-    internal MainWindow(IHostSession? testHost = null, Func<string?>? chooseExportDestination = null)
+    internal MainWindow(IHostSession? testHost = null, Func<string?>? chooseExportDestination = null,
+        string expectedMode = "synthetic_only")
     {
         _host = testHost;
+        _expectedMode = expectedMode;
         _chooseExportDestination = chooseExportDestination ?? ChooseExportDestination;
         InitializeComponent();
+        if (_personalLocal)
+        {
+            ModeCaption.Text = "個人用プレビュー";
+            PrivacyPreviewNotice.Visibility = Visibility.Visible;
+            DemoButton.Content = "プロジェクトを作成";
+            ProjectIntro.Text = "写真フォルダーを登録して振り返り動画を作成します。";
+            AutomationProperties.SetName(HomeCover, "採用済みの写真");
+        }
         FitToWorkArea();
         _jobTimer.Tick += OnJobTimer;
         UpdateControls();
@@ -80,19 +93,15 @@ public partial class MainWindow : Window
 
     private async Task ConnectAsync()
     {
-        _host ??= await Task.Run(HostProcess.Launch);
-        Hello hello = await _host.CallAsync<Hello>("hello", new { });
-        if (hello.Mode is not ("synthetic_only" or "personal_local"))
+        IHostSession host = _host ??= await Task.Run(HostProcess.Launch);
+        Hello hello = await host.CallAsync<Hello>("hello", new { });
+        if (hello.Mode != _expectedMode)
         {
             await DisconnectAsync();
             throw new HostFault("unsupported_scope");
         }
+        _localSources = await ReadLocalSourceStateAsync(host);
         _ready = true;
-        _personalLocal = hello.Mode == "personal_local";
-        ModeCaption.Text = _personalLocal ? "個人用プレビュー" : "合成素材のみ";
-        DemoButton.Content = _personalLocal ? "プロジェクトを作成" : "合成デモを作成";
-        ProjectIntro.Text = _personalLocal ? "写真フォルダーを登録して振り返り動画を作成します。"
-            : "合成デモで、索引・選別・書き出しを確認できます。";
         _canExport = hello.CanExport;
         ConnectionCaption.Text = "ローカル接続済み";
         await LoadProjectsAsync(null);
