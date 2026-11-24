@@ -22,7 +22,9 @@ if ($Build -notmatch $StageName) { throw 'Run tools/dev/Build.ps1 first, or name
 $stage = Assert-LocalPath (Join-Path $LocalOut $Build)
 $marker = Assert-LocalPath (Join-Path $stage 'build.json')
 $metadata = Get-Content -Raw -LiteralPath $marker | ConvertFrom-Json -AsHashtable
-if ($metadata.purpose -ne 'synthetic-developer-demo') { throw 'Unexpected build metadata.' }
+if ($metadata.purpose -notin @('synthetic-developer-demo', 'personal-local-preview')) {
+    throw 'Unexpected build metadata.'
+}
 if (!$RuntimeRoot) { $RuntimeRoot = $metadata.runtimeRoot }
 $runtime = Find-Runtime $RuntimeRoot
 $app = Assert-LocalPath (Join-Path $stage 'app')

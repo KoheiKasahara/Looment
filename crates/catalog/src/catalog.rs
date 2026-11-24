@@ -195,7 +195,7 @@ impl Catalog {
         path: &Path,
     ) -> Result<SourceId> {
         if kind == SourceKind::NativeLocal {
-            return self.register_native(worker, path, None);
+            return self.register_native(worker, path, false, None);
         }
         let root = path_bytes(path);
         if root.is_empty() || root.len() > 65_534 {
@@ -229,6 +229,7 @@ impl Catalog {
         &mut self,
         worker: &MediaWorker,
         path: &Path,
+        metadata_only: bool,
         proof: Option<&GeneratedLocalProof>,
     ) -> Result<SourceId> {
         let root = path_bytes(path);
@@ -248,18 +249,19 @@ impl Catalog {
         let transaction = self.db.transaction()?;
         transaction.execute(
             "INSERT INTO sources(id,kind,root,identity,available) VALUES (?1,0,?2,?3,?4)",
-            params![id.0, root, &identity[..], proof.is_none()],
+            params![id.0, root, &identity[..], !metadata_only],
         )?;
         record_ancestors(&transaction, &id, ancestors)?;
-        if proof.is_some() {
+        if metadata_only {
             transaction.execute(
                 "INSERT INTO metadata_only_sources(source_id) VALUES (?1)",
                 [&id.0],
             )?;
         }
         transaction.commit()?;
-        if let Some(proof) = proof {
-            self.metadata = Some((id.clone(), proof.root, proof.scope.clone()));
+        if metadata_only {
+            let scope = proof.map_or_else(MetadataScope::personal, |proof| proof.scope.clone());
+            self.metadata = Some((id.clone(), identity, scope));
         }
         Ok(id)
     }
@@ -268,12 +270,33 @@ impl Catalog {
         &mut self,
         worker: &MediaWorker,
         path: &Path,
-        proof: &GeneratedLocalProof,
+        proof: Option<&GeneratedLocalProof>,
     ) -> Result<SourceId> {
         if !self.synthetic_only || self.metadata.is_some() {
             return Err(CatalogError::IneligibleSource);
         }
-        self.register_native(worker, path, Some(proof))
+        self.register_native(worker, path, true, proof)
+    }
+
+    pub(crate) fn restore_personal_source(&mut self) -> Result<Option<SourceId>> {
+        if !self.synthetic_only || self.metadata.is_some() {
+            return Err(CatalogError::IneligibleSource);
+        }
+        let row = self.db.query_row(
+            "SELECT s.id,s.identity FROM sources s JOIN metadata_only_sources m ON m.source_id=s.id
+             WHERE s.kind=0 AND s.only_file IS NULL",
+            [],
+            |row| Ok((SourceId(row.get(0)?), row.get::<_, Vec<u8>>(1)?)),
+        ).optional()?;
+        let Some((source, identity)) = row else {
+            return Ok(None);
+        };
+        self.metadata = Some((
+            source.clone(),
+            identity.try_into().map_err(|_| CatalogError::Corrupt)?,
+            MetadataScope::personal(),
+        ));
+        Ok(Some(source))
     }
 
     pub(crate) fn restore_metadata_scope(
@@ -609,7 +632,7 @@ impl Catalog {
             let identity: Vec<u8> = row.get(0)?;
             let bytes: i64 = row.get(1)?;
             if bytes < 0
-                || scope
+                || scope.files.is_some() && scope
                     .file(&identity, bytes as u64)
                     .and_then(|file| file.sha256)
                     .is_none()
@@ -1379,6 +1402,17 @@ impl Catalog {
             .optional()?)
     }
 
+    pub fn source_has_content(&self, source: &SourceId, evidence: ExactContent) -> Result<bool> {
+        let bytes = i64::try_from(evidence.byte_length).map_err(|_| CatalogError::InvalidRequest)?;
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM locations l JOIN media m ON m.id=l.media_id
+             JOIN revisions r ON r.id=m.current_revision JOIN content_groups g ON g.id=r.group_id
+             WHERE l.source_id=?1 AND g.byte_length=?2 AND g.sha256=?3 AND g.byte_variant=?4)",
+            params![source.0, bytes, &evidence.sha256[..], evidence.byte_variant],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn thumbnail(&mut self, revision: RevisionId) -> Result<Option<Vec<u8>>> {
         self.cache.read(&self.db, revision, &version_key())
     }
@@ -1407,6 +1441,7 @@ impl Catalog {
             .source_ref(&SourceId(source.clone()))?
             .ok_or(CatalogError::IneligibleSource)?;
         if let Some(scope) = &origin.metadata
+            && scope.files.is_some()
             && scope
                 .file(&identity, evidence.byte_length)
                 .and_then(|file| file.sha256)

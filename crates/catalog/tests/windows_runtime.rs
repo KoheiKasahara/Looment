@@ -61,6 +61,42 @@ fn analyze(catalog: &mut Catalog, worker: &MediaWorker, id: &SourceId) -> Test<J
 }
 
 #[test]
+fn personal_folder_requires_confirmation_and_survives_reopen() -> Test {
+    let (namespace, folder, catalog, worker) = setup()?;
+    drop(catalog);
+    let input = folder.join("写真.jpg");
+    fs::write(&input, JPEG)?;
+    let before = fs::metadata(&input)?.modified()?;
+    let mut catalog = Catalog::open_desktop_sandbox(&namespace)?;
+    let mut locked = LocalSourceEnrollment::locked();
+    assert!(matches!(locked.prepare(folder.clone(), LocalSourceIntent::Register),
+        Err(CatalogError::PrivacyGatePending)));
+    let mut enrollment = LocalSourceEnrollment::personal_local(&mut catalog)?;
+    let prompt = enrollment.prepare(folder, LocalSourceIntent::Register)?;
+    assert!(enrollment.source().is_none());
+    let source = enrollment.confirm(&mut catalog, &worker, &prompt.confirmation_id)?;
+    assert!(enrollment.confirm(&mut catalog, &worker, &prompt.confirmation_id).is_err());
+    assert_eq!(scan(&mut catalog, &worker, &source, false)?.observed, 1);
+    assert!(catalog.selection_page(None, 10)?.is_empty());
+    assert!(catalog.queue_analysis(&source, 1).is_err());
+    let prompt = enrollment.prepare_analysis(&catalog, &source)?;
+    assert_eq!(prompt.eligible_count, 1);
+    let approval = enrollment.confirm_analysis(&catalog, &prompt.confirmation_id)?;
+    catalog.queue_approved_analysis(&approval, 1)?;
+    assert_eq!(catalog.run_next(&worker, TWENTY, || false)?.unwrap().processed, 1);
+    drop(catalog);
+    let mut catalog = Catalog::open_desktop_sandbox(&namespace)?;
+    let enrollment = LocalSourceEnrollment::personal_local(&mut catalog)?;
+    assert_eq!(enrollment.source(), Some(&source));
+    let rows = catalog.selection_page(None, 10)?;
+    assert_eq!(rows.len(), 1);
+    assert!(catalog.source_has_content(&source, rows[0].exact_content.unwrap())?);
+    assert_eq!(fs::metadata(&input)?.modified()?, before);
+    assert_eq!(fs::read(input)?, JPEG);
+    Ok(())
+}
+
+#[test]
 fn exact_copies_have_independent_media_and_revisions_survive_rename() -> Test {
     let (_, folder, mut catalog, worker) = setup()?;
     let nested = folder.join("写".repeat(100)).join("真".repeat(100));

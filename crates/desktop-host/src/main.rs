@@ -14,8 +14,12 @@ use windows_sys::Win32::System::Diagnostics::Debug::{
 };
 
 const DEFAULT_NAMESPACE: &str = "96e8fa1d-453a-4edc-a543-a862d1bf6248";
+const PERSONAL_LOCAL: bool = cfg!(feature = "personal-local")
+    && !cfg!(feature = "catalog-scale-test")
+    && option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE").is_none();
 const NAMESPACE: &str = match option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE") {
     Some(value) => value,
+    None if PERSONAL_LOCAL => "b9108211-e962-4c0c-8b05-d11045b90692",
     None => DEFAULT_NAMESPACE,
 };
 

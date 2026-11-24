@@ -323,7 +323,7 @@
     "LocalSourceState": {
       "type":"object",
       "properties":{
-        "state":{"enum":["privacy_gate_pending","synthetic_test"]},
+        "state":{"enum":["privacy_gate_pending","synthetic_test","personal_local"]},
         "source_id":{"anyOf":[{"type":"string","minLength":1,"maxLength":128},{"type":"null"}]}
       },
       "required":["state","source_id"],"additionalProperties":false
@@ -816,7 +816,7 @@
     },
     "State": {
       "type": "object",
-      "properties": {"mode":{"const":"synthetic_only"},"can_export":{"type":"boolean"}},
+      "properties": {"mode":{"enum":["synthetic_only","personal_local"]},"can_export":{"type":"boolean"}},
       "required": ["mode","can_export"],
       "additionalProperties": false
     },

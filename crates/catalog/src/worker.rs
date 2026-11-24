@@ -382,14 +382,12 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
                 if source.permits.is_some() || source.only_file.is_some() {
                     return Err(Error::IneligibleSource);
                 }
-                scope.validate(source.identity)?;
-                Some(
-                    scope
-                        .files
-                        .iter()
-                        .map(|p| (p.identity, p.bytes))
-                        .collect::<HashMap<_, _>>(),
-                )
+                if let Some(files) = &scope.files {
+                    scope.validate(source.identity)?;
+                    Some(files.iter().map(|p| (p.identity, p.bytes)).collect::<HashMap<_, _>>())
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -461,6 +459,8 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
                                 if guard.file.metadata()?.len() != *expected_size {
                                     return Err(Error::Unavailable);
                                 }
+                            } else if source.metadata.is_some() && windows::plain_single_link(&guard.file).is_err() {
+                                return send(&Response::Blocked);
                             }
                             let format = MediaFormat::for_path(relative).ok_or(Error::Corrupt)?;
                             send(&Response::Seen(observe(
@@ -797,6 +797,7 @@ fn approved_digest(source: &SourceRef, item: &Observation) -> Result<Option<[u8;
     source
         .metadata
         .as_ref()
+        .filter(|scope| scope.files.is_some())
         .map(|scope| {
             let bytes = u64::try_from(item.bytes).map_err(|_| Error::IneligibleSource)?;
             scope

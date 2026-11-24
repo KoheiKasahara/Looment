@@ -52,7 +52,8 @@ public partial class MainWindow
         }
         if (SourcesList.SelectedItem is not SourceRow source)
         {
-            SourceGuidance.Text = "登録済みの保存元がありません。合成デモを作成してください。";
+            SourceGuidance.Text = _personalLocal ? "登録済みの写真フォルダーがありません。"
+                : "登録済みの保存元がありません。合成デモを作成してください。";
             return;
         }
         SourceGuidance.Text = Labels.Guidance(source.Guidance) +
@@ -170,7 +171,7 @@ public partial class MainWindow
             }
             _encoder = await CallAsync<EncoderInfo>("encoder_configure", new { directory = dialog.FolderName });
             Hello hello = await CallAsync<Hello>("hello", new { });
-            if (hello.Mode != "synthetic_only")
+            if (hello.Mode != (_personalLocal ? "personal_local" : "synthetic_only"))
             {
                 await DisconnectAsync();
                 throw new HostFault("unsupported_scope");
@@ -312,6 +313,7 @@ public partial class MainWindow
         bool analysis = job.Action == "image_analysis";
         OpenJobSourcesButton.Content = analysis && job.State == "succeeded" ? "候補レビューへ" : "保存元・索引を開く";
         OpenJobSourcesButton.Visibility = analysis && !job.Running ||
+            _personalLocal && job is { Kind: "scan", State: "succeeded" } ||
             job.Retryable && job.Code is "source_unavailable" or "source_eligibility_unverified"
             ? Visibility.Visible : Visibility.Collapsed;
         JobProgress.IsIndeterminate = job.Running && job.Total is null;
@@ -331,6 +333,7 @@ public partial class MainWindow
             ShowStatus(job switch
             {
                 { Action: "image_analysis" } => "画像解析の処理が完了しました。候補レビューを開けます。",
+                { Kind: "scan" } when _personalLocal => "メタデータの走査が完了しました。保存元・索引から画像解析を確認できます。",
                 { Kind: "scan" } => "索引の更新が完了しました。期間を設定して選別できます。",
                 _ => "MP4の書き出しが完了しました。選択した保存先で確認できます。"
             });

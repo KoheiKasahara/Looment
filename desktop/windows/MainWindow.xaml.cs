@@ -82,12 +82,17 @@ public partial class MainWindow : Window
     {
         _host ??= await Task.Run(HostProcess.Launch);
         Hello hello = await _host.CallAsync<Hello>("hello", new { });
-        if (hello.Mode != "synthetic_only")
+        if (hello.Mode is not ("synthetic_only" or "personal_local"))
         {
             await DisconnectAsync();
             throw new HostFault("unsupported_scope");
         }
         _ready = true;
+        _personalLocal = hello.Mode == "personal_local";
+        ModeCaption.Text = _personalLocal ? "個人用プレビュー" : "合成素材のみ";
+        DemoButton.Content = _personalLocal ? "プロジェクトを作成" : "合成デモを作成";
+        ProjectIntro.Text = _personalLocal ? "写真フォルダーを登録して振り返り動画を作成します。"
+            : "合成デモで、索引・選別・書き出しを確認できます。";
         _canExport = hello.CanExport;
         ConnectionCaption.Text = "ローカル接続済み";
         await LoadProjectsAsync(null);
@@ -377,7 +382,8 @@ public partial class MainWindow : Window
             SetProject(await CallAsync<ProjectView>("demo_create", new { }));
             await LoadProjectsAsync(null);
             await UpdateHomeCoverAsync();
-            ShowStatus("合成プロジェクトを作成しました。保存元の索引を更新してください。");
+            ShowStatus(_personalLocal ? "プロジェクトを作成しました。写真フォルダーを追加してください。"
+                : "合成プロジェクトを作成しました。保存元の索引を更新してください。");
             Navigate(Screen.Sources);
         });
 

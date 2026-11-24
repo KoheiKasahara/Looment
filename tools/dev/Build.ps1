@@ -7,7 +7,8 @@ param(
     [string] $DotnetSdk,
     [string] $RuntimeRoot,
     [ValidateRange(1, 8)] [int] $Jobs = 2,
-    [switch] $LinkMaps
+    [switch] $LinkMaps,
+    [switch] $PersonalLocal
 )
 
 . "$PSScriptRoot\LocalBuild.ps1"
@@ -104,6 +105,9 @@ try {
         $command = if ($LinkMaps) { 'rustc' } else { 'build' }
         $cargoArgs = @("+$RustToolchain", $command, '--manifest-path', $binary.Manifest,
             '--bin', $name, '--release', '--locked', '--offline', '--jobs', $Jobs, '--target-dir', $cargoBuild)
+        if ($PersonalLocal -and $name -eq 'momentia-desktop-host') {
+            $cargoArgs += @('--features', 'personal-local')
+        }
         if ($LinkMaps) {
             $map = (Join-Path $stage "$name.map").Replace('\', '/')
             $cargoArgs += @('--', '-C', "link-arg=-Wl,-Map,$map")
@@ -123,7 +127,7 @@ try {
 
     $cc = Invoke-Tool $environment.CC_x86_64_pc_windows_gnu @('-dumpfullversion')
     $origin = [ordered]@{
-        purpose = 'synthetic-developer-demo'
+        purpose = if ($PersonalLocal) { 'personal-local-preview' } else { 'synthetic-developer-demo' }
         revision = $revision
         workingTreeChanges = $changes.Count -gt 0
         target = 'x86_64-pc-windows-gnu'
@@ -151,7 +155,7 @@ try {
         runtimeVersion = if ($runtime) { $runtime.Version } else { $null }
         sha256 = $hashes
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $stage 'build.json') -Encoding utf8
-    Write-Host "Built synthetic demo at $app"
+    Write-Host "Built $($origin.purpose) at $app"
     Write-Host "Launch from this checkout using tools/dev/Launch.ps1."
 } finally {
     if ($buildLock) { $buildLock.Dispose() }

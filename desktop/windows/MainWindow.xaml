@@ -86,7 +86,7 @@
                 <ListBoxItem Content="完了・回復"/>
             </ListBox>
             <StackPanel Grid.Row="2" Margin="24,10,12,0">
-                <TextBlock Text="合成素材のみ" Foreground="{StaticResource RailText}" FontSize="13"/>
+                <TextBlock x:Name="ModeCaption" Text="合成素材のみ" Foreground="{StaticResource RailText}" FontSize="13"/>
                 <TextBlock Text="Alt + 1〜6 で画面切替" Foreground="{StaticResource RailMuted}" FontSize="12" Margin="0,5,0,0"/>
             </StackPanel>
         </Grid>
@@ -116,7 +116,7 @@
                             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <StackPanel Margin="0,0,20,0">
                                 <TextBlock Text="写真の振り返りを作る" FontSize="25" FontWeight="SemiBold"/>
-                                <TextBlock Text="合成デモで、索引・選別・書き出しを確認できます。" Style="{StaticResource Body}" Margin="0,7,0,0"/>
+                                <TextBlock x:Name="ProjectIntro" Text="合成デモで、索引・選別・書き出しを確認できます。" Style="{StaticResource Body}" Margin="0,7,0,0"/>
                                 <WrapPanel Margin="0,13,0,0">
                                     <Button x:Name="DemoButton" Content="合成デモを作成" Style="{StaticResource Primary}" Click="CreateDemo"/>
                                     <Button x:Name="RefreshHomeButton" Content="一覧を更新" Click="RefreshHome"/>

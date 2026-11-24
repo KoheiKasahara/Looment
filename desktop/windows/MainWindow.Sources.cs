@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using Microsoft.Win32;
 
 namespace Momentia.Desktop;
@@ -6,6 +8,8 @@ namespace Momentia.Desktop;
 public partial class MainWindow
 {
     private LocalSourcesState? _localSources;
+    private bool _personalLocal;
+    private static bool CanEnroll(string? state) => state is "synthetic_test" or "personal_local";
     internal string? SourceDialogDirectory { private get; init; }
 
     private async Task<LocalSourcesState> LocalSourceStateAsync()
@@ -14,7 +18,7 @@ public partial class MainWindow
         {
             LocalSourcesState state = await CallAsync<LocalSourcesState>("local_sources_get", new { });
             if (state.State == "privacy_gate_pending" && state.SourceId is null ||
-                state.State == "synthetic_test" && (state.SourceId is null || IsSourceUuid(state.SourceId)))
+                CanEnroll(state.State) && (state.SourceId is null || IsSourceUuid(state.SourceId)))
             {
                 return state;
             }
@@ -29,7 +33,7 @@ public partial class MainWindow
 
     private void UpdateLocalSourceControls(bool active)
     {
-        bool choosing = active && _localSources?.State == "synthetic_test" && _view is not null;
+        bool choosing = active && CanEnroll(_localSources?.State) && _view is not null;
         var selected = SourcesList.SelectedItem as SourceRow;
         AddLocalSourceButton.IsEnabled = choosing && _localSources?.SourceId is null;
         ReconnectLocalSourceButton.IsEnabled = choosing && selected is { MetadataOnly: true };
@@ -38,6 +42,8 @@ public partial class MainWindow
         {
             null => "ホストに接続すると登録の可否を確認できます。",
             { State: "privacy_gate_pending" } => "個人フォルダーの登録は無効です。合成デモの索引を利用できます。",
+            { State: "personal_local" } when _view is null => "フォルダーを登録するにはプロジェクトを開いてください。",
+            { State: "personal_local" } => "写真が入ったローカルフォルダーを登録できます。",
             _ when _view is null => "試験用フォルダーを登録するには、合成プロジェクトを開いてください。",
             _ => "許可された合成フォルダーのメタデータを登録・再接続できます。"
         };
@@ -56,26 +62,23 @@ public partial class MainWindow
     private async Task ChooseLocalSourceAsync(string? sourceId)
     {
         if (!_ready || _busy || _closing || _view is null ||
-            _localSources is not { State: "synthetic_test" } state || state.SourceId != sourceId)
+            _localSources is not { } state || !CanEnroll(state.State) || state.SourceId != sourceId)
         {
             return;
         }
         bool reconnecting = sourceId is not null;
-        var dialog = new OpenFolderDialog
-        {
-            Title = reconnecting ? "再接続する合成フォルダーを選択" : "登録する合成フォルダーを選択",
-            InitialDirectory = SourceDialogDirectory ?? "",
-            Multiselect = false
-        };
         await RunAsync(async () =>
         {
-            if (RunNativeDialog(() => dialog.ShowDialog(this)) != true)
+            string? directory = state.State == "personal_local"
+                ? EnterPersonalSource(reconnecting)
+                : ChooseSyntheticSource(reconnecting);
+            if (directory is null)
             {
                 ShowStatus("フォルダー選択を取り消しました。");
                 return;
             }
             LocalSourceProposal proposal = await CallAsync<LocalSourceProposal>("local_source_prepare",
-                new { directory = dialog.FolderName, reconnect_source_id = sourceId });
+                new { directory, reconnect_source_id = sourceId });
             string expected = reconnecting ? "reconnect" : "register";
             if (proposal.Intent != expected || !IsSourceUuid(proposal.ConfirmationId) ||
                 proposal.DisplayName.Length is < 1 or > 260 ||
@@ -83,7 +86,8 @@ public partial class MainWindow
             {
                 throw new HostFault("protocol_error");
             }
-            string title = reconnecting ? "合成フォルダーの再接続" : "合成フォルダーの登録";
+            string kind = state.State == "synthetic_test" ? "合成フォルダー" : "フォルダー";
+            string title = reconnecting ? $"{kind}の再接続" : $"{kind}の登録";
             string message = $"「{proposal.DisplayName}」を保存元に{(reconnecting ? "再接続" : "登録")}します。\n"
                 + "索引に記録する内容はファイル名、形式、属性です。走査は保存元画面から開始できます。";
             if (RunNativeDialog(() => MessageBox.Show(this, message, title, MessageBoxButton.OKCancel,
@@ -107,6 +111,45 @@ public partial class MainWindow
             ShowStatus(reconnecting ? "保存元を再接続しました。メタデータを走査できます。"
                 : "保存元を登録しました。メタデータを走査できます。");
         });
+    }
+
+    private string? ChooseSyntheticSource(bool reconnecting)
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = reconnecting ? "再接続する合成フォルダーを選択" : "登録する合成フォルダーを選択",
+            InitialDirectory = SourceDialogDirectory ?? "",
+            Multiselect = false
+        };
+        return RunNativeDialog(() => dialog.ShowDialog(this)) == true ? dialog.FolderName : null;
+    }
+
+    private string? EnterPersonalSource(bool reconnecting)
+    {
+        var dialog = new Window
+        {
+            Owner = this, Title = reconnecting ? "写真フォルダーの再接続" : "写真フォルダーを追加",
+            Width = 520, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
+            FontFamily = FontFamily, FontSize = FontSize, Language = Language
+        };
+        var path = new TextBox { Margin = new Thickness(0, 8, 0, 12), MaxLength = 32767 };
+        AutomationProperties.SetName(path, "写真フォルダーのパス");
+        var cancel = new Button { Content = "取り消す", IsCancel = true };
+        var next = new Button { Content = "確認へ", IsDefault = true, IsEnabled = false };
+        path.TextChanged += (_, _) => next.IsEnabled = !string.IsNullOrWhiteSpace(path.Text);
+        next.Click += (_, _) => dialog.DialogResult = true;
+        dialog.Loaded += (_, _) => path.Focus();
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(20),
+            Children =
+            {
+                new TextBlock { Text = "写真フォルダーの絶対パスを入力してください。" }, path,
+                new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, next } }
+            }
+        };
+        return RunNativeDialog(dialog.ShowDialog) == true ? path.Text.Trim() : null;
     }
 
     private static bool IsSourceUuid(string value) => Guid.TryParseExact(value, "D", out _);
