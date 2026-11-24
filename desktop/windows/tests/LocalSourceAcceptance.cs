@@ -199,14 +199,14 @@ internal static partial class Program
         Check(sources.Items.Count == 1 && sources.SelectedItem is SourceRow { MetadataOnly: false } && !rebind.IsEnabled,
             "built-in demo stays distinct from the unregistered source");
         await WaitForInputAsync(window, "Space 合成フォルダーを選び登録確認を取り消す", add, () =>
-            add.IsEnabled && status.Text == "保存元の操作を取り消しました。");
+            add.IsEnabled && status.Text == "フォルダーの登録を取り消しました。");
         Check(sources.Items.Count == 1 && !rebind.IsEnabled, "cancelling confirmation did not enroll");
 
         await WaitForInputAsync(window, "Space 同じフォルダーを選び登録を確定", add, () =>
-            rebind.IsEnabled && status.Text.StartsWith("保存元を登録", StringComparison.Ordinal));
+            rebind.IsEnabled && status.Text.StartsWith("写真フォルダーを登録", StringComparison.Ordinal));
         var enrolled = (SourceRow)sources.SelectedItem;
         Check(sources.Items.Count == 2 && enrolled is { MetadataOnly: true, Available: false, Observed: 0 } &&
-            entries.Items.Count == 0 && !add.IsEnabled && (string)scan.Content == "メタデータを走査",
+            entries.Items.Count == 0 && !add.IsEnabled && (string)scan.Content == "写真一覧を読み取る",
             "new enrollment is metadata-only and has not automatically scanned");
 
         CheckReachable(window, "ScanButton");
@@ -229,7 +229,7 @@ internal static partial class Program
             row.SourceId == enrolled.SourceId);
         CheckReachable(window, "ReconnectLocalSourceButton");
         await WaitForInputAsync(window, "Space 移動後の合成フォルダーを選び再接続を確定", rebind, () =>
-            rebind.IsEnabled && status.Text.StartsWith("保存元を再接続", StringComparison.Ordinal));
+            rebind.IsEnabled && status.Text.StartsWith("フォルダーを再指定", StringComparison.Ordinal));
         Check(sources.SelectedItem is SourceRow { Available: false, Observed: 72 } rebound &&
             rebound.SourceId == enrolled.SourceId, "reconnect preserves the source key and waits for explicit metadata scan");
         await ScanSourceAndReturnAsync(window, "完了");

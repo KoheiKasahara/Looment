@@ -4,140 +4,157 @@ internal static class Labels
 {
     internal static string Reason(string reason) => reason switch
     {
-        "Pinned" => "手動固定",
-        "Included" => "手動採用",
-        "ManualOrder" => "手動順序",
-        "TimeBin" => "期間全体から配分",
-        "RoundRobin" => "日・イベントの枠から採用",
-        _ => "採用理由不明"
+        "Pinned" => "★ 必ず入れる（手動）",
+        "Included" => "手動で採用",
+        "ManualOrder" => "順番を手動設定",
+        "TimeBin" => "期間全体からバランスよく選出",
+        "RoundRobin" => "日付・場面ごとに選出",
+        _ => "自動選出"
     };
 
     internal static string Notice(string kind) => kind switch
     {
-        "MissingTarget" => "対象の版が見つかりません",
-        "StaleRevision" or "ContentChanged" => "固定した版の内容が変わりました",
-        "Unavailable" => "素材の再接続が必要です",
-        "NeedsAnalysis" or "IncompatibleFeatures" => "索引を更新して再解析してください",
-        "OutsidePeriod" => "撮影日が対象期間外です",
-        "ContentExcluded" => "除外した内容が手動採用されています",
-        "DuplicateContent" => "同一内容が複数固定されています",
-        "BurstCap" => "同じ連写から複数枚が固定されています",
-        "EventCap" => "イベントの上限を超えています",
-        "DayCap" => "1日の上限を超えています",
-        "MonthCap" => "1か月の上限を超えています",
-        "TotalCap" => "目標枚数を超えています",
-        "OrderConflict" => "手動順序が重複しています",
-        "OrderOutOfRange" => "指定した順序は採用枠の範囲外です",
-        "UnresolvedDate" => "撮影日時不明。必要なら日時を補正してください",
-        "LowTexture" => "特徴が少ないため別の候補として保持",
-        "CandidateLimit" => "比較上限に達したため別の候補として保持",
-        "Ambiguous" => "類似判定が曖昧なため別の候補として保持",
-        "ExactCopy" => "同一内容の確認済みコピーを使用",
-        _ => "手動編集の確認が必要です"
+        "MissingTarget" => "元の写真が見つかりません（移動または削除された可能性があります）",
+        "StaleRevision" or "ContentChanged" => "指定した写真の内容が変更されています",
+        "Unavailable" => "写真フォルダーに接続できません（ドライブ等を確認してください）",
+        "NeedsAnalysis" or "IncompatibleFeatures" => "写真フォルダーを更新して、もう一度読み込んでください",
+        "OutsidePeriod" => "撮影日が設定した期間の外にあります",
+        "ContentExcluded" => "「使わない」にした写真と同じものが採用されています",
+        "DuplicateContent" => "同じ写真が複数回「必ず入れる」に指定されています",
+        "BurstCap" => "同じ連写から複数枚が「必ず入れる」に指定されています",
+        "EventCap" => "同じ場面（イベント）の上限枚数を超えています",
+        "DayCap" => "1日あたりの上限枚数を超えています",
+        "MonthCap" => "1か月あたりの上限枚数を超えています",
+        "TotalCap" => "設定した目標枚数を超えています",
+        "OrderConflict" => "手動で指定した順番が重複しています",
+        "OrderOutOfRange" => "指定した順番が動画の枚数の範囲外です",
+        "UnresolvedDate" => "撮影日時が不明です（必要なら「撮影日時を直す」から設定できます）",
+        "LowTexture" => "特徴が少ないため別の候補として残しています",
+        "CandidateLimit" => "比較件数の上限に達したため別の候補として残しています",
+        "Ambiguous" => "似ているかの判定が難しいため別の候補として残しています",
+        "ExactCopy" => "同じ内容の確認済みコピーを使用しています",
+        _ => "手動の設定を確認してください"
     };
 
     internal static string Source(string kind) => kind switch
     {
-        "DriveMirror" => "Drive ミラー",
+        "DriveMirror" => "Drive 同期フォルダー",
         "DriveStream" => "Drive ストリーミング",
-        "UnverifiedProvider" => "種類未確認の保存元",
-        _ => "ローカル保存元"
+        "UnverifiedProvider" => "未確認のフォルダー",
+        _ => "サンプル写真フォルダー"
     };
 
     internal static string Guidance(string value) => value switch
     {
-        "ReconnectLocalSource" => "外付けドライブなどの保存元を再接続してください。",
-        "PrepareLocalMirrorCopy" => "ミラー済みで実体のあるローカルコピーを用意してください。",
-        "SaveSelectedFileOfflineThenCopyLocally" => "オンライン専用ファイルを読むとDriveがダウンロードします。Driveで対象をオフラインにしてからローカルコピーを用意してください。",
-        "VerifyProviderBeforeReading" => "提供元の種類とオフライン利用可否を確認してください。",
-        _ => "保存元は読み取り専用です。再走査で索引を更新できます。"
+        "ReconnectLocalSource" => "外付けドライブなどが外れている可能性があります。接続を確認するか「フォルダーを再指定」してください。",
+        "PrepareLocalMirrorCopy" => "PC本体に実体のあるローカルコピーを用意して選んでください。",
+        "SaveSelectedFileOfflineThenCopyLocally" => "オンライン専用ファイルは対象外です。PCにダウンロードしたローカルコピーを用意してください。",
+        "VerifyProviderBeforeReading" => "PC本体に保存されたローカルフォルダーか確認してください。",
+        _ => "写真は読み取り専用で安全に扱われます（元の写真が変更・削除されることはありません）。"
     };
 
     internal static string Format(string value) => value switch
     {
-        "jpeg" => "JPEG", "png" => "PNG", "heic" => "HEIC / HEIF", "video" => "動画", "other" => "その他", _ => "形式不明"
+        "jpeg" => "JPEG",
+        "png" => "PNG",
+        "heic" => "HEIC",
+        "video" => "動画",
+        "other" => "その他",
+        _ => "不明"
     };
 
     internal static string Entry(string value) => value switch
     {
-        "ready" => "利用可能", "pending" => "解析待ち", "unsupported" => "未対応", "skipped" => "スキップ",
-        "missing" => "見つかりません", "unavailable" => "未接続・未取得", _ => "状態不明"
+        "ready" => "準備OK",
+        "pending" => "読み込み待ち",
+        "unsupported" => "非対応",
+        "skipped" => "対象外",
+        "missing" => "見つかりません",
+        "unavailable" => "未接続",
+        _ => "確認中"
     };
 
     internal static string TimeSource(string value) => value switch
     {
         "original_exif" => "撮影日時",
         "digitized_exif" => "デジタル化日時",
-        "modified_exif" => "EXIF 更新日時",
+        "modified_exif" => "更新日時（EXIF）",
         "file_mtime" => "ファイル更新日時",
-        _ => "撮影日時不明"
+        _ => "日時不明"
     };
 
     internal static string Job(string state) => state switch
     {
-        "queued" => "待機中", "running" => "処理中", "cancelling" => "キャンセル中",
-        "succeeded" => "完了", "blocked" => "確認待ち", "cancelled" => "キャンセル済み",
-        "failed" => "失敗", "interrupted" => "中断", _ => "状態不明"
+        "queued" => "待機中",
+        "running" => "処理中",
+        "cancelling" => "中止しています",
+        "succeeded" => "完了",
+        "blocked" => "確認待ち",
+        "cancelled" => "キャンセル済み",
+        "failed" => "失敗",
+        "interrupted" => "中断",
+        _ => "状態不明"
     };
 
     internal static string Error(string code) => code switch
     {
-        "host_missing" => "同じフォルダーにローカルホストがありません。",
-        "host_unavailable" or "host_disconnected" => "ローカルホストに接続できません。再接続してください。",
-        "host_timeout" => "ホストの応答がありません。処理状態を確認してから再接続してください。",
-        "host_restart_required" => "診断ポリシーを確認できなくなりました。Momentiaを終了し、起動し直してください。",
-        "host_busy" => "走査または書き出し中です。完了画面で進捗を確認してください。",
-        "host_restarted" => "前回の処理は中断されました。再試行で同じ処理を続けられます。",
-        "job_cancelled" => "この処理はキャンセルされました。",
-        "job_missing" => "このプロジェクトのジョブが見つかりません。",
-        "privacy_policy" => "ローカル診断ポリシーを確認できません。",
-        "unsupported_scope" => "起動時のモードとローカルホストが一致しません。対応する版で起動し直してください。",
-        "protocol_error" => "ホストの応答を確認できません。同じ版のホストへ再接続してください。",
-        "project_revision_changed" => "プロジェクトが更新されました。現在の版を表示します。編集内容を確認してから操作してください。",
-        "selection_asset_changed" or "selection_edit_stale" => "素材の版が変わりました。保存元と要確認項目を確認してください。",
-        "selection_plan_needs_review" => "書き出す前に、候補レビューの要確認項目を解決してください。",
-        "selection_plan_missing" or "selection_plan_empty" => "書き出せる採用枠がありません。期間を確認して再選別してください。",
-        "selection_burst_split_invalid" => "この版の連写からは分離できません。再選別して連写を開き直してください。",
-        "output_conflict" or "export_output_exists" => "同名の出力があります。別のファイル名を選んでください。",
-        "source_privacy_gate_pending" => "個人フォルダーの登録は無効です。合成デモを利用できます。",
-        "source_confirmation_invalid" => "保存元の確認が期限切れです。フォルダーを選び直してください。",
+        "host_missing" => "アプリの実行ファイルが不足しています。アプリを入れ直してください。",
+        "host_unavailable" or "host_disconnected" => "内部プログラムとの接続が切れました。左下の「接続をやり直す」を押してください。",
+        "host_timeout" => "応答に時間がかかっています。少し待ってから「接続をやり直す」を試してください。",
+        "host_restart_required" => "安全設定を確認できなくなりました。Momentiaを一度閉じて、起動し直してください。",
+        "host_busy" => "いま別の処理を実行中です。「処理の進捗・履歴」で完了をお待ちください。",
+        "host_restarted" => "前回の処理は中断されました。「再試行する」を押すとやり直せます。",
+        "job_cancelled" => "処理を中止しました。",
+        "job_missing" => "指定された処理履歴が見つかりませんでした。",
+        "privacy_policy" => "ローカルの安全設定を確認できませんでした。",
+        "unsupported_scope" => "アプリの起動モードが一致しません。正しい方法で起動し直してください。",
+        "protocol_error" => "内部通信の応答を確認できませんでした。左下の「接続をやり直す」を試してください。",
+        "project_revision_changed" => "プロジェクトが更新されたため最新の内容を表示しました。内容を確認してから操作してください。",
+        "selection_asset_changed" or "selection_edit_stale" => "写真ファイルが変更されています。「写真を読み込む」と「確認が必要」タブを確認してください。",
+        "selection_plan_needs_review" => "動画を作る前に、「写真を選ぶ」の「確認が必要」タブにある項目を解消してください。",
+        "selection_plan_missing" or "selection_plan_empty" => "動画に入れられる写真がありません。「期間と枚数」で対象期間を見直してみてください。",
+        "selection_burst_split_invalid" => "この連写グループからは分けられませんでした。「自動で選び直す」後にやり直してください。",
+        "output_conflict" or "export_output_exists" => "同じ名前のファイルがすでにあります。別のファイル名を選んでください。",
+        "source_privacy_gate_pending" => "個人フォルダーの登録は無効です。サンプル写真でお試しいただけます。",
+        "source_confirmation_invalid" => "確認の有効期限が切れました。もう一度フォルダーを選び直してください。",
         "waiting_source" or "source_unavailable" or "source_eligibility_unverified" =>
-            "保存元・索引を開き、必要なら保存元を再接続して索引を更新してください。",
-        "encoder_unavailable" or "encoder_unconfigured" or "encoder_unverified" => "検証済みエンコーダを設定してください。",
-        "export_storage_error" => "書き出し先の空き容量と書き込み可否を確認してください。",
-        "unsupported_format" => "この形式は現在の対象外です。",
-        "thumbnail_invalid" => "サムネイルの形式を確認できません。",
-        "request_too_large" => "一度に適用する編集を分けてください。",
-        "host_job_failed" => "ホストの処理が異常終了しました。再接続すると、中断した処理を再試行できます。",
-        "host_job_interrupted" => "処理が中断されました。再試行してください。",
-        "job_not_retryable" => "このジョブは再試行できません。",
-        "scan_timed_out" => "索引の更新が時間内に終わりませんでした。再試行してください。",
-        "catalog_worker_failed" or "catalog_worker_timed_out" => "画像の読み取り処理が失敗しました。再試行してください。",
-        "catalog_analysis_incomplete" => "一部の画像を解析できませんでした。保存元を確認して再試行してください。",
-        "catalog_busy" or "worker_busy" => "読み取り処理が実行中です。少し待ってから操作してください。",
-        "source_analysis_confirmation_required" => "画像解析を再試行するには、保存元で対象を確認して解析を承認してください。",
-        "source_missing" or "project_missing" => "保存元またはプロジェクトが見つかりません。プロジェクトを開き直してください。",
-        "selection_asset_missing" => "素材が見つかりません。保存元の索引を更新してください。",
-        "project_undo_empty" => "元に戻せる編集はありません。",
-        "project_redo_empty" => "やり直せる編集はありません。",
-        "project_settings_invalid" => "期間と枚数の設定を確認してください。",
+            "このフォルダーは使えないか見つかりません。OneDriveなどの同期フォルダー以外（PC本体のフォルダー）を選んで更新してください。",
+        "encoder_unavailable" or "encoder_unconfigured" or "encoder_unverified" =>
+            "動画作成ツール（FFmpeg）が未設定です。「フォルダー指定」から指定してください。",
+        "export_storage_error" => "保存先の空き容量と書き込み権限を確認してください。",
+        "unsupported_format" => "現在は JPEG・PNG の写真のみ対応しています。",
+        "thumbnail_invalid" => "サムネイル画像を表示できませんでした。",
+        "request_too_large" => "一度の変更が多すぎます。少しずつ分けて操作してください。",
+        "host_job_failed" => "処理中にエラーが起きました。「接続をやり直す」後に再試行してください。",
+        "host_job_interrupted" => "処理が途中で止まりました。「再試行する」をお試しください。",
+        "job_not_retryable" => "この処理は再試行できません。元の画面からやり直してください。",
+        "scan_timed_out" => "写真一覧の読み込みに時間がかかりすぎました。「再試行する」をお試しください。",
+        "catalog_worker_failed" or "catalog_worker_timed_out" => "写真の読み込みに失敗しました。もう一度お試しください。",
+        "catalog_analysis_incomplete" => "一部の写真を読み込めませんでした。フォルダーを確認してやり直してください。",
+        "catalog_busy" or "worker_busy" => "読み込み処理が実行中です。少し待ってから操作してください。",
+        "source_analysis_confirmation_required" => "写真の解析をやり直すには、「写真を読み込む」画面からもう一度開始してください。",
+        "source_missing" or "project_missing" => "フォルダーまたはプロジェクトが見つかりません。開き直してください。",
+        "selection_asset_missing" => "写真が見つかりません。「写真を読み込む」で一覧を更新してください。",
+        "project_undo_empty" => "これ以上「元に戻す」操作はありません。",
+        "project_redo_empty" => "これ以上「やり直す」操作はありません。",
+        "project_settings_invalid" => "期間（開始日・終了日）や枚数の入力を確認してください。",
         "host_database_error" or "catalog_database_error" or "project_database_error" =>
-            "ローカルの保存データを読み書きできませんでした。空き容量を確認し、Momentiaを起動し直してください。",
+            "保存データの読み書きに失敗しました。PCの空き容量を確認し、Momentiaを起動し直してください。",
         "thumbnail_unavailable" => "サムネイルを表示できません。",
-        "export_path_unsafe" => "この保存先には書き出せません。ローカルの固定ドライブにあるフォルダーを選んでください。",
-        "export_slot_limit" => "書き出せる枚数の上限を超えています。期間設定で目標枚数を調整してください。",
-        "export_timed_out" => "書き出しが時間内に終わりませんでした。再試行してください。",
-        "export_busy" => "別の書き出しが処理中です。完了してから再試行してください。",
-        "export_image_failed" => "素材の画像を読み込めませんでした。保存元と要確認項目を確認してください。",
-        "export_encoder_failed" => "エンコーダが書き出しに失敗しました。エンコーダの設定を確認して再試行してください。",
-        "export_validation_failed" => "書き出した MP4 を確認できませんでした。再試行してください。",
-        "export_manifest_invalid" or "export_manifest_conflict" => "書き出しの記録が一致しません。別のファイル名で書き出してください。",
-        "encoder_soundtrack_required" => "BGM を付けるには、BGM 対応の検証済みエンコーダを設定してください。",
-        "export_music_unavailable" => "BGM のファイルが見つかりません。ドライブを接続するか、BGM を選び直してください。",
-        "export_music_changed" => "BGM のファイルが選んだ後に変更されました。BGM を選び直して書き出してください。",
-        "export_music_path_unsafe" => "この BGM は読み込めません。ローカルドライブにある通常のファイルを選んでください。",
-        "export_music_unsupported" => "この BGM は読み込めません。128 MiB 以下の MP3・M4A・FLAC・WAV を選んでください。",
-        _ => $"操作を完了できませんでした（{code}）。"
+        "export_path_unsafe" => "この場所には保存できません。PC本体の通常フォルダー（元の写真フォルダー以外）を選んでください。",
+        "export_slot_limit" => "書き出せる写真は最大120枚（約2分）までです。「期間と枚数」で枚数を減らしてください。",
+        "export_timed_out" => "動画の書き出しに時間がかかりすぎました。「再試行する」をお試しください。",
+        "export_busy" => "別の動画書き出しが進行中です。完了してからお試しください。",
+        "export_image_failed" => "元の写真を読み込めませんでした。フォルダーと「確認が必要」タブを確認してください。",
+        "export_encoder_failed" => "動画の書き出しに失敗しました。動画作成ツール（FFmpeg）の設定を確認してください。",
+        "export_validation_failed" => "作成した動画ファイルを確認できませんでした。もう一度お試しください。",
+        "export_manifest_invalid" or "export_manifest_conflict" => "書き出し記録が一致しませんでした。別のファイル名で保存してください。",
+        "encoder_soundtrack_required" => "BGM を付けるには、BGM 対応の FFmpeg フォルダーを指定してください。",
+        "export_music_unavailable" => "選んだ音楽ファイルが見つかりません。ドライブを確認するか選び直してください。",
+        "export_music_changed" => "選んだ音楽ファイルが変更されています。もう一度選び直してください。",
+        "export_music_path_unsafe" => "この音楽ファイルは使えません。PC本体に保存された通常のファイルを選んでください。",
+        "export_music_unsupported" => "この音楽ファイルは使えません。128MB以下の MP3・M4A・FLAC・WAV を選んでください。",
+        _ => $"操作を完了できませんでした（エラーコード: {code}）。"
     };
 
     internal static string Count(ulong? count) => count?.ToString("N0") ?? "不明";

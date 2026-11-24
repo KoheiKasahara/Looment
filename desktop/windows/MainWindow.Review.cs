@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace Momentia.Desktop;
@@ -39,23 +40,67 @@ public partial class MainWindow
         bool canUseSlotCount = _view?.Plan is { Unfilled: > 0, SlotCount: > 0 };
         NoticeUseSlotCountButton.Visibility = TimelineUseSlotCountButton.Visibility =
             canUseSlotCount ? Visibility.Visible : Visibility.Collapsed;
+
         if (_view?.Plan is not { } plan)
         {
-            TimelineSummary.Text = "選別結果なし";
-            NoticeSummary.Text = "再選別すると確認できます。";
-            ExportExplanation.Text = "期間と素材を確認し、再選別してください。";
+            NoticesTab.Header = "確認が必要";
+            TimelineSummary.Text = "まだ写真が選ばれていません。「③ 期間と枚数」から自動で選んでみましょう。";
+            NoticeSummary.Text = "「③ 期間と枚数」で写真を自動で選ぶと、確認が必要な項目がここに表示されます。";
+            ExportExplanation.Text = "まずは「③ 期間と枚数」から写真を自動で選んでください。";
+            OpenNoticesButton.Visibility = Visibility.Collapsed;
+            ExportReadinessCard.Background = (Brush)FindResource("SurfaceSubtle");
+            ExportReadinessCard.BorderBrush = (Brush)FindResource("Line");
             return;
         }
-        TimelineSummary.Text = $"{plan.SlotCount} 枚・{plan.SlotCount} 秒"
-            + (plan.Unfilled == 0 ? "" : $"　不足 {plan.Unfilled} 枠");
-        NoticeSummary.Text = $"要確認 {plan.BlockingNotices}　日時不明 {plan.UnresolvedDates}　"
-            + $"未接続・未取得 {plan.Unavailable}　解析待ち {plan.PendingFeatures}"
-            + (plan.Unfilled == 0 ? "" : $"\n不足 {plan.Unfilled} 枠。対象期間と日・イベントの上限を見直せます。");
-        ExportExplanation.Text = plan.BlockingNotices > 0
-            ? $"{plan.BlockingNotices} 件の要確認項目を解決してください。"
-            : plan.SlotCount == 0 ? "対象期間に採用できる素材がありません。"
-            : plan.SlotCount > ExportSlotLimit ? $"書き出し上限は {ExportSlotLimit} 枚です。期間設定で目標枚数を調整してください。"
-            : "出力先を明示して書き出します。既存のMP4は上書きしません。";
+
+        NoticesTab.Header = plan.BlockingNotices > 0 ? $"確認が必要 ({plan.BlockingNotices})" : "確認が必要";
+        TimelineSummary.Text = $"全 {plan.SlotCount} 枚 ・ 約 {plan.SlotCount} 秒のムービー"
+            + (plan.Unfilled == 0 ? "" : $"　（目標より {plan.Unfilled} 枚少なめ）");
+
+        if (plan.BlockingNotices == 0 && plan.Unfilled == 0 && plan.UnresolvedDates == 0 &&
+            plan.Unavailable == 0 && plan.PendingFeatures == 0)
+        {
+            NoticeSummary.Text = "確認が必要な項目はありません！このまま「⑤ 動画を作る」へ進めます。";
+        }
+        else
+        {
+            NoticeSummary.Text = $"要確認 {plan.BlockingNotices} 件 ・ 日時不明 {plan.UnresolvedDates} 件 ・ "
+                + $"未接続 {plan.Unavailable} 件 ・ 読込待ち {plan.PendingFeatures} 件"
+                + (plan.Unfilled == 0 ? "" : $"\n目標より {plan.Unfilled} 枚少なめです。対象期間を広げるか「今の枚数で決定」できます。");
+        }
+
+        bool hasBlocking = plan.BlockingNotices > 0;
+        OpenNoticesButton.Visibility = hasBlocking ? Visibility.Visible : Visibility.Collapsed;
+        if (hasBlocking)
+        {
+            ExportExplanation.Text = $"書き出す前に、確認が必要な項目が {plan.BlockingNotices} 件あります。";
+            ExportReadinessCard.Background = (Brush)FindResource("Warning");
+            ExportReadinessCard.BorderBrush = (Brush)FindResource("WarningBorder");
+        }
+        else if (plan.SlotCount == 0)
+        {
+            ExportExplanation.Text = "設定した期間に選べる写真がありません。「③ 期間と枚数」を見直してみてください。";
+            ExportReadinessCard.Background = (Brush)FindResource("Warning");
+            ExportReadinessCard.BorderBrush = (Brush)FindResource("WarningBorder");
+        }
+        else if (plan.SlotCount > ExportSlotLimit)
+        {
+            ExportExplanation.Text = $"書き出しは最大 {ExportSlotLimit} 枚（約2分）までです。「③ 期間と枚数」で枚数を減らしてください。";
+            ExportReadinessCard.Background = (Brush)FindResource("Warning");
+            ExportReadinessCard.BorderBrush = (Brush)FindResource("WarningBorder");
+        }
+        else if (_encoder is not null && _encoder.State != "verified")
+        {
+            ExportExplanation.Text = "あと一歩！下の「動画作成ツール（FFmpeg）」のフォルダーを一度だけ指定すると、動画を保存できます。";
+            ExportReadinessCard.Background = (Brush)FindResource("Warning");
+            ExportReadinessCard.BorderBrush = (Brush)FindResource("WarningBorder");
+        }
+        else
+        {
+            ExportExplanation.Text = "準備OK！順番を確認したら、下のボタンから動画（MP4）を保存できます。既存ファイルは上書きしません。";
+            ExportReadinessCard.Background = (Brush)FindResource("SoftMoss");
+            ExportReadinessCard.BorderBrush = (Brush)FindResource("SoftMossBorder");
+        }
     }
 
     private async Task LoadReviewAsync(bool preserveCatalogPage = false)
@@ -125,7 +170,7 @@ public partial class MainWindow
         List<PhotoCard> cards = rows.Select(row =>
         {
             AssetKey? asset = row.Asset;
-            string caption = $"{Labels.Format(row.Format)}　{row.Status}　{row.Capture?.Label ?? "撮影日時不明"}";
+            string caption = $"{Labels.Format(row.Format)}　{row.Status}　{row.Capture?.ShortLabel ?? "撮影日時不明"}";
             if (plan is not null)
             {
                 caption = row.Slot is int slot ? $"採用中・枠 {slot + 1}　{caption}" : $"不採用　{caption}";
@@ -134,8 +179,17 @@ public partial class MainWindow
             {
                 caption += $"　{Labels.Error(row.Reason)}";
             }
+            string cardTitle = row.Capture?.ShortLabel ?? $"写真 #{row.MediaId}";
+            string cardSubtitle = $"{Labels.Format(row.Format)} ・ 写真 #{row.MediaId}"
+                + (row.Reason is not null ? $" ・ {Labels.Error(row.Reason)}"
+                    : row.PendingAnalysis ? " ・ 読み込み待ち"
+                    : !row.Available ? " ・ 利用できません" : "");
+            string badge = plan is null
+                ? (row.PendingAnalysis ? "読込待ち" : "")
+                : row.Slot is int s ? $"採用 #{s + 1}" : "見送り";
             return new PhotoCard(asset, row.Available && row.ThumbnailReady ? asset : null,
-                $"写真 {row.MediaId}", caption, selectionSlot: row.Slot, selected: row.Selected == true);
+                $"写真 #{row.MediaId}", caption, selectionSlot: row.Slot, selected: row.Selected == true,
+                cardTitle: cardTitle, cardSubtitle: cardSubtitle, badgeText: badge);
         }).ToList();
         CatalogList.ItemsSource = cards;
         _catalogAfter = after;
@@ -143,8 +197,9 @@ public partial class MainWindow
         int previousIndex = previous is null ? -1 : cards.FindIndex(card => card.Asset == previous);
         CatalogList.SelectedIndex = previousIndex >= 0 ? previousIndex : rows.Count > 0 ? 0 : -1;
         CatalogEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        CatalogEmpty.Text = filter == "all" ? "表示できる素材がありません。保存元の索引を確認してください。"
-            : "この採用状態の素材はありません。";
+        CatalogEmpty.Text = filter == "all"
+            ? "表示できる写真がまだありません。「② 写真を読み込む」からフォルダーを読み込んでください。"
+            : "この条件に当てはまる写真はありません。";
         if (restoreFocus)
         {
             FocusSelectedItem(CatalogList);
@@ -190,7 +245,10 @@ public partial class MainWindow
         _slotsAfter = after;
         _slotsNext = page.NextAfter;
         TimelineList.ItemsSource = _slots.Select(slot => new PhotoCard(slot.Selected, slot.Source,
-            slot.Label, $"{slot.Description}\n{slot.Quality.Label}", selected: true, slot.Quality)).ToList();
+            slot.Label, $"{slot.Description}\n{slot.Quality.Label}", selected: true, slot.Quality,
+            cardTitle: slot.Capture?.ShortLabel ?? slot.Selected.Label,
+            cardSubtitle: $"{Labels.Reason(slot.Reason)} ・ {slot.Quality.Label}",
+            badgeText: $"{slot.Slot + 1}秒目")).ToList();
         TimelineList.SelectedIndex = _slots.Count > 0 ? 0 : -1;
         BurstSlotPicker.ItemsSource = _slots;
         SelectionSlot? focus = _slots.FirstOrDefault(slot => slot.Selected == _focusBurstSlot);
@@ -204,7 +262,7 @@ public partial class MainWindow
             BurstList.ItemsSource = null;
             _burstNext = null;
             _burstCanSplit = false;
-            BurstSummary.Text = "撮影日時と採用枠を確認してください。";
+            BurstSummary.Text = "上のリストから確認したい採用写真を選んでください。";
             return;
         }
         Page<BurstMember> page = await CallAsync<Page<BurstMember>>("burst_members_page", new
@@ -220,17 +278,20 @@ public partial class MainWindow
         _burstNext = page.NextAfter;
         _burstCanSplit = members.Count > 1 || members.Count == 1 && (after.HasValue || _burstNext.HasValue);
         BurstList.ItemsSource = members.Select(member => new PhotoCard(member.Asset, member.Source, member.Asset.Label,
-            $"{(member.Selected ? "採用中" : "入れ替え候補")}　{member.Quality.Label}", member.Selected, member.Quality)).ToList();
+            $"{(member.Selected ? "採用中" : "入れ替え候補")}　{member.Quality.Label}", member.Selected, member.Quality,
+            cardTitle: member.Asset.Label,
+            cardSubtitle: member.Quality.Label,
+            badgeText: member.Selected ? "いま採用中" : "入れ替え候補")).ToList();
         BurstList.SelectedIndex = members.FindIndex(member => !member.Selected);
         if (BurstList.SelectedIndex < 0 && members.Count > 0)
         {
             BurstList.SelectedIndex = 0;
         }
         BurstSummary.Text = members.Count == 0
-            ? "連写の内訳がまだありません。再選別すると内訳を確認できます。"
+            ? "連写の候補がまだありません。「自動で選び直す」を押すと確認できます。"
             : members.Count == 1 && after is null && page.NextAfter is null
-                ? "この連写に入れ替え候補はありません。"
-                : $"{anchor.Label} を基準にした連写";
+                ? "この写真と同じ連写の候補はほかにありません。"
+                : "同じ場面で撮られた連写写真です。気に入ったものを選んで「この写真に入れ替える」を押せます。";
     }
 
     private async Task LoadNoticesAsync(long? after)
@@ -269,8 +330,10 @@ public partial class MainWindow
             throw new HostFault("protocol_error");
         }
         ShowStatus(plan.SlotCount == 0
-            ? "採用枠がありません。索引、期間、撮影日時を確認してください。"
-            : $"選別結果を保存しました。採用 {plan.SlotCount} 枚・要確認 {plan.BlockingNotices} 件。",
+            ? "選べる写真がありませんでした。フォルダーの読み込みや対象期間を確認してみてください。"
+            : plan.BlockingNotices > 0
+                ? $"{plan.SlotCount} 枚を選びました（確認が必要な項目が {plan.BlockingNotices} 件あります）。"
+                : $"{plan.SlotCount} 枚の写真を選びました（約 {plan.SlotCount} 秒）！確認したら「次へ：動画を作る →」へ進めます。",
             warning: plan.SlotCount == 0 || plan.BlockingNotices != 0);
     }
 
@@ -370,8 +433,30 @@ public partial class MainWindow
         PhotoCard? photo = CurrentPhoto();
         _previewed = photo?.Asset;
         ReviewPreview.Source = photo?.Thumbnail;
-        ReviewTitle.Text = photo?.Label ?? "写真を選択";
-        ReviewDetails.Text = photo?.Description ?? "";
+        ReviewTitle.Text = photo?.CardTitle ?? "左の一覧から写真を選んでください";
+        ReviewDetails.Text = photo?.CardSubtitle ?? "";
+
+        if (photo is null || _view?.Plan is null)
+        {
+            ReviewStatusPill.Visibility = Visibility.Collapsed;
+        }
+        else if (photo.Selected)
+        {
+            ReviewStatusPill.Visibility = Visibility.Visible;
+            ReviewStatusPill.Background = (Brush)FindResource("SoftMoss");
+            ReviewStatusPill.BorderBrush = (Brush)FindResource("SoftMossBorder");
+            ReviewStatusPillText.Foreground = (Brush)FindResource("Moss");
+            ReviewStatusPillText.Text = photo.SelectionSlot is int s ? $"動画に入る（{s + 1}番目）" : "動画に入る";
+        }
+        else
+        {
+            ReviewStatusPill.Visibility = Visibility.Visible;
+            ReviewStatusPill.Background = (Brush)FindResource("SurfaceHover");
+            ReviewStatusPill.BorderBrush = (Brush)FindResource("Line");
+            ReviewStatusPillText.Foreground = (Brush)FindResource("Muted");
+            ReviewStatusPillText.Text = "動画に入らない";
+        }
+
         CorrectionDate.SelectedDate = null;
         CorrectionTime.Text = CorrectionOffset.Text = CorrectionEvent.Text = "";
         _correctionBase = null;
@@ -382,10 +467,10 @@ public partial class MainWindow
         }
         if (saved is not null)
         {
-            ReviewDetails.Text += $"\n{Labels.Reason(saved.Reason)}　{saved.Quality.Label}";
+            ReviewDetails.Text += $"\n選ばれた理由：{Labels.Reason(saved.Reason)}\n{saved.Quality.Label}";
             if (saved.Manual?.BurstSeparated == true)
             {
-                ReviewDetails.Text += "　連写から分離";
+                ReviewDetails.Text += " ・ 連写から分離済み";
             }
             if (saved.Capture is { } capture)
             {
@@ -687,7 +772,7 @@ public partial class MainWindow
                 out int millis) ||
             !TryOffset(CorrectionOffset.Text, out int? offset))
         {
-            ShowStatus("撮影日・時刻・時差の形式を確認してください。時差が不明なら空欄のまま指定できます。", warning: true);
+            ShowStatus("撮影日・時刻・時差の入力形式を確認してください（時刻は 14:30 のように入力します。時差は空欄でOKです）。", warning: true);
             return;
         }
         var capture = new Capture(WireDay.From(date), millis, offset);
@@ -705,7 +790,7 @@ public partial class MainWindow
         {
             if (!long.TryParse(CorrectionEvent.Text, out long eventId))
             {
-                ShowStatus("イベント番号は整数か空欄にしてください。", warning: true);
+                ShowStatus("イベント番号は数字か空欄にしてください。", warning: true);
                 return;
             }
             value = eventId;
@@ -840,7 +925,7 @@ public partial class MainWindow
             TargetCount.Text = plan.SlotCount.ToString(CultureInfo.InvariantCulture);
             TargetCount.Focus();
             TargetCount.SelectAll();
-            ShowStatus("現在の採用枚数を目標に入力しました。内容を確認して保存してください。");
+            ShowStatus("現在の枚数を目標枚数に入力しました。よろしければ「この条件で写真を自動で選ぶ →」を押してください。");
         }
     }
 }

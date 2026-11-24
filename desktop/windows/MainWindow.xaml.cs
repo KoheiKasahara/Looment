@@ -15,7 +15,20 @@ public partial class MainWindow : Window
     private enum Screen { Home, Sources, Settings, Review, Timeline, Recovery }
 
     private static readonly string[] Titles = [
-        "プロジェクト", "保存元・索引", "期間・仕上がり", "候補レビュー", "タイムライン", "完了・回復"
+        "はじめに", "写真を読み込む", "期間と枚数", "写真を選ぶ", "動画を作る", "処理の進捗・履歴"
+    ];
+
+    private static readonly string[] StepBadges = [
+        "ステップ 1 / 5", "ステップ 2 / 5", "ステップ 3 / 5", "ステップ 4 / 5", "ステップ 5 / 5", "進捗・履歴"
+    ];
+
+    private static readonly string[] EmptyContexts = [
+        "新しくムービーを作るか、保存済みのプロジェクトを開いてください。",
+        "まずは「① はじめに」からプロジェクトを作成・選択してください。",
+        "まずは「① はじめに」からプロジェクトを作成・選択してください。",
+        "まずは「① はじめに」からプロジェクトを作成・選択してください。",
+        "まずは「① はじめに」からプロジェクトを作成・選択してください。",
+        "写真の読み込みや動画書き出しの進み具合・履歴を確認できます。"
     ];
 
     private static int PageSize => Math.Min(40, Protocol.PageItems);
@@ -28,6 +41,7 @@ public partial class MainWindow : Window
     private bool _closing;
     private bool _refreshAfterAction;
     private bool _canExport;
+    private bool _exportedOnce;
     private readonly string _expectedMode;
     private bool _personalLocal => _expectedMode == "personal_local";
     private long? _projectsNext;
@@ -44,12 +58,13 @@ public partial class MainWindow : Window
         {
             ModeCaption.Text = "個人用プレビュー";
             PrivacyPreviewNotice.Visibility = Visibility.Visible;
-            DemoButton.Content = "プロジェクトを作成";
-            ProjectIntro.Text = "写真フォルダーを登録して振り返り動画を作成します。";
+            DemoButton.Content = "＋ 新しいムービーを作る";
+            ProjectIntro.Text = "PCの中の写真からベストショットを自動で選び、1枚1秒の振り返り動画（MP4）を作れます。写真は外部に送信されないため安心です。";
             AutomationProperties.SetName(HomeCover, "採用済みの写真");
         }
         FitToWorkArea();
         _jobTimer.Tick += OnJobTimer;
+        UpdateDurationPreview();
         UpdateControls();
     }
 
@@ -103,7 +118,8 @@ public partial class MainWindow : Window
         _localSources = await ReadLocalSourceStateAsync(host);
         _ready = true;
         _canExport = hello.CanExport;
-        ConnectionCaption.Text = "ローカル接続済み";
+        ConnectionCaption.Text = "準備OK（ローカル動作）";
+        ConnectionDot.Fill = new SolidColorBrush(Color.FromRgb(0x49, 0xB6, 0x75));
         await LoadProjectsAsync(null);
         if (_currentScreen == Screen.Sources)
         {
@@ -116,7 +132,8 @@ public partial class MainWindow : Window
         _ready = false;
         _canExport = false;
         _localSources = null;
-        ConnectionCaption.Text = "接続待ち";
+        ConnectionCaption.Text = "接続が切れました";
+        ConnectionDot.Fill = new SolidColorBrush(Color.FromRgb(0xE0, 0x6C, 0x5A));
         _jobTimer.Stop();
         ResetImages();
         IHostSession? previous = _host;
@@ -179,7 +196,7 @@ public partial class MainWindow : Window
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or FormatException)
         {
-            ShowStatus("入力または応答を確認できません。画面を更新してください。", warning: true);
+            ShowStatus("入力または応答を確認できませんでした。画面を更新してお試しください。", warning: true);
         }
         finally
         {
@@ -208,7 +225,7 @@ public partial class MainWindow : Window
         }
         catch (HostFault)
         {
-            ShowStatus("更新された版を取得できません。プロジェクトを開き直してください。", warning: true);
+            ShowStatus("最新の内容を読み込めませんでした。プロジェクトを開き直してください。", warning: true);
         }
     }
 
@@ -220,7 +237,7 @@ public partial class MainWindow : Window
         {
             return false;
         }
-        ShowStatus("予期しない問題が発生しました。画面を更新するか、ホストに再接続してください。", warning: true);
+        ShowStatus("予期しない問題が発生しました。画面を更新するか、左下の「接続をやり直す」を押してください。", warning: true);
         UpdateControls();
         return true;
     }
@@ -229,8 +246,14 @@ public partial class MainWindow : Window
     {
         StatusText.Text = message;
         StatusBar.Background = (Brush)FindResource(warning ? "Warning" : "SoftMoss");
+        StatusBar.BorderBrush = (Brush)FindResource(warning ? "WarningBorder" : "SoftMossBorder");
+        StatusText.Foreground = (Brush)FindResource(warning ? "WarningInk" : "Ink");
+        StatusDot.Fill = (Brush)FindResource(warning ? "WarningInk" : "Moss");
         StatusBar.Visibility = Visibility.Visible;
     }
+
+    private void DismissStatus(object sender, RoutedEventArgs args) =>
+        StatusBar.Visibility = Visibility.Collapsed;
 
     private void OnNavigation(object sender, SelectionChangedEventArgs args)
     {
@@ -261,6 +284,11 @@ public partial class MainWindow : Window
             panes[index].Visibility = index == (int)screen ? Visibility.Visible : Visibility.Collapsed;
         }
         PageTitle.Text = Titles[(int)screen];
+        StepBadgeText.Text = StepBadges[(int)screen];
+        StepBadgePill.Background = (Brush)FindResource(screen == Screen.Recovery ? "SurfaceHover" : "SoftMoss");
+        StepBadgePill.BorderBrush = (Brush)FindResource(screen == Screen.Recovery ? "Line" : "SoftMossBorder");
+        StepBadgeText.Foreground = (Brush)FindResource(screen == Screen.Recovery ? "InkSecondary" : "Moss");
+        GoToTimelineButton.Visibility = screen == Screen.Review ? Visibility.Visible : Visibility.Collapsed;
         UpdateContext();
         UpdateControls();
     }
@@ -309,9 +337,89 @@ public partial class MainWindow : Window
 
     private void UpdateContext()
     {
-        PageContext.Text = _view is null
-            ? (_currentScreen == Screen.Home ? "保存済みの振り返りを開く" : "プロジェクトを開くと設定できます")
-            : $"{_view.Project.Settings.Name}　　{_view.Project.Range}　　版 {_view.Project.Revision}";
+        if (_view is null)
+        {
+            PageContext.Text = EmptyContexts[(int)_currentScreen];
+            return;
+        }
+        string summary = _view.Plan is { SlotCount: > 0 } plan
+            ? $"　・　採用中 {plan.SlotCount} 枚（約 {plan.SlotCount} 秒）"
+            : "";
+        PageContext.Text = $"プロジェクト：{_view.Project.Settings.Name}　（{_view.Project.Settings.First} 〜 {_view.Project.Settings.Last}）{summary}";
+    }
+
+    private void UpdateStepIndicators()
+    {
+        bool hasProject = _view is not null;
+        UiHints.SetStepDone(NavHome, hasProject);
+        UiHints.SetStepSubtitle(NavHome, hasProject ? _view!.Project.Settings.Name : "ムービーを作成・開く");
+
+        var source = SourcesList.SelectedItem as SourceRow;
+        bool sourceReady = source is not null
+            ? source is { Available: true, Observed: > 0, Pending: 0 }
+            : _view?.Plan is { SlotCount: > 0 };
+        UiHints.SetStepDone(NavSources, sourceReady);
+        if (_personalLocal && _localSources?.SourceId is null && !sourceReady)
+        {
+            UiHints.SetStepBadge(NavSources, hasProject ? "未登録" : "");
+            UiHints.SetStepAlert(NavSources, hasProject);
+        }
+        else if (source is { Pending: > 0 })
+        {
+            UiHints.SetStepBadge(NavSources, "解析待ち");
+            UiHints.SetStepAlert(NavSources, true);
+        }
+        else if (source is { Observed: > 0 })
+        {
+            UiHints.SetStepBadge(NavSources, $"{source.Observed:N0}件");
+            UiHints.SetStepAlert(NavSources, false);
+        }
+        else
+        {
+            UiHints.SetStepBadge(NavSources, "");
+            UiHints.SetStepAlert(NavSources, false);
+        }
+
+        bool hasPlan = _view?.Plan is not null;
+        UiHints.SetStepDone(NavSettings, hasPlan);
+        UiHints.SetStepSubtitle(NavSettings, hasProject
+            ? $"目標 {_view!.Project.Settings.Target} 枚（約 {_view.Project.Settings.Target} 秒）"
+            : "日付・長さ・向き");
+
+        PlanInfo? plan = _view?.Plan;
+        UiHints.SetStepDone(NavReview, plan is { SlotCount: > 0, BlockingNotices: 0 });
+        if (plan is { BlockingNotices: > 0 })
+        {
+            UiHints.SetStepBadge(NavReview, $"要確認 {plan.BlockingNotices}");
+            UiHints.SetStepAlert(NavReview, true);
+        }
+        else if (plan is { SlotCount: > 0 })
+        {
+            UiHints.SetStepBadge(NavReview, $"{plan.SlotCount}枚");
+            UiHints.SetStepAlert(NavReview, false);
+        }
+        else
+        {
+            UiHints.SetStepBadge(NavReview, "");
+            UiHints.SetStepAlert(NavReview, false);
+        }
+
+        UiHints.SetStepDone(NavTimeline, _exportedOnce);
+        bool canExportNow = _ready && _view?.Plan is { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } &&
+            _canExport && _encoder?.State == "verified";
+        UiHints.SetStepBadge(NavTimeline, _exportedOnce ? "完成" : canExportNow ? "保存OK" : "");
+        UiHints.SetStepAlert(NavTimeline, false);
+
+        if (_job?.Running == true)
+        {
+            UiHints.SetStepBadge(NavRecovery, "処理中");
+            UiHints.SetStepAlert(NavRecovery, true);
+        }
+        else
+        {
+            UiHints.SetStepBadge(NavRecovery, "");
+            UiHints.SetStepAlert(NavRecovery, false);
+        }
     }
 
     private void UpdateControls()
@@ -319,12 +427,20 @@ public partial class MainWindow : Window
         bool active = _ready && !_busy && !_closing;
         bool project = active && _view is not null;
         bool editable = project && CurrentPhoto()?.Asset is not null;
+
         DemoButton.IsEnabled = active;
         RefreshHomeButton.IsEnabled = RefreshSourcesButton.IsEnabled = active;
         Reconnect.IsEnabled = !_busy;
+        Reconnect.Background = !_ready && _loaded
+            ? new SolidColorBrush(Color.FromRgb(0xB9, 0x7B, 0x18))
+            : new SolidColorBrush(Color.FromRgb(0x2A, 0x3B, 0x31));
+
         OpenProjectButton.IsEnabled = active && ProjectsList.SelectedItem is ProjectInfo;
         NextProjectsButton.IsEnabled = active && _projectsNext is not null;
+        NextProjectsButton.Visibility = _projectsNext is not null ? Visibility.Visible : Visibility.Collapsed;
+
         SaveSettingsButton.IsEnabled = SaveAndPlanButton.IsEnabled = SelectAgainButton.IsEnabled = project;
+        GoToTimelineButton.IsEnabled = project && _view?.Plan is { SlotCount: > 0 };
         UndoButton.IsEnabled = project && _view!.Project.CanUndo;
         RedoButton.IsEnabled = project && _view!.Project.CanRedo;
         PinButton.IsEnabled = IncludeButton.IsEnabled = ExcludeButton.IsEnabled = editable;
@@ -337,24 +453,32 @@ public partial class MainWindow : Window
         NextCatalogButton.IsEnabled = active && _catalogNext is not null;
         NoticeUseSlotCountButton.IsEnabled = TimelineUseSlotCountButton.IsEnabled = project;
         NextBurstButton.IsEnabled = active && _burstNext is not null;
+        NextBurstButton.Visibility = _burstNext is not null ? Visibility.Visible : Visibility.Collapsed;
         NextNoticesButton.IsEnabled = project && _noticesNext is not null;
+        NextNoticesButton.Visibility = _noticesNext is not null ? Visibility.Visible : Visibility.Collapsed;
         ClearNoticeButton.IsEnabled = project && NoticesList.SelectedItem is NoticeEntry { Notice.BlocksExport: true };
         SwapButton.IsEnabled = project && BurstSlotPicker.SelectedItem is SelectionSlot &&
             BurstList.SelectedItem is PhotoCard { Selected: false, Asset: not null };
         SplitBurstButton.IsEnabled = project && _burstCanSplit && BurstSlotPicker.SelectedItem is SelectionSlot { BurstAnchor: not null } &&
             BurstList.SelectedItem is PhotoCard { Asset: not null };
+
         var selectedSlot = CurrentSlot();
         EarlierButton.IsEnabled = project && selectedSlot is { Slot: > 0 };
         LaterButton.IsEnabled = project && selectedSlot is not null && selectedSlot.Slot + 1 < _view?.Plan?.SlotCount;
         ReviewBurstButton.IsEnabled = project && selectedSlot?.BurstAnchor is not null;
         NextSlotsButton.IsEnabled = project && _slotsNext is not null;
         PrevSlotsButton.IsEnabled = project && _slotBack.Count > 0;
+
         NextSourcesButton.IsEnabled = active && _sourcesNext is not null;
+        NextSourcesButton.Visibility = _sourcesNext is not null ? Visibility.Visible : Visibility.Collapsed;
         NextEntriesButton.IsEnabled = active && _entriesNext is not null;
+        NextEntriesButton.Visibility = _entriesNext is not null ? Visibility.Visible : Visibility.Collapsed;
         SourcesList.IsEnabled = active;
         ScanButton.IsEnabled = active && SourcesList.SelectedItem is SourceRow { Kind: "NativeLocal" };
         UpdateLocalSourceControls(active);
         UpdateSourceAnalysisControls(active);
+        UpdateSourceSteps();
+
         EncoderButton.IsEnabled = active;
         UpdateMusicControls(project);
         ExportButton.IsEnabled = project && _canExport && _encoder?.State == "verified" &&
@@ -363,8 +487,12 @@ public partial class MainWindow : Window
         RetryButton.IsEnabled = active && _job is { Retryable: true };
         RefreshJobButton.IsEnabled = active && _job is not null;
         OpenJobSourcesButton.IsEnabled = active;
+        GoToSettingsFromJobButton.IsEnabled = project;
         JobHistoryList.IsEnabled = LatestJobsButton.IsEnabled = active && _job?.Running != true;
         OlderJobsButton.IsEnabled = LatestJobsButton.IsEnabled && _olderJobs is not null;
+        OlderJobsButton.Visibility = _olderJobs is not null ? Visibility.Visible : Visibility.Collapsed;
+
+        UpdateStepIndicators();
     }
 
     private static List<T> Bounded<T>(Page<T> page, int count)
@@ -382,7 +510,11 @@ public partial class MainWindow : Window
         ProjectsList.ItemsSource = Bounded(page, PageSize);
         _projectsNext = page.NextAfter;
         ProjectsList.SelectedIndex = page.Items.Count > 0 ? 0 : -1;
-        ProjectsEmpty.Text = page.Items.Count == 0 ? "保存済みプロジェクトはありません。" : "";
+        ProjectsEmpty.Text = page.Items.Count == 0
+            ? (_personalLocal ? "まだプロジェクトがありません。上の「＋ 新しいムービーを作る」から始めましょう！"
+                : "まだプロジェクトがありません。上の「サンプルで試す」から始めましょう！")
+            : "";
+        ProjectsEmpty.Visibility = page.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void CreateDemo(object sender, RoutedEventArgs args) =>
@@ -391,8 +523,9 @@ public partial class MainWindow : Window
             SetProject(await CallAsync<ProjectView>("demo_create", new { }));
             await LoadProjectsAsync(null);
             await UpdateHomeCoverAsync();
-            ShowStatus(_personalLocal ? "プロジェクトを作成しました。写真フォルダーを追加してください。"
-                : "合成プロジェクトを作成しました。保存元の索引を更新してください。");
+            ShowStatus(_personalLocal
+                ? "新しいムービーのプロジェクトを作成しました！次は写真が入ったフォルダーを選びましょう。"
+                : "サンプルプロジェクトを作成しました。「写真一覧を更新」を押して写真を読み込みましょう。");
             Navigate(Screen.Sources);
         });
 
@@ -418,7 +551,10 @@ public partial class MainWindow : Window
             await RunAsync(async () =>
             {
                 SetProject(await CallAsync<ProjectView>("project_get", new { project_id = selected.Project }));
-                Navigate(_view?.Plan is null ? Screen.Settings : Screen.Review);
+                Screen target = _view?.Plan is not null
+                    ? Screen.Review
+                    : _personalLocal && _localSources?.SourceId is null ? Screen.Sources : Screen.Settings;
+                Navigate(target);
             });
         }
     }
@@ -473,7 +609,78 @@ public partial class MainWindow : Window
         MonthLimit.Text = settings.PerMonth?.ToString(CultureInfo.InvariantCulture) ?? "";
         Layout.SelectedIndex = settings.Output == "Portrait1080p" ? 1 : 0;
         GroupBursts.IsChecked = settings.GroupBursts;
+        UpdateDurationPreview();
     }
+
+    private void TargetCountChanged(object sender, TextChangedEventArgs args) => UpdateDurationPreview();
+
+    private void UpdateDurationPreview()
+    {
+        if (DurationPreviewText is null)
+        {
+            return;
+        }
+        if (!uint.TryParse(TargetCount.Text.Trim(), out uint count) || count == 0)
+        {
+            DurationPreviewText.Text = "枚数を入力してください";
+            DurationPreviewText.Foreground = (Brush)FindResource("Muted");
+            return;
+        }
+        string span = count >= 60
+            ? (count % 60 == 0 ? $"約 {count / 60} 分のムービー" : $"約 {count / 60} 分 {count % 60} 秒のムービー")
+            : $"約 {count} 秒のムービー";
+        if (count > ExportSlotLimit)
+        {
+            DurationPreviewText.Text = $"{span}（上限は{ExportSlotLimit}枚）";
+            DurationPreviewText.Foreground = (Brush)FindResource("WarningInk");
+        }
+        else
+        {
+            DurationPreviewText.Text = span;
+            DurationPreviewText.Foreground = (Brush)FindResource("Moss");
+        }
+    }
+
+    private void ApplyDatePreset(DateTime first, DateTime last)
+    {
+        FirstDate.SelectedDate = first;
+        LastDate.SelectedDate = last;
+    }
+
+    private void PresetThisMonth(object sender, RoutedEventArgs args)
+    {
+        DateTime today = DateTime.Today;
+        ApplyDatePreset(new DateTime(today.Year, today.Month, 1), today);
+    }
+
+    private void PresetLastMonth(object sender, RoutedEventArgs args)
+    {
+        DateTime first = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(-1);
+        ApplyDatePreset(first, first.AddMonths(1).AddDays(-1));
+    }
+
+    private void PresetLast3Months(object sender, RoutedEventArgs args)
+    {
+        DateTime today = DateTime.Today;
+        ApplyDatePreset(today.AddMonths(-3), today);
+    }
+
+    private void PresetThisYear(object sender, RoutedEventArgs args)
+    {
+        DateTime today = DateTime.Today;
+        ApplyDatePreset(new DateTime(today.Year, 1, 1), today);
+    }
+
+    private void PresetLastYear(object sender, RoutedEventArgs args)
+    {
+        int lastYear = DateTime.Today.Year - 1;
+        ApplyDatePreset(new DateTime(lastYear, 1, 1), new DateTime(lastYear, 12, 31));
+    }
+
+    private void PresetCount30(object sender, RoutedEventArgs args) => TargetCount.Text = "30";
+    private void PresetCount60(object sender, RoutedEventArgs args) => TargetCount.Text = "60";
+    private void PresetCount90(object sender, RoutedEventArgs args) => TargetCount.Text = "90";
+    private void PresetCount120(object sender, RoutedEventArgs args) => TargetCount.Text = "120";
 
     private ProjectSettings? ReadSettings()
     {
@@ -482,7 +689,7 @@ public partial class MainWindow : Window
             !uint.TryParse(TargetCount.Text, out uint target) || target == 0 ||
             !uint.TryParse(DayLimit.Text, out uint perDay) || !uint.TryParse(EventLimit.Text, out uint perEvent))
         {
-            ShowStatus("名前・期間と枚数の設定を確認してください。", warning: true);
+            ShowStatus("タイトル・期間（開始日≦終了日）・枚数の入力を確認してください。", warning: true);
             return null;
         }
         uint? perMonth = null;
@@ -490,7 +697,7 @@ public partial class MainWindow : Window
         {
             if (!uint.TryParse(MonthLimit.Text, out uint limit))
             {
-                ShowStatus("1か月の上限は数値か空欄にしてください。", warning: true);
+                ShowStatus("1か月の上限は数字か空欄にしてください。", warning: true);
                 return null;
             }
             perMonth = limit;
@@ -502,6 +709,7 @@ public partial class MainWindow : Window
     private async void SaveSettings(object sender, RoutedEventArgs args) => await SaveSettingsCoreAsync(andPlan: false);
     private async void SaveAndPlan(object sender, RoutedEventArgs args) => await SaveSettingsCoreAsync(andPlan: true);
     private void OpenSettings(object sender, RoutedEventArgs args) => Navigate(Screen.Settings);
+    private void OpenTimeline(object sender, RoutedEventArgs args) => Navigate(Screen.Timeline);
 
     private async Task SaveSettingsCoreAsync(bool andPlan)
     {
@@ -523,7 +731,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                ShowStatus("期間と仕上がりを保存しました。");
+                ShowStatus("期間と枚数の設定を保存しました。");
             }
         });
     }

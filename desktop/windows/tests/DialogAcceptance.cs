@@ -33,7 +33,7 @@ internal static partial class Program
                 var export = Element<Button>(window, "ExportButton");
                 var statusText = Element<TextBlock>(window, "StatusText");
                 await WaitForInputAsync(window, "Space エンコーダフォルダーを選ぶ", Element<Button>(window, "EncoderButton"), () =>
-                    export.IsEnabled && statusText.Text.StartsWith("エンコーダの検証結果", StringComparison.Ordinal));
+                    export.IsEnabled && statusText.Text.StartsWith("動画作成ツール（FFmpeg）の設定が完了", StringComparison.Ordinal));
                 var title = Element<TextBlock>(window, "JobTitle");
                 var outputLocation = Element<TextBox>(window, "JobOutputLocation");
                 await WaitForInputAsync(window, "Space MP4の保存先を選ぶ", export, () =>
