@@ -11,7 +11,8 @@ internal static class Program
     private static int Main(string[] args)
     {
         const string Executable = "Momentia.Desktop.exe";
-        if (args.Length != 0 ||
+        string expectedMode = Environment.GetEnvironmentVariable("MOMENTIA_DESKTOP_EXPECTED_MODE") ?? "synthetic_only";
+        if (args.Length != 0 || expectedMode is not ("synthetic_only" or "personal_local") ||
             !string.Equals(Path.GetFileName(Environment.ProcessPath), Executable, StringComparison.OrdinalIgnoreCase))
         {
             return 64;
@@ -25,7 +26,7 @@ internal static class Program
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ja-JP");
         CultureInfo.CurrentUICulture = CultureInfo.CurrentCulture;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow();
+        var window = new MainWindow(expectedMode: expectedMode);
         var recent = new Queue<long>();
         app.DispatcherUnhandledException += (_, args) =>
         {

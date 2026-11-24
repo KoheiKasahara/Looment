@@ -32,6 +32,23 @@ pub fn settings() -> ProjectSettings {
     )
 }
 
+pub fn personal_settings() -> ProjectSettings {
+    ProjectSettings::new(
+        "写真の振り返り".into(),
+        LocalDay {
+            year: 1970,
+            month: 1,
+            day: 1,
+        },
+        LocalDay {
+            year: 2099,
+            month: 12,
+            day: 31,
+        },
+        30,
+    )
+}
+
 pub fn create(workspace: &SyntheticWorkspace, directory: &str) -> Result<Vec<SyntheticFile>> {
     let mut fixtures = vec![
         ("coast-a.jpg", jpeg(0, 0, "2025:04:02 08:30:00")?),

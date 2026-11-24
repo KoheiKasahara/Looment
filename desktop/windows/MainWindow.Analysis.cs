@@ -9,7 +9,7 @@ public partial class MainWindow
     private SourceRow? AnalysisSource() =>
         _view is not null && _job?.Running != true &&
         SourcesList.SelectedItem is SourceRow { Kind: "NativeLocal", MetadataOnly: true, Available: true, Pending: > 0 } source &&
-        _localSources is { State: "synthetic_test" } state && state.SourceId == source.SourceId ? source : null;
+        _localSources is { } state && CanEnroll(state.State) && state.SourceId == source.SourceId ? source : null;
 
     private void UpdateSourceAnalysisControls(bool active) =>
         AnalyzeSourceButton.IsEnabled = active && AnalysisSource() is not null;
@@ -70,6 +70,7 @@ public partial class MainWindow
         {
             Name = "AnalysisSummary", Style = (Style)FindResource("Body"),
             Text = $"JPEG・PNG {count:N0} 件を読み取り、候補の比較情報とサムネイルを作ります。\n原本は読み取り専用で扱います。"
+                + (_personalLocal ? "\n比較情報とサムネイルはこのPCに保存されます。" : "")
         };
         var cancel = new Button
         {

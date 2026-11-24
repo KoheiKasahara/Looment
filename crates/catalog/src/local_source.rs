@@ -22,8 +22,8 @@ pub struct GeneratedLocalProof {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct MetadataScope {
-    pub container: windows::Identity,
-    pub files: Vec<MetadataPermit>,
+    pub container: Option<windows::Identity>,
+    pub files: Option<Vec<MetadataPermit>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -36,19 +36,34 @@ pub(crate) struct MetadataPermit {
 }
 
 impl MetadataScope {
+    pub(crate) fn personal() -> Self {
+        Self {
+            container: None,
+            files: None,
+        }
+    }
+
+    pub(crate) fn is_personal(&self) -> bool {
+        self.container.is_none() && self.files.is_none()
+    }
+
     pub(crate) fn file(&self, identity: &[u8], bytes: u64) -> Option<&MetadataPermit> {
         self.files
+            .as_ref()?
             .iter()
             .find(|file| file.identity == identity && file.bytes == bytes)
     }
 
     pub(crate) fn validate(&self, root: windows::Identity) -> Result<()> {
+        let (Some(container), Some(files)) = (self.container, &self.files) else {
+            return Err(CatalogError::IneligibleSource);
+        };
         let mut unique = BTreeSet::new();
-        if self.files.is_empty()
-            || self.files.len() > 512
-            || self.container == root
-            || self.container[..8] != root[..8]
-            || self.files.iter().any(|file| {
+        if files.is_empty()
+            || files.len() > 512
+            || container == root
+            || container[..8] != root[..8]
+            || files.iter().any(|file| {
                 file.identity[..8] != root[..8]
                     || file.bytes > i64::MAX as u64
                     || !unique.insert(file.identity)
@@ -60,7 +75,9 @@ impl MetadataScope {
     }
 
     pub(crate) fn check_parent(&self, ancestors: &[windows::Identity]) -> Result<()> {
-        if ancestors.len() < 2 || ancestors[ancestors.len() - 2] != self.container {
+        if let Some(container) = self.container
+            && (ancestors.len() < 2 || ancestors[ancestors.len() - 2] != container)
+        {
             return Err(CatalogError::IneligibleSource);
         }
         Ok(())
@@ -72,6 +89,7 @@ impl MetadataScope {
 pub enum LocalSourceState {
     PrivacyGatePending,
     SyntheticTest,
+    PersonalLocal,
 }
 
 pub enum LocalSourceIntent {
@@ -104,6 +122,7 @@ struct Pending {
 /// session discards every pending confirmation; approved IDs live in Catalog.
 pub struct LocalSourceEnrollment {
     proof: Option<GeneratedLocalProof>,
+    personal: bool,
     source: Option<SourceId>,
     pending: Option<Pending>,
     analysis: Option<(String, Instant, LocalAnalysisApproval)>,
@@ -135,6 +154,7 @@ impl LocalSourceEnrollment {
     pub fn locked() -> Self {
         Self {
             proof: None,
+            personal: false,
             source: None,
             pending: None,
             analysis: None,
@@ -149,14 +169,25 @@ impl LocalSourceEnrollment {
         let source = catalog.restore_metadata_scope(&proof)?;
         Ok(Self {
             proof: Some(proof),
+            personal: false,
             source,
             pending: None,
             analysis: None,
         })
     }
 
+    pub fn personal_local(catalog: &mut Catalog) -> Result<Self> {
+        Ok(Self {
+            personal: true,
+            source: catalog.restore_personal_source()?,
+            ..Self::locked()
+        })
+    }
+
     pub fn state(&self) -> LocalSourceState {
-        if self.proof.is_some() {
+        if self.personal {
+            LocalSourceState::PersonalLocal
+        } else if self.proof.is_some() {
             LocalSourceState::SyntheticTest
         } else {
             LocalSourceState::PrivacyGatePending
@@ -170,10 +201,20 @@ impl LocalSourceEnrollment {
     pub fn contains_content(&self, id: &SourceId, evidence: ExactContent) -> bool {
         self.source() == Some(id)
             && self.proof.as_ref().is_some_and(|proof| {
-                proof.scope.files.iter().any(|file| {
-                    file.bytes == evidence.byte_length && file.sha256 == Some(evidence.sha256)
+                proof.scope.files.as_ref().is_some_and(|files| {
+                    files.iter().any(|file| {
+                        file.bytes == evidence.byte_length && file.sha256 == Some(evidence.sha256)
+                    })
                 })
             })
+    }
+
+    fn require_enabled(&self) -> Result<()> {
+        if self.personal || self.proof.is_some() {
+            Ok(())
+        } else {
+            Err(CatalogError::PrivacyGatePending)
+        }
     }
 
     pub fn prepare_analysis(
@@ -181,9 +222,7 @@ impl LocalSourceEnrollment {
         catalog: &Catalog,
         source: &SourceId,
     ) -> Result<LocalAnalysisPrompt> {
-        self.proof
-            .as_ref()
-            .ok_or(CatalogError::PrivacyGatePending)?;
+        self.require_enabled()?;
         self.analysis = None;
         if self.source() != Some(source) {
             return Err(CatalogError::IneligibleSource);
@@ -204,9 +243,7 @@ impl LocalSourceEnrollment {
         catalog: &Catalog,
         token: &str,
     ) -> Result<LocalAnalysisApproval> {
-        self.proof
-            .as_ref()
-            .ok_or(CatalogError::PrivacyGatePending)?;
+        self.require_enabled()?;
         if self
             .analysis
             .as_ref()
@@ -230,13 +267,15 @@ impl LocalSourceEnrollment {
         path: PathBuf,
         intent: LocalSourceIntent,
     ) -> Result<LocalSourcePrompt> {
-        let proof = self
-            .proof
-            .as_ref()
-            .ok_or(CatalogError::PrivacyGatePending)?;
+        self.require_enabled()?;
         self.pending = None;
         self.analysis = None;
-        if !local_folder(&path) || path.parent() != Some(proof.container.as_path()) {
+        if !local_folder(&path)
+            || self
+                .proof
+                .as_ref()
+                .is_some_and(|proof| path.parent() != Some(proof.container.as_path()))
+        {
             return Err(CatalogError::IneligibleSource);
         }
         let operation = match (&intent, &self.source) {
@@ -271,10 +310,7 @@ impl LocalSourceEnrollment {
         worker: &MediaWorker,
         token: &str,
     ) -> Result<SourceId> {
-        let proof = self
-            .proof
-            .as_ref()
-            .ok_or(CatalogError::PrivacyGatePending)?;
+        self.require_enabled()?;
         if self
             .pending
             .as_ref()
@@ -288,7 +324,7 @@ impl LocalSourceEnrollment {
             .ok_or(CatalogError::InvalidConfirmation)?;
         let source = match pending.intent {
             LocalSourceIntent::Register => {
-                catalog.register_metadata_source(worker, &pending.path, proof)?
+                catalog.register_metadata_source(worker, &pending.path, self.proof.as_ref())?
             }
             LocalSourceIntent::Reconnect(source) => {
                 catalog.rebind_source(worker, &source, &pending.path)?;

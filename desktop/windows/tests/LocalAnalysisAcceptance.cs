@@ -7,7 +7,7 @@ namespace Momentia.Desktop.Tests;
 
 internal static partial class Program
 {
-    private static int RunLocalAnalysisAcceptance(string? fixture, string? encoderDirectory)
+    private static int RunLocalAnalysisAcceptance(string? fixture, string? encoderDirectory, bool personal = false)
     {
         if (fixture is not null)
         {
@@ -23,13 +23,22 @@ internal static partial class Program
             try
             {
                 host = HostProcess.Launch();
-                ProjectView project = await host.CallAsync<ProjectView>("demo_create", new { });
+                Hello hello = await host.CallAsync<Hello>("hello", new { });
+                string mode = personal ? "personal_local" : "synthetic_only";
+                Check(hello.Mode == mode, "analysis host mode");
                 LocalSourcesState gate = await host.CallAsync<LocalSourcesState>("local_sources_get", new { });
+                string expectedGate = fixture is null ? "privacy_gate_pending" : personal ? "personal_local" : "synthetic_test";
+                Check(gate.State == expectedGate && gate.SourceId is null, "analysis gate and fresh folder scope");
+                if (personal)
+                {
+                    var existing = await host.CallAsync<Page<ProjectInfo>>("projects_page", new { after = (long?)null, limit = 1 });
+                    Check(existing.Items.Count == 0, "personal analysis test requires a fresh generated project namespace");
+                }
+                ProjectView project = await host.CallAsync<ProjectView>("demo_create", new { });
                 string? output = null;
                 string? source = null;
                 if (fixture is not null)
                 {
-                    Check(gate is { State: "synthetic_test", SourceId: null }, "fresh authorized test namespace");
                     string directory = Path.Combine(fixture, "画像を選ぶ");
                     LocalSourceProposal register = await host.CallAsync<LocalSourceProposal>("local_source_prepare",
                         new { directory, reconnect_source_id = (string?)null });
@@ -41,16 +50,15 @@ internal static partial class Program
                     output = Path.Combine(fixture, "外部合成の振り返り.mp4");
                     Check(!File.Exists(output), "fresh test export destination");
                 }
-                else
-                {
-                    Check(gate is { State: "privacy_gate_pending", SourceId: null }, "ordinary build remains locked");
-                }
 
-                window = new MainWindow(host, chooseExportDestination: () => output) { Title = "Momentia 合成画像解析試験" };
+                window = new MainWindow(host, chooseExportDestination: () => output, expectedMode: mode)
+                { Title = "Momentia 合成画像解析試験" };
                 window.Width = window.MinWidth;
                 window.Height = window.MinHeight;
                 window.Show();
                 await UntilAsync(() => Element<Button>(window, "OpenProjectButton").IsEnabled);
+                Check(Element<TextBlock>(window, "ModeCaption").Text == (personal ? "個人用プレビュー" : "合成素材のみ") &&
+                    Element<TextBlock>(window, "PrivacyPreviewNotice").IsVisible == personal, "linked mode and preview notice");
                 Click(window, "OpenProjectButton");
                 await UntilAsync(() => Element<TextBlock>(window, "PageContext").Text.Contains(project.Project.Settings.Name));
                 Element<ListBox>(window, "Navigation").SelectedIndex = 1;
@@ -65,6 +73,11 @@ internal static partial class Program
                 }
                 else
                 {
+                    if (personal)
+                    {
+                        Check(Element<ListBox>(window, "SourcesList").Items.Cast<SourceRow>().All(row => row.SourceId == source),
+                            "personal UI can see only its enrolled source");
+                    }
                     await CheckLocalAnalysisAsync(window, host, source, output!);
                 }
                 status = 0;

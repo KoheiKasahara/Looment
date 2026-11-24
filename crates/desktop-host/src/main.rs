@@ -13,10 +13,31 @@ use windows_sys::Win32::System::Diagnostics::Debug::{
     GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX,
 };
 
+#[cfg(all(
+    feature = "personal-local",
+    any(feature = "local-source-test", feature = "catalog-scale-test")
+))]
+compile_error!("personal-local cannot be combined with a synthetic test feature");
+
 const DEFAULT_NAMESPACE: &str = "96e8fa1d-453a-4edc-a543-a862d1bf6248";
-const NAMESPACE: &str = match option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE") {
-    Some(value) => value,
-    None => DEFAULT_NAMESPACE,
+const PERSONAL_NAMESPACE: &str = "b9108211-e962-4c0c-8b05-d11045b90692";
+const PERSONAL_LOCAL: bool = cfg!(feature = "personal-local");
+const SYNTHETIC_TEST: bool = cfg!(any(
+    feature = "local-source-test",
+    feature = "catalog-scale-test"
+));
+const PERSONAL_TEST: bool =
+    PERSONAL_LOCAL && option_env!("MOMENTIA_PERSONAL_TEST_NAMESPACE").is_some();
+const NAMESPACE: &str = if PERSONAL_LOCAL {
+    match option_env!("MOMENTIA_PERSONAL_TEST_NAMESPACE") {
+        Some(value) => value,
+        None => PERSONAL_NAMESPACE,
+    }
+} else {
+    match option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE") {
+        Some(value) => value,
+        None => DEFAULT_NAMESPACE,
+    }
 };
 
 fn main() -> std::process::ExitCode {
@@ -27,6 +48,13 @@ fn main() -> std::process::ExitCode {
     }
     if !Image::DesktopHost.is_running_image() || check_local_dumps(Image::DesktopHost).is_err() {
         eprintln!("privacy_policy");
+        return std::process::ExitCode::FAILURE;
+    }
+    if (SYNTHETIC_TEST && NAMESPACE.eq_ignore_ascii_case(DEFAULT_NAMESPACE))
+        || (!PERSONAL_LOCAL && NAMESPACE.eq_ignore_ascii_case(PERSONAL_NAMESPACE))
+        || (PERSONAL_LOCAL && option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE").is_some())
+    {
+        eprintln!("host_namespace_invalid");
         return std::process::ExitCode::FAILURE;
     }
     let mut host = match jobs::Host::open(NAMESPACE) {

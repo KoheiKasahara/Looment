@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 pub struct SyntheticWorkspace {
     app: windows::Root,
     render: windows::Root,
+    personal_test: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -35,12 +36,29 @@ impl SyntheticFile {
 
 impl SyntheticWorkspace {
     pub fn open(namespace: &str) -> Result<Self> {
+        Self::open_for(namespace, false)
+    }
+
+    pub fn open_personal_test(namespace: &str) -> Result<Self> {
+        Self::open_for(namespace, true)
+    }
+
+    fn open_for(namespace: &str, personal_test: bool) -> Result<Self> {
         if !storage::is_id(namespace) {
             return Err(CatalogError::InvalidRequest);
         }
-        let app = storage::app_directory(&format!("MomentiaDesktopDemo-{namespace}"))?;
+        let prefix = if personal_test {
+            "MomentiaPersonalTestDesktop"
+        } else {
+            "MomentiaDesktopDemo"
+        };
+        let app = storage::app_directory(&format!("{prefix}-{namespace}"))?;
         let render = storage::subdirectory(&app, "render")?;
-        Ok(Self { app, render })
+        Ok(Self {
+            app,
+            render,
+            personal_test,
+        })
     }
 
     pub fn render_path(&self) -> &Path {
@@ -55,7 +73,12 @@ impl SyntheticWorkspace {
         if !storage::is_id(namespace) {
             return Err(CatalogError::InvalidRequest);
         }
-        Ok(windows::local_app_data()?.join(format!("MomentiaCatalogSandbox-{namespace}")))
+        let prefix = if self.personal_test {
+            "MomentiaPersonalTestCatalog"
+        } else {
+            "MomentiaCatalogSandbox"
+        };
+        Ok(windows::local_app_data()?.join(format!("{prefix}-{namespace}")))
     }
 
     pub fn create_source_directory(&self) -> Result<String> {

@@ -13,7 +13,7 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 
 | 操作 | 使い方 |
 |---|---|
-| `hello`、`demo_create` | 合成限定のホストを確認し、実際にカタログとプロジェクトへ合成素材を登録する |
+| `hello`、`demo_create` | 起動時に指定したモードと一致するホストを確認し、そのモードのプロジェクトを作る |
 | `projects_page`、`project_get`、`project_settings` | 保存済みプロジェクトを開き、期間・枠・出力を編集する |
 | `sources_page`、`scan_start`、`source_entries_page`、`catalog_page` | 許可された保存元を確認・再走査し、未対応のHEIC/動画や未取得・利用不能な項目、登録済み素材を読む |
 | `project_candidates_page` | 版指定の候補を全候補・採用・不採用でページ取得する |
@@ -22,7 +22,7 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 | `apply_edits`、`undo`、`redo` | #7の編集バッチ、履歴操作を現行版に適用する。`reselect:true` で再選別まで1回で保存する |
 | `encoder_get`、`encoder_configure` | 状態を確認し、利用者が選択したディレクトリ内の信頼済みバイナリをハッシュ照合する。`soundtrack:true` は BGM を付けられる一式 |
 | `export_start`、`job_get`、`job_cancel`、`job_retry` | 確定済みの選別版で書き出しを開始し、走査／書き出しの状態を監視・制御する。任意の `music_path` で BGM を付ける |
-| `jobs_page` | 起動後も、許可された合成プロジェクトのジョブを新しい順に取得する |
+| `jobs_page` | 起動後も、許可されたプロジェクトのジョブを新しい順に取得する |
 
 ページは最大100件とし、最初は `after:null`、次は前ページの `next_after` を渡す。末尾は `next_after:null`。採用順と要確認項目は変更されない `selection_revision` を指定する。保存元の項目は `location_id` でページ化し、未対応などで素材キーが未確定ならnullを返す。サムネイル要求は画面上の表示対象だけを行い、最大512KiBのPNGをBase64で返す。受信側は復号後のbyte数と寸法を検証する。日時の `offset_minutes:null` は不明のまま扱い、ファイル変更時刻は撮影時刻と区別する。 `source_mtime_100ns` はUTCのWindows FILETIME（1601年起点）。
 
@@ -34,9 +34,9 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 
 連写分割は `apply_edits` の `{"SplitBurst":{"anchor":AssetKey,"member":AssetKey}}` を使う。期待版は連写一覧を読み出した現行の保存済み選別版とする。指定素材はその連写に属し、グループには2枚以上が必要。再選別後、指定素材を独立した連写単位として扱い、撮影日時・イベント・各枠制限は維持する。採用枠に現れた場合は `manual.burst_separated:true`。Undo/Redoは通常の編集履歴を使う。
 
-v1の `mode` は `synthetic_only`。ホストが合成素材の範囲を強制し、URL、shell、任意SQLを受け付けない。利用者が明示選択したエンコーダのディレクトリとMP4出力パスを実体と照合し、配布・上書きの条件を検証する。
+v1の `mode` は通常の `synthetic_only` と明示起動の `personal_local`。WPFはランチャーが設定した起動モードと応答を照合し、一致する場合にだけプロジェクトを読み込む。設定がない直接起動は `synthetic_only` とする。ホストが許可された素材の範囲を強制し、URL、shell、任意SQLを受け付けない。個人用プレビューのプライバシー検証は未完了。利用者が明示選択したエンコーダのディレクトリとMP4出力パスを実体と照合し、配布・上書きの条件を検証する。
 
-`local_sources_get` はローカルフォルダーの登録可否と登録済みの `source_id` を返す。通常のホストは `privacy_gate_pending` で、未登録時やゲートが閉じているときのIDはnull。試験専用の `synthetic_test` では `local_source_prepare` にネイティブ選択で得たフォルダーと再接続するUUIDを渡せる。新規登録は `reconnect_source_id:null`。画面で利用者が確認した後、`local_source_confirm` に期限付きの `confirmation_id` を渡す。登録済みのUUIDでメタデータ先行の `scan_start` と既存の保存元ページを使う。保存元のフルパスはUIへ返さない。[ローカル保存元の登録境界](../../docs/local-source-enrollment.md)
+`local_sources_get` はローカルフォルダーの登録可否と登録済みの `source_id` を返す。通常のホストは `privacy_gate_pending` で、未登録時やゲートが閉じているときのIDはnull。試験専用の `synthetic_test` は `synthetic_only` のホストに限る。 `personal_local` のホストは同名の登録状態を返す。有効な状態では、利用者が指定したフォルダーのパスと再接続するUUIDを `local_source_prepare` に渡せる。新規登録は `reconnect_source_id:null`。画面で利用者が確認した後、`local_source_confirm` に期限付きの `confirmation_id` を渡す。登録済みのUUIDでメタデータ先行の `scan_start` と既存の保存元ページを使う。保存元のフルパスはUIへ返さない。[ローカル保存元の登録境界](../../docs/local-source-enrollment.md)
 
 完了済み走査の画像を利用者が解析するときは `local_source_analysis_prepare` の `eligible_count` を確認画面に表示し、承認を受けてから `local_source_analysis_confirm` に確認IDを渡す。履歴の `kind:"scan", action:"image_analysis"` は画像解析専用。解析の再試行は新しい確認を取得する。通常ホストの解析操作は `source_privacy_gate_pending` を返す。
 

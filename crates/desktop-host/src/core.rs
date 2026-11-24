@@ -173,8 +173,18 @@ impl Core {
     pub fn open(namespace: &str) -> Result<Self> {
         #[cfg(feature = "catalog-scale-test")]
         crate::catalog_scale::check_namespace(namespace)?;
-        let mut catalog = Catalog::open_desktop_sandbox(namespace)?;
-        let workspace = Arc::new(SyntheticWorkspace::open(namespace)?);
+        let (mut catalog, workspace) = if crate::PERSONAL_TEST {
+            (
+                Catalog::open_personal_test_sandbox(namespace)?,
+                SyntheticWorkspace::open_personal_test(namespace)?,
+            )
+        } else {
+            (
+                Catalog::open_desktop_sandbox(namespace)?,
+                SyntheticWorkspace::open(namespace)?,
+            )
+        };
+        let workspace = Arc::new(workspace);
         let scope = catalog.project_transaction(|tx| -> Result<Option<demo::Scope>> {
             projects::migrate(tx)?;
             tx.execute_batch(include_str!("host.sql"))?;
@@ -198,8 +208,6 @@ impl Core {
                 &scope.files,
             )?;
         }
-        // Only an explicitly built, isolated test host can carry this grant.
-        // Runtime arguments and environment variables cannot open the gate.
         let enrollment = if cfg!(feature = "local-source-test")
             && let (Some(_), Some(json)) = (
                 option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE"),
@@ -207,6 +215,8 @@ impl Core {
             ) {
             let proof: GeneratedLocalProof = serde_json::from_str(json)?;
             LocalSourceEnrollment::generated_test(proof, &mut catalog)?
+        } else if crate::PERSONAL_LOCAL {
+            LocalSourceEnrollment::personal_local(&mut catalog)?
         } else {
             LocalSourceEnrollment::locked()
         };
@@ -222,6 +232,10 @@ impl Core {
         self.scope
             .as_ref()
             .ok_or_else(|| Fault::new("source_missing"))
+    }
+
+    pub fn personal_local(&self) -> bool {
+        self.enrollment.state() == momentia_catalog::LocalSourceState::PersonalLocal
     }
 
     pub fn require_source(&self, id: &str) -> Result<&demo::Scope> {
@@ -242,6 +256,9 @@ impl Core {
     pub fn require_scan_source(&self, id: &str) -> Result<()> {
         if self.scans_metadata_only(id) {
             return Ok(());
+        }
+        if self.personal_local() {
+            return Err(Fault::new("source_missing"));
         }
         self.require_source(id).map(|_| ())
     }
@@ -270,8 +287,13 @@ impl Core {
             .register_source(worker, SourceKind::NativeLocal, &path)?;
         self.catalog
             .bind_synthetic_source(&source, &self.workspace, &directory, &files)?;
+        let settings = if self.personal_local() {
+            demo::personal_settings()
+        } else {
+            demo::settings()
+        };
         let (scope, project) = self.catalog.project_transaction(|tx| -> Result<_> {
-            let project = projects::create_project(tx, &demo::settings())?;
+            let project = projects::create_project(tx, &settings)?;
             let scope = demo::Scope {
                 source: source.0,
                 project: project.project.0,
@@ -317,13 +339,16 @@ impl Core {
     }
 
     fn scoped_members(&self) -> Result<BTreeMap<MediaId, (RevisionId, SourceId)>> {
-        let mut members: BTreeMap<_, _> = self
-            .entries()?
-            .into_iter()
-            .filter_map(|entry| Some((entry.media_id?, (entry.revision_id?, entry.source_id))))
-            .collect();
+        let mut members = BTreeMap::new();
+        if !self.personal_local() {
+            members.extend(self.entries()?.into_iter().filter_map(|entry| {
+                Some((entry.media_id?, (entry.revision_id?, entry.source_id)))
+            }));
+        }
         if let Some(source) = self.enrollment.source() {
-            let keys = self.catalog.source_revision_keys(source, 513)?;
+            let keys = self
+                .catalog
+                .source_revision_keys(source, 513, !self.personal_local())?;
             if keys.len() > 512 {
                 return Err(Fault::new("catalog_integrity_error"));
             }
@@ -337,6 +362,15 @@ impl Core {
     }
 
     pub fn content_allowed(&self, source: Option<&SourceId>, evidence: ExactContent) -> bool {
+        if self.personal_local() {
+            return self.enrollment.source().is_some_and(|registered| {
+                source.is_none_or(|source| source == registered)
+                    && self
+                        .catalog
+                        .source_has_content(registered, evidence)
+                        .unwrap_or(false)
+            });
+        }
         self.scope.as_ref().is_some_and(|scope| {
             source.is_none_or(|source| source.0 == scope.source)
                 && scope
@@ -355,7 +389,9 @@ impl Core {
     fn read_sources(&self) -> Vec<SourceId> {
         let mut sources = Vec::with_capacity(2);
         if let Some(scope) = &self.scope {
-            sources.push(SourceId(scope.source.clone()));
+            if !self.personal_local() {
+                sources.push(SourceId(scope.source.clone()));
+            }
             sources.extend(self.enrollment.source().cloned());
         }
         sources
@@ -510,7 +546,8 @@ impl Core {
             }
             "local_source_prepare" => {
                 let args: LocalPrepareArgs = request.decode()?;
-                if self.enrollment.state() == momentia_catalog::LocalSourceState::SyntheticTest {
+                if self.enrollment.state() != momentia_catalog::LocalSourceState::PrivacyGatePending
+                {
                     self.source()?;
                 }
                 let intent = args
@@ -596,20 +633,19 @@ impl Core {
             }
             "sources_page" => {
                 let args: PageArgs<String> = request.decode()?;
-                let mut approved = Vec::new();
-                if let Some(scope) = &self.scope {
-                    approved.push(scope.source.as_str());
-                    if let Some(source) = self.enrollment.source() {
-                        approved.push(source.0.as_str());
-                    }
-                }
+                let mut approved: Vec<_> = self
+                    .read_sources()
+                    .into_iter()
+                    .map(|source| source.0)
+                    .collect();
                 approved.sort_unstable();
                 let mut rows = Vec::new();
-                for id in approved
-                    .into_iter()
-                    .filter(|id| args.after.as_deref().is_none_or(|after| *id > after))
-                {
-                    let row = self.source_row_by_id(id)?;
+                for id in approved.into_iter().filter(|id| {
+                    args.after
+                        .as_deref()
+                        .is_none_or(|after| id.as_str() > after)
+                }) {
+                    let row = self.source_row_by_id(&id)?;
                     rows.push(json!({"source_id":row.id.0,"kind":source_kind_code(row.kind),
                         "guidance":guidance_code(row.guidance),"available":row.available,
                         "observed":row.observed,"pending":row.pending,"unsupported":row.unsupported,"skipped":row.skipped}));

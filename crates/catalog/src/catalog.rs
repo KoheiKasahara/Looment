@@ -63,12 +63,26 @@ impl Catalog {
 
     /// Desktop's generated-only catalog; source reads require an explicit binding.
     pub fn open_desktop_sandbox(namespace: &str) -> Result<Self> {
-        let mut catalog = Self::open_synthetic_sandbox(namespace)?;
-        catalog.synthetic_only = true;
-        catalog
-            .db
+        Self::open_synthetic_sandbox(namespace)?.desktop_only()
+    }
+
+    /// An isolated personal-mode test uses the same policy with separate storage.
+    pub fn open_personal_test_sandbox(namespace: &str) -> Result<Self> {
+        if !storage::is_id(namespace) {
+            return Err(CatalogError::InvalidRequest);
+        }
+        Self::open_at(
+            storage::app_directory(&format!("MomentiaPersonalTestCatalog-{namespace}"))?,
+            cache::CACHE_BYTES,
+        )?
+        .desktop_only()
+    }
+
+    fn desktop_only(mut self) -> Result<Self> {
+        self.synthetic_only = true;
+        self.db
             .execute("UPDATE jobs SET state=6 WHERE state=0", [])?;
-        Ok(catalog)
+        Ok(self)
     }
 
     pub fn bind_synthetic_source(
@@ -195,7 +209,7 @@ impl Catalog {
         path: &Path,
     ) -> Result<SourceId> {
         if kind == SourceKind::NativeLocal {
-            return self.register_native(worker, path, None);
+            return self.register_native(worker, path, false, None);
         }
         let root = path_bytes(path);
         if root.is_empty() || root.len() > 65_534 {
@@ -229,13 +243,14 @@ impl Catalog {
         &mut self,
         worker: &MediaWorker,
         path: &Path,
+        metadata_only: bool,
         proof: Option<&GeneratedLocalProof>,
     ) -> Result<SourceId> {
         let root = path_bytes(path);
         if root.is_empty() || root.len() > 65_534 {
             return Err(CatalogError::InvalidRequest);
         }
-        self.verify_provider_scope(path)?;
+        self.verify_native_scope(path, metadata_only && proof.is_none())?;
         let (identity, ancestors) = self.identify(worker, &root)?;
         if let Some(proof) = proof {
             if proof.root != identity {
@@ -248,18 +263,19 @@ impl Catalog {
         let transaction = self.db.transaction()?;
         transaction.execute(
             "INSERT INTO sources(id,kind,root,identity,available) VALUES (?1,0,?2,?3,?4)",
-            params![id.0, root, &identity[..], proof.is_none()],
+            params![id.0, root, &identity[..], !metadata_only],
         )?;
         record_ancestors(&transaction, &id, ancestors)?;
-        if proof.is_some() {
+        if metadata_only {
             transaction.execute(
                 "INSERT INTO metadata_only_sources(source_id) VALUES (?1)",
                 [&id.0],
             )?;
         }
         transaction.commit()?;
-        if let Some(proof) = proof {
-            self.metadata = Some((id.clone(), proof.root, proof.scope.clone()));
+        if metadata_only {
+            let scope = proof.map_or_else(MetadataScope::personal, |proof| proof.scope.clone());
+            self.metadata = Some((id.clone(), identity, scope));
         }
         Ok(id)
     }
@@ -268,12 +284,33 @@ impl Catalog {
         &mut self,
         worker: &MediaWorker,
         path: &Path,
-        proof: &GeneratedLocalProof,
+        proof: Option<&GeneratedLocalProof>,
     ) -> Result<SourceId> {
         if !self.synthetic_only || self.metadata.is_some() {
             return Err(CatalogError::IneligibleSource);
         }
-        self.register_native(worker, path, Some(proof))
+        self.register_native(worker, path, true, proof)
+    }
+
+    pub(crate) fn restore_personal_source(&mut self) -> Result<Option<SourceId>> {
+        if !self.synthetic_only || self.metadata.is_some() {
+            return Err(CatalogError::IneligibleSource);
+        }
+        let row = self.db.query_row(
+            "SELECT s.id,s.identity FROM sources s JOIN metadata_only_sources m ON m.source_id=s.id
+             WHERE s.kind=0 AND s.only_file IS NULL",
+            [],
+            |row| Ok((SourceId(row.get(0)?), row.get::<_, Vec<u8>>(1)?)),
+        ).optional()?;
+        let Some((source, identity)) = row else {
+            return Ok(None);
+        };
+        self.metadata = Some((
+            source.clone(),
+            identity.try_into().map_err(|_| CatalogError::Corrupt)?,
+            MetadataScope::personal(),
+        ));
+        Ok(Some(source))
     }
 
     pub(crate) fn restore_metadata_scope(
@@ -308,7 +345,13 @@ impl Catalog {
         if previous.only_file.is_some() {
             return Err(CatalogError::IneligibleSource);
         }
-        self.verify_provider_scope(path)?;
+        self.verify_native_scope(
+            path,
+            previous
+                .metadata
+                .as_ref()
+                .is_some_and(MetadataScope::is_personal),
+        )?;
         let root = path_bytes(path);
         let (identity, ancestors) = self.identify(worker, &root)?;
         if previous.identity != identity {
@@ -398,6 +441,37 @@ impl Catalog {
         Ok(())
     }
 
+    fn verify_native_scope(&self, path: &Path, personal: bool) -> Result<()> {
+        self.verify_provider_scope(path)?;
+        if personal {
+            let proposed = lexical(path);
+            let local = lexical(&windows::local_app_data()?);
+            let internal = proposed
+                .strip_prefix(local.as_slice())
+                .and_then(|rest| rest.first())
+                .is_some_and(|name| {
+                    name == "momentia"
+                        || name == "momentiadesktopscratch"
+                        || name.starts_with("momentiacatalogsandbox-")
+                        || name.starts_with("momentiadesktopdemo-")
+                        || name.starts_with("momentiapersonaltestcatalog-")
+                        || name.starts_with("momentiapersonaltestdesktop-")
+                });
+            let synchronized = momentia_windows_privacy::SYNC_ROOTS
+                .into_iter()
+                .filter_map(std::env::var_os)
+                .any(|root| overlaps_lexically(&lexical(Path::new(&root)), &proposed));
+            if internal
+                || synchronized
+                || local.starts_with(&proposed)
+                || !windows::fixed_drive(path)
+            {
+                return Err(CatalogError::IneligibleSource);
+            }
+        }
+        Ok(())
+    }
+
     fn identify(&self, worker: &MediaWorker, root: &[u8]) -> Result<(Identity, Vec<Identity>)> {
         let mut found = None;
         worker.run(
@@ -481,9 +555,6 @@ impl Catalog {
         let (root, identity, only_file, metadata_only) = row.ok_or(CatalogError::InvalidRequest)?;
         identity
             .map(|identity| {
-                if only_file.is_none() {
-                    self.verify_provider_scope(&windows::stored_path(&root)?)?;
-                }
                 let (permits, metadata) = if metadata_only {
                     let scope = self
                         .metadata
@@ -495,6 +566,12 @@ impl Catalog {
                 } else {
                     (self.source_permits(id)?, None)
                 };
+                if only_file.is_none() {
+                    self.verify_native_scope(
+                        &windows::stored_path(&root)?,
+                        metadata.as_ref().is_some_and(MetadataScope::is_personal),
+                    )?;
+                }
                 Ok(SourceRef {
                     root,
                     identity: identity.try_into().map_err(|_| CatalogError::Corrupt)?,
@@ -600,6 +677,19 @@ impl Catalog {
             .and_then(|reference| reference.metadata)
             .ok_or(CatalogError::IneligibleSource)?;
         let generation = self.external_scan_generation(source)?;
+        if scope.is_personal() {
+            // Revisions of vanished files remain in history and do not consume
+            // this limit. Current files count even if already analyzed.
+            let present: u32 = self.db.query_row(
+                "SELECT count(*) FROM (SELECT 1 FROM locations
+                    WHERE source_id=?1 AND missing=0 AND format IN ('jpeg','png') LIMIT 513)",
+                [&source.0],
+                |row| row.get(0),
+            )?;
+            if present > 512 {
+                return Err(CatalogError::InvalidRequest);
+            }
+        }
         let mut query = self.db.prepare(
             "SELECT identity,byte_size FROM locations WHERE source_id=?1 AND missing=0 AND pending=1 LIMIT 513",
         )?;
@@ -609,10 +699,11 @@ impl Catalog {
             let identity: Vec<u8> = row.get(0)?;
             let bytes: i64 = row.get(1)?;
             if bytes < 0
-                || scope
-                    .file(&identity, bytes as u64)
-                    .and_then(|file| file.sha256)
-                    .is_none()
+                || !scope.is_personal()
+                    && scope
+                        .file(&identity, bytes as u64)
+                        .and_then(|file| file.sha256)
+                        .is_none()
             {
                 return Err(CatalogError::IneligibleSource);
             }
@@ -1355,12 +1446,14 @@ impl Catalog {
         &self,
         source: &SourceId,
         limit: u32,
+        include_missing: bool,
     ) -> Result<Vec<(MediaId, RevisionId)>> {
         let mut query = self.db.prepare_cached(
             "SELECT m.id,m.current_revision FROM locations l JOIN media m ON m.id=l.media_id
-             WHERE l.source_id=?1 AND l.media_id IS NOT NULL AND m.current_revision IS NOT NULL ORDER BY l.media_id LIMIT ?2",
+             WHERE l.source_id=?1 AND l.media_id IS NOT NULL AND m.current_revision IS NOT NULL
+                AND (?3 OR l.missing=0) ORDER BY l.media_id LIMIT ?2",
         )?;
-        let rows = query.query_map(params![source.0, limit.min(513)], |row| {
+        let rows = query.query_map(params![source.0, limit.min(513), include_missing], |row| {
             Ok((MediaId(row.get(0)?), RevisionId(row.get(1)?)))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1377,6 +1470,18 @@ impl Catalog {
                 |row| row.get::<_, i64>(0).map(RevisionId),
             )
             .optional()?)
+    }
+
+    pub fn source_has_content(&self, source: &SourceId, evidence: ExactContent) -> Result<bool> {
+        let bytes =
+            i64::try_from(evidence.byte_length).map_err(|_| CatalogError::InvalidRequest)?;
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM locations l JOIN media m ON m.id=l.media_id
+             JOIN revisions r ON r.id=m.current_revision JOIN content_groups g ON g.id=r.group_id
+             WHERE l.source_id=?1 AND g.byte_length=?2 AND g.sha256=?3 AND g.byte_variant=?4)",
+            params![source.0, bytes, &evidence.sha256[..], evidence.byte_variant],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn thumbnail(&mut self, revision: RevisionId) -> Result<Option<Vec<u8>>> {
@@ -1407,6 +1512,7 @@ impl Catalog {
             .source_ref(&SourceId(source.clone()))?
             .ok_or(CatalogError::IneligibleSource)?;
         if let Some(scope) = &origin.metadata
+            && !scope.is_personal()
             && scope
                 .file(&identity, evidence.byte_length)
                 .and_then(|file| file.sha256)
