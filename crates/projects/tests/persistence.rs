@@ -370,6 +370,7 @@ fn time_distribution_reselection_and_manifest_keep_manual_order() {
             capture_overridden: false,
             event_overridden: true,
             burst_separated: false,
+            caption_overridden: false,
         })
     );
     assert!(manifest.assets[1..].iter().all(|asset| {
@@ -915,4 +916,155 @@ fn split_of_a_replaced_member_becomes_a_blocking_review() {
         )),
         Err(Error::NeedsReview)
     ));
+}
+
+#[test]
+fn video_editing_settings_captions_and_manifest_seed_persist_and_undo() {
+    let (_scratch, mut db) = fixture_database();
+    let mut cfg = settings(2);
+    cfg.photo_duration_ms = 1500;
+    cfg.transition = TransitionKind::Crossfade;
+    cfg.transition_duration_ms = 600;
+    cfg.show_capture_date = true;
+    cfg.opening_slide = Some(TitleSlide {
+        title: "2026年 夏の思い出".into(),
+        subtitle: "家族旅行の記録".into(),
+        duration_ms: 3000,
+        theme: SlideTheme::Warm,
+    });
+    cfg.ending_slide = Some(TitleSlide {
+        title: "Thank you!".into(),
+        subtitle: "".into(),
+        duration_ms: 2500,
+        theme: SlideTheme::Forest,
+    });
+
+    let project = with_project(&mut db, cfg.clone());
+    assert_eq!(project.settings, cfg);
+
+    // Invalid duration / slide / caption values must be rejected.
+    let mut bad = cfg.clone();
+    bad.photo_duration_ms = 400;
+    assert!(matches!(
+        transact(&mut db, |tx| update_settings(
+            tx,
+            project.project,
+            project.revision,
+            &bad
+        )),
+        Err(Error::InvalidSettings)
+    ));
+    bad.photo_duration_ms = 1250;
+    assert!(matches!(
+        transact(&mut db, |tx| update_settings(
+            tx,
+            project.project,
+            project.revision,
+            &bad
+        )),
+        Err(Error::InvalidSettings)
+    ));
+    bad.photo_duration_ms = 1500;
+    bad.opening_slide = Some(TitleSlide {
+        title: "   ".into(),
+        subtitle: "".into(),
+        duration_ms: 3000,
+        theme: SlideTheme::Dark,
+    });
+    assert!(matches!(
+        transact(&mut db, |tx| update_settings(
+            tx,
+            project.project,
+            project.revision,
+            &bad
+        )),
+        Err(Error::InvalidSettings)
+    ));
+
+    let photos = [
+        item(1, 1, Some(capture(7, 19, 3_600_000))),
+        item(2, 1, Some(capture(7, 20, 7_200_000))),
+    ];
+    let snapshot = CatalogSnapshot::new(photos.clone()).unwrap();
+
+    // Empty caption rejected; valid caption applied, saved to slot & manifest, and undoable.
+    assert!(matches!(
+        transact(&mut db, |tx| apply_edits(
+            tx,
+            project.project,
+            project.revision,
+            &[media_edit(
+                &photos[0],
+                MediaEdit::Caption(Some("  ".into()))
+            )],
+            &snapshot,
+        )),
+        Err(Error::InvalidEdit)
+    ));
+    let captioned = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            project.project,
+            project.revision,
+            &[media_edit(
+                &photos[0],
+                MediaEdit::Caption(Some("はじめての海！".into())),
+            )],
+            &snapshot,
+        )
+    })
+    .unwrap();
+    let plan = transact(&mut db, |tx| {
+        regenerate(tx, project.project, captioned.revision, &snapshot)
+    })
+    .unwrap();
+    let slots = transact(&mut db, |tx| {
+        saved_slots(tx, project.project, plan.revision, None, 10)
+    })
+    .unwrap();
+    assert_eq!(slots.len(), 2);
+    assert_eq!(slots[0].caption.as_deref(), Some("はじめての海！"));
+    assert_eq!(slots[0].manual.map(|m| m.caption_overridden), Some(true));
+    assert_eq!(slots[1].caption, None);
+
+    let seed = transact(&mut db, |tx| {
+        manifest_seed(tx, project.project, plan.revision)
+    })
+    .unwrap();
+    // opening 3.0s (90f) + 2 * 1.5s (90f) + ending 2.5s (75f) = 255f
+    assert_eq!(seed.fps, 30);
+    assert_eq!(seed.frames_per_asset, 45);
+    assert_eq!(seed.frame_count, 255);
+    assert_eq!(seed.photo_duration_ms, 1500);
+    assert_eq!(seed.transition, TransitionKind::Crossfade);
+    assert_eq!(seed.transition_duration_ms, 600);
+    assert!(seed.show_capture_date);
+    assert_eq!(seed.opening_slide, cfg.opening_slide);
+    assert_eq!(seed.ending_slide, cfg.ending_slide);
+    assert_eq!(seed.assets[0].caption.as_deref(), Some("はじめての海！"));
+    assert_eq!(seed.assets[0].capture, photos[0].capture);
+
+    // Undo clears the caption edit.
+    let undone = transact(&mut db, |tx| undo(tx, project.project, plan.revision)).unwrap();
+    let replanned = transact(&mut db, |tx| {
+        regenerate(tx, project.project, undone.revision, &snapshot)
+    })
+    .unwrap();
+    let cleared = transact(&mut db, |tx| {
+        saved_slots(tx, project.project, replanned.revision, None, 10)
+    })
+    .unwrap();
+    assert_eq!(cleared[0].caption, None);
+
+    // Default settings keep compact JSON without new optional fields.
+    let defaults = serde_json::to_value(settings(4)).unwrap();
+    assert!(defaults.get("photo_duration_ms").is_none());
+    assert!(defaults.get("transition").is_none());
+    assert!(defaults.get("opening_slide").is_none());
+    assert!(defaults.get("ending_slide").is_none());
+    assert!(defaults.get("show_capture_date").is_none());
+    assert_eq!(
+        serde_json::from_value::<ProjectSettings>(defaults).unwrap(),
+        settings(4)
+    );
 }

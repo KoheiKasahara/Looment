@@ -343,7 +343,7 @@ public partial class MainWindow : Window
             return;
         }
         string summary = _view.Plan is { SlotCount: > 0 } plan
-            ? $"　・　採用中 {plan.SlotCount} 枚（約 {plan.SlotCount} 秒）"
+            ? $"　・　採用中 {plan.SlotCount} 枚（{DurationFormatting.Span(_view.Project.Settings.TotalDurationMs(plan.SlotCount))}）"
             : "";
         PageContext.Text = $"プロジェクト：{_view.Project.Settings.Name}　（{_view.Project.Settings.First} 〜 {_view.Project.Settings.Last}）{summary}";
     }
@@ -383,7 +383,7 @@ public partial class MainWindow : Window
         bool hasPlan = _view?.Plan is not null;
         UiHints.SetStepDone(NavSettings, hasPlan);
         UiHints.SetStepSubtitle(NavSettings, hasProject
-            ? $"目標 {_view!.Project.Settings.Target} 枚（約 {_view.Project.Settings.Target} 秒）"
+            ? $"目標 {_view!.Project.Settings.Target} 枚・1枚 {DurationFormatting.Seconds(_view.Project.Settings.PhotoDurationMs)}"
             : "日付・長さ・向き");
 
         PlanInfo? plan = _view?.Plan;
@@ -405,8 +405,10 @@ public partial class MainWindow : Window
         }
 
         UiHints.SetStepDone(NavTimeline, _exportedOnce);
+        bool durationOk = _view?.Plan is { } currentPlan &&
+            _view.Project.Settings.TotalDurationMs(currentPlan.SlotCount) <= BgmPlanner.MaxExportDurationMs;
         bool canExportNow = _ready && _view?.Plan is { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } &&
-            _canExport && _encoder?.State == "verified";
+            durationOk && _canExport && _encoder?.State == "verified";
         UiHints.SetStepBadge(NavTimeline, _exportedOnce ? "完成" : canExportNow ? "保存OK" : "");
         UiHints.SetStepAlert(NavTimeline, false);
 
@@ -466,6 +468,9 @@ public partial class MainWindow : Window
         EarlierButton.IsEnabled = project && selectedSlot is { Slot: > 0 };
         LaterButton.IsEnabled = project && selectedSlot is not null && selectedSlot.Slot + 1 < _view?.Plan?.SlotCount;
         ReviewBurstButton.IsEnabled = project && selectedSlot?.BurstAnchor is not null;
+        SlotCaptionBox.IsEnabled = SaveCaptionButton.IsEnabled = project && selectedSlot is not null;
+        ClearCaptionButton.IsEnabled = project && selectedSlot is { Caption: { Length: > 0 } };
+        SaveVideoEditButton.IsEnabled = project;
         NextSlotsButton.IsEnabled = project && _slotsNext is not null;
         PrevSlotsButton.IsEnabled = project && _slotBack.Count > 0;
 
@@ -481,8 +486,11 @@ public partial class MainWindow : Window
 
         EncoderButton.IsEnabled = active;
         UpdateMusicControls(project);
+        bool exportDurationOk = _view?.Plan is { } exportPlan &&
+            _view.Project.Settings.TotalDurationMs(exportPlan.SlotCount) <= BgmPlanner.MaxExportDurationMs;
         ExportButton.IsEnabled = project && _canExport && _encoder?.State == "verified" &&
-            _view?.Plan is { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } && !(_job?.Running ?? false);
+            _view?.Plan is { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } &&
+            exportDurationOk && !(_job?.Running ?? false);
         CancelButton.IsEnabled = active && _job is { Running: true } && _job.State != "cancelling";
         RetryButton.IsEnabled = active && _job is { Retryable: true };
         RefreshJobButton.IsEnabled = active && _job is not null;
@@ -600,19 +608,37 @@ public partial class MainWindow : Window
         {
             return;
         }
-        SettingsName.Text = settings.Name;
-        FirstDate.SelectedDate = settings.First.ToDateTime();
-        LastDate.SelectedDate = settings.Last.ToDateTime();
-        TargetCount.Text = settings.Target.ToString(CultureInfo.InvariantCulture);
-        DayLimit.Text = settings.PerDay.ToString(CultureInfo.InvariantCulture);
-        EventLimit.Text = settings.PerEvent.ToString(CultureInfo.InvariantCulture);
-        MonthLimit.Text = settings.PerMonth?.ToString(CultureInfo.InvariantCulture) ?? "";
-        Layout.SelectedIndex = settings.Output == "Portrait1080p" ? 1 : 0;
-        GroupBursts.IsChecked = settings.GroupBursts;
+        _syncingTiming = true;
+        try
+        {
+            SettingsName.Text = settings.Name;
+            FirstDate.SelectedDate = settings.First.ToDateTime();
+            LastDate.SelectedDate = settings.Last.ToDateTime();
+            TargetCount.Text = settings.Target.ToString(CultureInfo.InvariantCulture);
+            DayLimit.Text = settings.PerDay.ToString(CultureInfo.InvariantCulture);
+            EventLimit.Text = settings.PerEvent.ToString(CultureInfo.InvariantCulture);
+            MonthLimit.Text = settings.PerMonth?.ToString(CultureInfo.InvariantCulture) ?? "";
+            Layout.SelectedIndex = settings.Output == "Portrait1080p" ? 1 : 0;
+            GroupBursts.IsChecked = settings.GroupBursts;
+        }
+        finally
+        {
+            _syncingTiming = false;
+        }
+        FillVideoEditor(settings);
+        UpdateBgmMatchHint();
         UpdateDurationPreview();
     }
 
-    private void TargetCountChanged(object sender, TextChangedEventArgs args) => UpdateDurationPreview();
+    private void TargetCountChanged(object sender, TextChangedEventArgs args)
+    {
+        if (!_syncingTiming && _musicInfo is not null && AutoMatchBgmCheck is not null && AutoMatchBgmCheck.IsChecked == true)
+        {
+            // User manually typed a count; keep their choice and switch off auto-overwrite.
+            AutoMatchBgmCheck.IsChecked = false;
+        }
+        UpdateDurationPreview();
+    }
 
     private void UpdateDurationPreview()
     {
@@ -626,12 +652,26 @@ public partial class MainWindow : Window
             DurationPreviewText.Foreground = (Brush)FindResource("Muted");
             return;
         }
-        string span = count >= 60
-            ? (count % 60 == 0 ? $"約 {count / 60} 分のムービー" : $"約 {count / 60} 分 {count % 60} 秒のムービー")
-            : $"約 {count} 秒のムービー";
+        if (PhotoDurationBox is not null &&
+            !DurationFormatting.TryParseSecondsToMs(PhotoDurationBox.Text, BgmPlanner.MinPhotoDurationMs, BgmPlanner.MaxPhotoDurationMs, out _))
+        {
+            DurationPreviewText.Text = "1枚の表示秒数を確認してください（0.5〜10秒）";
+            DurationPreviewText.Foreground = (Brush)FindResource("WarningInk");
+            return;
+        }
+        uint photoMs = CurrentPhotoDurationMsOrDefault();
+        uint slidesMs = (_view?.Project.Settings.OpeningMs ?? 0) + (_view?.Project.Settings.EndingMs ?? 0);
+        ulong totalMs = (ulong)count * photoMs + slidesMs;
+        string span = $"{DurationFormatting.Span(totalMs)}のムービー"
+            + (slidesMs > 0 ? $"（写真 {count}枚×{DurationFormatting.Seconds(photoMs)} ＋ 前後スライド）" : $"（1枚 {DurationFormatting.Seconds(photoMs)}）");
         if (count > ExportSlotLimit)
         {
             DurationPreviewText.Text = $"{span}（上限は{ExportSlotLimit}枚）";
+            DurationPreviewText.Foreground = (Brush)FindResource("WarningInk");
+        }
+        else if (totalMs > BgmPlanner.MaxExportDurationMs)
+        {
+            DurationPreviewText.Text = $"{span}（上限は10分）";
             DurationPreviewText.Foreground = (Brush)FindResource("WarningInk");
         }
         else
@@ -692,6 +732,11 @@ public partial class MainWindow : Window
             ShowStatus("タイトル・期間（開始日≦終了日）・枚数の入力を確認してください。", warning: true);
             return null;
         }
+        if (!DurationFormatting.TryParseSecondsToMs(PhotoDurationBox.Text, BgmPlanner.MinPhotoDurationMs, BgmPlanner.MaxPhotoDurationMs, out uint photoDurationMs))
+        {
+            ShowStatus("1枚の表示秒数は 0.5〜10.0 秒（0.1秒刻み）で入力してください。", warning: true);
+            return null;
+        }
         uint? perMonth = null;
         if (!string.IsNullOrWhiteSpace(MonthLimit.Text))
         {
@@ -702,8 +747,17 @@ public partial class MainWindow : Window
             }
             perMonth = limit;
         }
-        return new ProjectSettings(SettingsName.Text.Trim(), WireDay.From(first), WireDay.From(last), target,
-            perMonth, perDay, perEvent, GroupBursts.IsChecked == true, Layout.SelectedIndex == 1 ? "Portrait1080p" : "Landscape1080p");
+        ProjectSettings? existing = _view?.Project.Settings;
+        return new ProjectSettings(
+            SettingsName.Text.Trim(), WireDay.From(first), WireDay.From(last), target,
+            perMonth, perDay, perEvent, GroupBursts.IsChecked == true,
+            Layout.SelectedIndex == 1 ? "Portrait1080p" : "Landscape1080p",
+            photoDurationMs,
+            existing?.Transition ?? "None",
+            existing?.TransitionDurationMs ?? 500,
+            existing?.ShowCaptureDate ?? false,
+            existing?.OpeningSlide,
+            existing?.EndingSlide);
     }
 
     private async void SaveSettings(object sender, RoutedEventArgs args) => await SaveSettingsCoreAsync(andPlan: false);

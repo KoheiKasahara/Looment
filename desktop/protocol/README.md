@@ -14,13 +14,14 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 | 操作 | 使い方 |
 |---|---|
 | `hello`、`demo_create` | 起動時に指定したモードと一致するホストを確認し、そのモードのプロジェクトを作る |
-| `projects_page`、`project_get`、`project_settings` | 保存済みプロジェクトを開き、期間・枠・出力を編集する |
+| `projects_page`、`project_get`、`project_settings` | 保存済みプロジェクトを開き、期間・枠・出力・1枚の表示秒数・切替アニメーション・前後文字スライドを編集する。`reselect:true` で再選別まで1回で保存する |
 | `sources_page`、`scan_start`、`source_entries_page`、`catalog_page` | 許可された保存元を確認・再走査し、未対応のHEIC/動画や未取得・利用不能な項目、登録済み素材を読む |
 | `project_candidates_page` | 版指定の候補を全候補・採用・不採用でページ取得する |
 | `thumbnail` | 承認済みの `media_id` と `revision_id` を指定し、PNGを1枚取得する |
 | `reselect`、`plan_page`、`notices_page`、`burst_members_page` | 選別を現行版に保存し、採用順・理由・要確認項目と連写内の候補を版指定で読む |
-| `apply_edits`、`undo`、`redo` | #7の編集バッチ、履歴操作を現行版に適用する。`reselect:true` で再選別まで1回で保存する |
+| `apply_edits`、`undo`、`redo` | #7の編集バッチ（写真キャプション含む）、履歴操作を現行版に適用する。`reselect:true` で再選別まで1回で保存する |
 | `encoder_get`、`encoder_configure` | 状態を確認し、利用者が選択したディレクトリ内の信頼済みバイナリをハッシュ照合する。`soundtrack:true` は BGM を付けられる一式 |
+| `music_inspect` | 利用者が選んだローカルの音楽ファイル（MP3・M4A・FLAC・WAV）の形式と再生時間（ミリ秒）を返す。パスやタグは返さない |
 | `export_start`、`job_get`、`job_cancel`、`job_retry` | 確定済みの選別版で書き出しを開始し、走査／書き出しの状態を監視・制御する。任意の `music_path` で BGM を付ける |
 | `jobs_page` | 起動後も、許可されたプロジェクトのジョブを新しい順に取得する |
 

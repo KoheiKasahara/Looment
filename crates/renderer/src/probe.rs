@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use crate::{
     Error, FPS, Preset,
-    soundtrack::{CHANNELS, SAMPLE_RATE},
+    soundtrack::{CHANNELS, SAMPLE_RATE, samples_for_duration_ms},
 };
 
 // Media Foundation AAC adds priming and padding that FFmpeg does not trim.
@@ -83,7 +83,7 @@ fn stream_tags_allowed(tags: &BTreeMap<String, String>) -> bool {
 pub(crate) fn verify(
     bytes: &[u8],
     preset: Preset,
-    slots: u32,
+    duration_ms: u32,
     soundtrack: bool,
 ) -> Result<(), Error> {
     let probe: Probe = serde_json::from_slice(bytes).map_err(|_| Error::InvalidVideo)?;
@@ -93,7 +93,8 @@ pub(crate) fn verify(
         _ => return Err(Error::InvalidVideo),
     };
     let stream: Stream = serde_json::from_value(stream.clone()).map_err(|_| Error::InvalidVideo)?;
-    let expected = slots * FPS;
+    let expected = (duration_ms / 100) * 3;
+    let expected_seconds = f64::from(duration_ms) / 1000.0;
     let video_frames: Vec<&Frame> = probe
         .frames
         .iter()
@@ -103,11 +104,11 @@ pub(crate) fn verify(
     let container_close = if soundtrack {
         within(
             &probe.format.duration,
-            slots,
+            expected_seconds,
             SOUNDTRACK_SLACK_SAMPLES as f64 / f64::from(SAMPLE_RATE),
         )
     } else {
-        within_one_frame(&probe.format.duration, slots)
+        within_one_frame(&probe.format.duration, expected_seconds)
     };
     if !probe.chapters.is_empty()
         || stream.codec_type != "video"
@@ -120,7 +121,7 @@ pub(crate) fn verify(
         || !rate_is_fps(&stream.avg_frame_rate)
         || stream.nb_read_frames.parse::<u32>().ok() != Some(expected)
         || video_frames.len() != expected as usize
-        || !within_one_frame(&stream.duration, slots)
+        || !within_one_frame(&stream.duration, expected_seconds)
         || !container_close
         || !stream.side_data_list.is_empty()
         || probe.format.tags.keys().any(|tag| {
@@ -141,12 +142,16 @@ pub(crate) fn verify(
         return Err(Error::InvalidVideo);
     }
     if let Some(audio) = audio {
-        verify_audio(audio, &probe.frames, slots)?;
+        verify_audio(audio, &probe.frames, duration_ms)?;
     }
     Ok(())
 }
 
-fn verify_audio(stream: &serde_json::Value, frames: &[Frame], slots: u32) -> Result<(), Error> {
+fn verify_audio(
+    stream: &serde_json::Value,
+    frames: &[Frame],
+    duration_ms: u32,
+) -> Result<(), Error> {
     let stream: AudioStream =
         serde_json::from_value(stream.clone()).map_err(|_| Error::InvalidVideo)?;
     let audio: Vec<&Frame> = frames
@@ -157,7 +162,8 @@ fn verify_audio(stream: &serde_json::Value, frames: &[Frame], slots: u32) -> Res
         .iter()
         .map(|frame| frame.nb_samples.map_or(0, i64::from))
         .sum();
-    let expected = i64::from(slots) * i64::from(SAMPLE_RATE);
+    let expected = i64::from(samples_for_duration_ms(duration_ms));
+    let expected_seconds = f64::from(duration_ms) / 1000.0;
     if stream.codec_type != "audio"
         || stream.codec_name != "aac"
         || stream.codec_tag_string != "mp4a"
@@ -179,7 +185,7 @@ fn verify_audio(stream: &serde_json::Value, frames: &[Frame], slots: u32) -> Res
         || (decoded - expected).abs() > SOUNDTRACK_SLACK_SAMPLES
         || !within(
             &stream.duration,
-            slots,
+            expected_seconds,
             SOUNDTRACK_SLACK_SAMPLES as f64 / f64::from(SAMPLE_RATE),
         )
     {
@@ -198,12 +204,12 @@ fn rate_is_fps(value: &str) -> bool {
     fraction(value).is_some_and(|(num, denom)| u64::from(num) == u64::from(denom) * u64::from(FPS))
 }
 
-fn within_one_frame(value: &str, seconds: u32) -> bool {
+fn within_one_frame(value: &str, seconds: f64) -> bool {
     within(value, seconds, 1.0 / f64::from(FPS))
 }
 
-fn within(value: &str, seconds: u32, tolerance: f64) -> bool {
+fn within(value: &str, seconds: f64, tolerance: f64) -> bool {
     value
         .parse::<f64>()
-        .is_ok_and(|value| (value - f64::from(seconds)).abs() <= tolerance)
+        .is_ok_and(|value| (value - seconds).abs() <= tolerance)
 }

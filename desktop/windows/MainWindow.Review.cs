@@ -41,6 +41,18 @@ public partial class MainWindow
         NoticeUseSlotCountButton.Visibility = TimelineUseSlotCountButton.Visibility =
             canUseSlotCount ? Visibility.Visible : Visibility.Collapsed;
 
+        ProjectSettings? settings = _view?.Project.Settings;
+        if (TimelineHeading is not null)
+        {
+            TimelineHeading.Text = settings is null
+                ? "動画の再生順"
+                : $"動画の再生順（1枚 {DurationFormatting.Seconds(settings.PhotoDurationMs)}）";
+        }
+        if (settings is not null)
+        {
+            UpdateSlideSummaryBanner(settings);
+        }
+
         if (_view?.Plan is not { } plan)
         {
             NoticesTab.Header = "確認が必要";
@@ -53,8 +65,9 @@ public partial class MainWindow
             return;
         }
 
+        ulong totalMs = settings?.TotalDurationMs(plan.SlotCount) ?? (ulong)plan.SlotCount * 1000;
         NoticesTab.Header = plan.BlockingNotices > 0 ? $"確認が必要 ({plan.BlockingNotices})" : "確認が必要";
-        TimelineSummary.Text = $"全 {plan.SlotCount} 枚 ・ 約 {plan.SlotCount} 秒のムービー"
+        TimelineSummary.Text = $"全 {plan.SlotCount} 枚 ・ {DurationFormatting.Span(totalMs)}のムービー"
             + (plan.Unfilled == 0 ? "" : $"　（目標より {plan.Unfilled} 枚少なめ）");
 
         if (plan.BlockingNotices == 0 && plan.Unfilled == 0 && plan.UnresolvedDates == 0 &&
@@ -85,7 +98,13 @@ public partial class MainWindow
         }
         else if (plan.SlotCount > ExportSlotLimit)
         {
-            ExportExplanation.Text = $"書き出しは最大 {ExportSlotLimit} 枚（約2分）までです。「③ 期間と枚数」で枚数を減らしてください。";
+            ExportExplanation.Text = $"書き出しは最大 {ExportSlotLimit} 枚までです。「③ 期間と枚数」で枚数を減らしてください。";
+            ExportReadinessCard.Background = (Brush)FindResource("Warning");
+            ExportReadinessCard.BorderBrush = (Brush)FindResource("WarningBorder");
+        }
+        else if (totalMs > BgmPlanner.MaxExportDurationMs)
+        {
+            ExportExplanation.Text = "動画の合計時間が上限（10分）を超えています。枚数や1枚の表示秒数を調整してください。";
             ExportReadinessCard.Background = (Brush)FindResource("Warning");
             ExportReadinessCard.BorderBrush = (Brush)FindResource("WarningBorder");
         }
@@ -244,12 +263,22 @@ public partial class MainWindow
         CancelImageRequests();
         _slotsAfter = after;
         _slotsNext = page.NextAfter;
-        TimelineList.ItemsSource = _slots.Select(slot => new PhotoCard(slot.Selected, slot.Source,
-            slot.Label, $"{slot.Description}\n{slot.Quality.Label}", selected: true, slot.Quality,
-            cardTitle: slot.Capture?.ShortLabel ?? slot.Selected.Label,
-            cardSubtitle: $"{Labels.Reason(slot.Reason)} ・ {slot.Quality.Label}",
-            badgeText: $"{slot.Slot + 1}秒目")).ToList();
+        uint photoMs = _view.Project.Settings.PhotoDurationMs;
+        uint openingMs = _view.Project.Settings.OpeningMs;
+        TimelineList.ItemsSource = _slots.Select(slot =>
+        {
+            ulong startMs = openingMs + (ulong)slot.Slot * photoMs;
+            string subtitle = string.IsNullOrWhiteSpace(slot.Caption)
+                ? $"{Labels.Reason(slot.Reason)} ・ {slot.Quality.Label}"
+                : $"文字「{slot.Caption}」 ・ {Labels.Reason(slot.Reason)}";
+            return new PhotoCard(slot.Selected, slot.Source,
+                slot.Label, $"{slot.Description}\n{slot.Quality.Label}", selected: true, slot.Quality,
+                cardTitle: slot.Capture?.ShortLabel ?? slot.Selected.Label,
+                cardSubtitle: subtitle,
+                badgeText: $"#{slot.Slot + 1} ({DurationFormatting.Clock(startMs)})");
+        }).ToList();
         TimelineList.SelectedIndex = _slots.Count > 0 ? 0 : -1;
+        SyncSelectedSlotCaption();
         BurstSlotPicker.ItemsSource = _slots;
         SelectionSlot? focus = _slots.FirstOrDefault(slot => slot.Selected == _focusBurstSlot);
         BurstSlotPicker.SelectedItem = focus ?? _slots.FirstOrDefault();
@@ -329,11 +358,12 @@ public partial class MainWindow
         {
             throw new HostFault("protocol_error");
         }
+        ulong totalMs = _view.Project.Settings.TotalDurationMs(plan.SlotCount);
         ShowStatus(plan.SlotCount == 0
             ? "選べる写真がありませんでした。フォルダーの読み込みや対象期間を確認してみてください。"
             : plan.BlockingNotices > 0
                 ? $"{plan.SlotCount} 枚を選びました（確認が必要な項目が {plan.BlockingNotices} 件あります）。"
-                : $"{plan.SlotCount} 枚の写真を選びました（約 {plan.SlotCount} 秒）！確認したら「次へ：動画を作る →」へ進めます。",
+                : $"{plan.SlotCount} 枚の写真を選びました（{DurationFormatting.Span(totalMs)}）！確認したら「次へ：動画を作る →」へ進めます。",
             warning: plan.SlotCount == 0 || plan.BlockingNotices != 0);
     }
 
@@ -653,6 +683,7 @@ public partial class MainWindow
         {
             _timelineSlot = slot.Slot;
         }
+        SyncSelectedSlotCaption();
         if (_loaded)
         {
             UpdateControls();

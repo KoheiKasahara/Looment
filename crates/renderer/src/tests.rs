@@ -46,10 +46,17 @@ fn plan(job_id: u64, preset: Preset, assets: &[Vec<u8>]) -> RenderPlan {
                     sha256: Sha256::digest(bytes).into(),
                     byte_variant: 0,
                     reason: "fixture".into(),
+                    caption: None,
+                    capture_label: None,
                 }
             })
             .collect(),
         soundtrack: None,
+        photo_duration_ms: DEFAULT_PHOTO_DURATION_MS,
+        transition: Transition::None,
+        transition_duration_ms: DEFAULT_TRANSITION_DURATION_MS,
+        opening_slide: None,
+        ending_slide: None,
     }
 }
 
@@ -624,6 +631,20 @@ fn inspects_music_by_exact_local_bytes() {
         Soundtrack::inspect(Path::new("relative.wav")),
         Err(Error::SoundtrackUnsafePath)
     );
+    let long_wav = synthetic_wav(48_000, 2, 15);
+    let long_path = scratch.source.join("長さ計測.wav");
+    fs::write(&long_path, &long_wav).unwrap();
+    assert_eq!(
+        Soundtrack::inspect_duration(&long_path),
+        Ok(SoundtrackInfo {
+            format: SoundtrackFormat::Wav,
+            duration_ms: 1500,
+        })
+    );
+    assert_eq!(
+        Soundtrack::inspect_duration(&scratch.source.join("linked.wav")),
+        Err(Error::SoundtrackUnsafePath)
+    );
 }
 
 #[test]
@@ -747,4 +768,57 @@ fn stops_on_music_the_suite_cannot_decode() {
         Err(Error::SoundtrackUnsupported)
     );
     assert!(!output.exists());
+}
+
+#[test]
+#[ignore = "requires the Windows P0-B suite explicitly supplied by the operator"]
+fn renders_variable_duration_slides_captions_and_transitions() {
+    let scratch = Scratch::new(2);
+    let renderer = verified_renderer(&scratch);
+    for (idx, transition) in [
+        Transition::None,
+        Transition::Crossfade,
+        Transition::FadeBlack,
+        Transition::SlideLeft,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut spec = plan(120 + idx as u64, Preset::Landscape1080p, &scratch.assets);
+        spec.photo_duration_ms = 1500;
+        spec.transition = transition;
+        spec.transition_duration_ms = 400;
+        spec.opening_slide = Some(TitleSlide {
+            title: "2026年 思い出ムービー".into(),
+            subtitle: "テストスライド".into(),
+            duration_ms: 2000,
+            theme: SlideTheme::Warm,
+        });
+        spec.ending_slide = Some(TitleSlide {
+            title: "Thank you!".into(),
+            subtitle: "".into(),
+            duration_ms: 2000,
+            theme: SlideTheme::Forest,
+        });
+        spec.slots[0].caption = Some("はじめての海！".into());
+        spec.slots[0].capture_label = Some("2026/07/19".into());
+        spec.slots[1].capture_label = Some("2026/07/20".into());
+
+        // 2.0s + 2 * 1.5s + 2.0s = 7.0s = 210 frames.
+        let output = scratch.output.join(format!("edited-{idx}.mp4"));
+        let result = renderer
+            .render(
+                spec,
+                &output,
+                &scratch.protected(),
+                Duration::from_secs(90),
+                &Control::default(),
+                |key| scratch.resolve(key),
+            )
+            .unwrap_or_else(|e| panic!("transition {transition:?} failed: {e}"));
+        assert_eq!(result.frame_count, 210);
+        assert_eq!(result.duration_seconds, 7);
+        assert!(output.exists());
+    }
+    scratch.assert_unchanged();
 }

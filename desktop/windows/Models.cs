@@ -34,15 +34,135 @@ internal sealed record Capture(WireDay Day, int Millis, int? OffsetMinutes)
             : "  時差不明");
 }
 
+internal sealed record TitleSlide(
+    string Title, string Subtitle = "", uint DurationMs = 3000, string Theme = "Dark");
+
+internal sealed record MusicInfo(string Format, ulong DurationMs);
+
 internal sealed record ProjectSettings(
     string Name, WireDay First, WireDay Last, uint Target, uint? PerMonth, uint PerDay,
-    uint PerEvent, bool GroupBursts, string Output);
+    uint PerEvent, bool GroupBursts, string Output,
+    uint PhotoDurationMs = 1000, string Transition = "None", uint TransitionDurationMs = 500,
+    bool ShowCaptureDate = false, TitleSlide? OpeningSlide = null, TitleSlide? EndingSlide = null)
+{
+    internal uint OpeningMs => OpeningSlide?.DurationMs ?? 0;
+    internal uint EndingMs => EndingSlide?.DurationMs ?? 0;
+    internal ulong TotalDurationMs(int photoCount) =>
+        OpeningMs + (ulong)Math.Max(0, photoCount) * PhotoDurationMs + EndingMs;
+}
 
 internal sealed record ProjectInfo(long Project, long Revision, string Kind, ProjectSettings Settings,
     bool CanUndo, bool CanRedo)
 {
     public string Name => Settings.Name;
-    public string Range => $"{Settings.First} 〜 {Settings.Last}　（目標 {Settings.Target} 枚・約 {Settings.Target} 秒）";
+    public string Range =>
+        $"{Settings.First} 〜 {Settings.Last}　（目標 {Settings.Target} 枚・1枚 {DurationFormatting.Seconds(Settings.PhotoDurationMs)}・{DurationFormatting.Span(Settings.TotalDurationMs((int)Settings.Target))}）";
+}
+
+internal static class DurationFormatting
+{
+    internal static string Seconds(uint ms) =>
+        ms % 1000 == 0
+            ? $"{ms / 1000}秒"
+            : $"{ms / 1000.0:0.0}秒";
+
+    internal static string Span(ulong ms)
+    {
+        if (ms < 60_000)
+        {
+            return ms % 1000 == 0
+                ? $"約 {ms / 1000} 秒"
+                : $"約 {ms / 1000.0:0.0} 秒";
+        }
+        ulong minutes = ms / 60_000;
+        ulong remMs = ms % 60_000;
+        if (remMs == 0)
+        {
+            return $"約 {minutes} 分";
+        }
+        return remMs % 1000 == 0
+            ? $"約 {minutes} 分 {remMs / 1000} 秒"
+            : $"約 {minutes} 分 {remMs / 1000.0:0.0} 秒";
+    }
+
+    internal static string Clock(ulong ms)
+    {
+        ulong totalSeconds = ms / 1000;
+        ulong tenths = (ms % 1000) / 100;
+        ulong minutes = totalSeconds / 60;
+        ulong seconds = totalSeconds % 60;
+        return tenths == 0
+            ? $"{minutes}:{seconds:00}"
+            : $"{minutes}:{seconds:00}.{tenths}";
+    }
+
+    internal static bool TryParseSecondsToMs(string text, uint minMs, uint maxMs, out uint ms)
+    {
+        ms = 0;
+        string trimmed = text.Trim();
+        if (!decimal.TryParse(trimmed, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal seconds) &&
+            !decimal.TryParse(trimmed, NumberStyles.Number, CultureInfo.CurrentCulture, out seconds))
+        {
+            return false;
+        }
+        decimal rawMs = Math.Round(seconds * 10m, MidpointRounding.AwayFromZero) * 100m;
+        if (rawMs != seconds * 1000m || rawMs < minMs || rawMs > maxMs)
+        {
+            return false;
+        }
+        ms = (uint)rawMs;
+        return ms % 100 == 0;
+    }
+}
+
+internal sealed record BgmCountPlan(
+    uint RecommendedCount,
+    bool ClampedToMax,
+    bool TooShortForSlides,
+    uint? SuggestedPhotoDurationMs);
+
+internal static class BgmPlanner
+{
+    internal const uint MaxExportDurationMs = 600_000;
+    internal const uint MinPhotoDurationMs = 500;
+    internal const uint MaxPhotoDurationMs = 10_000;
+
+    internal static BgmCountPlan Calculate(
+        ulong bgmDurationMs, uint photoDurationMs, uint openingMs, uint endingMs, uint maxSlots = 120)
+    {
+        photoDurationMs = Math.Clamp(photoDurationMs, MinPhotoDurationMs, MaxPhotoDurationMs);
+        ulong slidesMs = (ulong)openingMs + endingMs;
+        if (bgmDurationMs <= slidesMs)
+        {
+            return new(1, false, true, null);
+        }
+        ulong availableMs = bgmDurationMs - slidesMs;
+        ulong maxByDuration = MaxExportDurationMs > slidesMs
+            ? (MaxExportDurationMs - slidesMs) / photoDurationMs
+            : 1;
+        uint effectiveMax = (uint)Math.Max(1, Math.Min(maxSlots, maxByDuration));
+        ulong raw = (availableMs + photoDurationMs / 2) / photoDurationMs;
+        if (raw < 1)
+        {
+            raw = 1;
+        }
+        if (raw > effectiveMax)
+        {
+            uint? suggested = null;
+            if (maxSlots > 0)
+            {
+                ulong needed = (availableMs + maxSlots - 1) / maxSlots;
+                ulong rounded = ((needed + 99) / 100) * 100;
+                if (rounded >= MinPhotoDurationMs && rounded <= MaxPhotoDurationMs &&
+                    slidesMs + rounded * maxSlots <= MaxExportDurationMs)
+                {
+                    suggested = (uint)rounded;
+                }
+            }
+            return new(effectiveMax, true, false, suggested);
+        }
+        return new((uint)raw, false, false, null);
+    }
 }
 
 internal sealed record PlanInfo(long Project, long Revision, string Output, int SlotCount, int NoticeCount,
@@ -59,14 +179,15 @@ internal sealed record Quality(int Sharpness, int Exposure, int Resolution, int 
 }
 
 internal sealed record ManualProvenance(
-    string? Decision, int? Order, bool CaptureOverridden, bool EventOverridden, bool BurstSeparated = false);
+    string? Decision, int? Order, bool CaptureOverridden, bool EventOverridden,
+    bool BurstSeparated = false, bool CaptionOverridden = false);
 
 internal sealed record SelectionSlot(
     int Slot, AssetKey Selected, AssetKey Source, string Reason, ManualProvenance? Manual, Capture? Capture,
-    JsonElement Event, AssetKey? BurstAnchor, Quality Quality)
+    JsonElement Event, AssetKey? BurstAnchor, Quality Quality, string? Caption = null)
 {
     public string Number => (Slot + 1).ToString("00", CultureInfo.InvariantCulture);
-    public string Label => $"{Number}（{Slot + 1}秒目） {Capture?.ShortLabel ?? Selected.Label}";
+    public string Label => $"{Number}　{Capture?.ShortLabel ?? Selected.Label}";
     public string Description => $"{Labels.Reason(Reason)} ・ {Capture?.ShortLabel ?? "撮影日時不明"}";
 }
 
@@ -231,4 +352,7 @@ internal static class Edits
 
     internal static object[] Move(SelectionSlot slot, SelectionSlot other) =>
         [Media(slot.Selected, "Order", other.Slot), Media(other.Selected, "Order", slot.Slot)];
+
+    internal static object Caption(AssetKey asset, string? caption) =>
+        Media(asset, "Caption", string.IsNullOrWhiteSpace(caption) ? null : caption.Trim());
 }

@@ -142,7 +142,8 @@ internal static class Labels
             "保存データの読み書きに失敗しました。PCの空き容量を確認し、Momentiaを起動し直してください。",
         "thumbnail_unavailable" => "サムネイルを表示できません。",
         "export_path_unsafe" => "この場所には保存できません。PC本体の通常フォルダー（元の写真フォルダー以外）を選んでください。",
-        "export_slot_limit" => "書き出せる写真は最大120枚（約2分）までです。「期間と枚数」で枚数を減らしてください。",
+        "export_slot_limit" => "書き出せる写真は最大120枚までです。「期間と枚数」で枚数を減らしてください。",
+        "export_duration_limit" => "動画の合計時間が上限（10分）を超えています。枚数や1枚の表示秒数を調整してください。",
         "export_timed_out" => "動画の書き出しに時間がかかりすぎました。「再試行する」をお試しください。",
         "export_busy" => "別の動画書き出しが進行中です。完了してからお試しください。",
         "export_image_failed" => "元の写真を読み込めませんでした。フォルダーと「確認が必要」タブを確認してください。",
@@ -158,4 +159,19 @@ internal static class Labels
     };
 
     internal static string Count(ulong? count) => count?.ToString("N0") ?? "不明";
+
+    internal static string Transition(string value) => value switch
+    {
+        "Crossfade" => "クロスフェード",
+        "FadeBlack" => "黒フェード",
+        "SlideLeft" => "スライド",
+        _ => "なし（パッと切替）"
+    };
+
+    internal static string SlideTheme(string value) => value switch
+    {
+        "Warm" => "あたたか（クリーム）",
+        "Forest" => "フォレスト（深緑）",
+        _ => "ダーク（黒）"
+    };
 }

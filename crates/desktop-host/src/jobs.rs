@@ -23,9 +23,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const SCAN_TIME: Duration = Duration::from_secs(90);
-const EXPORT_TIME: Duration = Duration::from_secs(240);
+const EXPORT_TIME: Duration = Duration::from_secs(360);
 const MAX_SLOTS: u32 = 120;
-const FPS: u32 = 30;
 const JOBS_PAGE_LIMIT: u32 = 100;
 // Old scan jobs were pinned to the single demo source. Old exports already
 // stored their owning project in the immutable render plan.
@@ -164,6 +163,10 @@ struct ExportArg {
     #[serde(default)]
     music_path: Option<PathBuf>,
 }
+#[derive(Deserialize)]
+struct MusicInspectArg {
+    music_path: PathBuf,
+}
 
 enum Work {
     Scan {
@@ -250,7 +253,10 @@ fn set_job_progress(job: &mut Job, signal: &Signal) {
             let frames = job.total.unwrap_or_default() / 2;
             job.completed = match p.phase {
                 Phase::Ready => 0,
-                Phase::Stage => p.completed * FPS,
+                Phase::Stage => {
+                    let denom = u64::from(p.total.max(1));
+                    ((u64::from(p.completed) * u64::from(frames)) / denom) as u32
+                }
                 // Music staging finishes the staging half of the progress.
                 Phase::Soundtrack => frames.saturating_sub(1),
                 Phase::Encode => frames + p.completed,
@@ -415,6 +421,17 @@ impl Host {
                 let approval = self.core()?.confirm_analysis(&args.confirmation_id)?;
                 self.queue(Work::Analyze(approval), None)
             }
+            "music_inspect" => {
+                let arg: MusicInspectArg = request.decode()?;
+                self.core()?;
+                validate_native_path(&arg.music_path)
+                    .map_err(|_| Fault::new("export_music_path_unsafe"))?;
+                let info = Soundtrack::inspect_duration(&arg.music_path).map_err(render_fault)?;
+                Ok(json!({
+                    "format": info.format.code(),
+                    "duration_ms": info.duration_ms
+                }))
+            }
             "export_start" => {
                 let arg: ExportArg = request.decode()?;
                 validate_output(&arg.output_path)?;
@@ -444,6 +461,9 @@ impl Host {
                     return Err(Fault::new("encoder_unverified"));
                 }
                 let mut plan = render_plan(seed);
+                if plan.total_duration_ms() > renderer::MAX_DURATION_MS {
+                    return Err(Fault::new("export_duration_limit"));
+                }
                 if let Some(music) = &arg.music_path {
                     validate_native_path(music)
                         .map_err(|_| Fault::new("export_music_path_unsafe"))?;
@@ -528,7 +548,7 @@ impl Host {
                 let total = match &work {
                     Work::Scan { .. } => None,
                     Work::Analyze(approval) => Some(approval.count()),
-                    Work::Export { plan, .. } => Some(plan.slots.len() as u32 * 2 * FPS),
+                    Work::Export { plan, .. } => Some(plan.total_frames().saturating_mul(2)),
                 };
                 let (source, target) = match &work {
                     Work::Scan { source } => (Some(source.0.as_str()), None),
@@ -907,6 +927,17 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
         media_id: key.media_id,
         revision_id: key.revision_id,
     };
+    let convert_slide = |slide: projects::TitleSlide| renderer::TitleSlide {
+        title: slide.title,
+        subtitle: slide.subtitle,
+        duration_ms: slide.duration_ms,
+        theme: match slide.theme {
+            projects::SlideTheme::Dark => renderer::SlideTheme::Dark,
+            projects::SlideTheme::Warm => renderer::SlideTheme::Warm,
+            projects::SlideTheme::Forest => renderer::SlideTheme::Forest,
+        },
+    };
+    let show_date = seed.show_capture_date;
     RenderPlan {
         job_id: 0,
         project_id: seed.project.0,
@@ -926,17 +957,38 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
         slots: seed
             .assets
             .into_iter()
-            .map(|asset| renderer::Slot {
-                position: asset.slot,
-                selected: key(asset.selected),
-                source: key(asset.source),
-                byte_length: asset.content.byte_length,
-                sha256: asset.content.sha256,
-                byte_variant: asset.content.byte_variant,
-                reason: asset.reason.code().into(),
+            .map(|asset| {
+                let capture_label = if show_date {
+                    asset
+                        .capture
+                        .map(|c| format!("{:04}/{:02}/{:02}", c.day.year, c.day.month, c.day.day))
+                } else {
+                    None
+                };
+                renderer::Slot {
+                    position: asset.slot,
+                    selected: key(asset.selected),
+                    source: key(asset.source),
+                    byte_length: asset.content.byte_length,
+                    sha256: asset.content.sha256,
+                    byte_variant: asset.content.byte_variant,
+                    reason: asset.reason.code().into(),
+                    caption: asset.caption,
+                    capture_label,
+                }
             })
             .collect(),
         soundtrack: None,
+        photo_duration_ms: seed.photo_duration_ms,
+        transition: match seed.transition {
+            projects::TransitionKind::None => renderer::Transition::None,
+            projects::TransitionKind::Crossfade => renderer::Transition::Crossfade,
+            projects::TransitionKind::FadeBlack => renderer::Transition::FadeBlack,
+            projects::TransitionKind::SlideLeft => renderer::Transition::SlideLeft,
+        },
+        transition_duration_ms: seed.transition_duration_ms,
+        opening_slide: seed.opening_slide.map(convert_slide),
+        ending_slide: seed.ending_slide.map(convert_slide),
     }
 }
 
