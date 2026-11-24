@@ -289,6 +289,10 @@
       "args": {"type":"object","properties":{},"required":[],"additionalProperties":false},
       "reply": {"$ref":"#/$defs/LocalSourceState"}
     },
+    "local_source_remove": {
+      "args": {"type":"object","properties":{"source_id":{"type":"string","minLength":36,"maxLength":36}},"required":["source_id"],"additionalProperties":false},
+      "reply": {"$ref":"#/$defs/LocalSourceRemoved"}
+    },
     "local_source_prepare": {
       "args": {
         "type":"object",
@@ -342,9 +346,16 @@
       "type":"object",
       "properties":{
         "state":{"enum":["privacy_gate_pending","synthetic_test","personal_local"]},
-        "source_id":{"anyOf":[{"type":"string","minLength":1,"maxLength":128},{"type":"null"}]}
+        "source_id":{"anyOf":[{"type":"string","minLength":1,"maxLength":128},{"type":"null"}]},
+        "source_ids":{"type":"array","maxItems":8,"items":{"type":"string","minLength":1,"maxLength":128}},
+        "max_sources":{"type":"integer","minimum":1,"maximum":8}
       },
       "required":["state","source_id"],"additionalProperties":false
+    },
+    "LocalSourceRemoved": {
+      "type":"object",
+      "properties":{"removed":{"const":true}},
+      "required":["removed"],"additionalProperties":false
     },
     "LocalSourcePrompt": {
       "type":"object",
@@ -811,7 +822,8 @@
         "observed": {"type":"integer","minimum":0},
         "pending": {"type":"integer","minimum":0},
         "unsupported": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
-        "skipped": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]}
+        "skipped": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
+        "display_name": {"anyOf":[{"type":"string","minLength":1,"maxLength":255},{"type":"null"}]}
       },
       "required": ["source_id","kind","available","guidance","observed","pending","unsupported","skipped"],
       "additionalProperties": false
@@ -980,6 +992,7 @@
             "source_entries_page",
             "burst_members_page",
             "local_sources_get",
+            "local_source_remove",
             "local_source_prepare",
             "local_source_confirm",
             "local_source_analysis_prepare",
@@ -1098,6 +1111,10 @@
         {
           "if": {"properties":{"op":{"const":"burst_members_page"}}},
           "then": {"properties":{"args":{"$ref":"#/x-operations/burst_members_page/args"}}}
+        },
+        {
+          "if": {"properties":{"op":{"const":"local_source_remove"}}},
+          "then": {"properties":{"args":{"$ref":"#/x-operations/local_source_remove/args"}}}
         },
         {
           "if":{"properties":{"op":{"const":"local_sources_get"}}},

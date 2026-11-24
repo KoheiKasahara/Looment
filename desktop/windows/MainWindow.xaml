@@ -442,6 +442,10 @@
                                         <Button x:Name="AddLocalSourceButton" Content="写真フォルダーを選ぶ" Style="{StaticResource Primary}" Click="AddLocalSource"/>
                                         <Button x:Name="ReconnectLocalSourceButton" Content="フォルダーを再指定" Click="ReconnectLocalSource"
                                                 ToolTip="フォルダーの名前を変えたり移動したときに選び直します" AutomationProperties.Name="選んだ保存元を再接続"/>
+                                        <Button x:Name="RemoveLocalSourceButton" Content="このフォルダーを外す" Style="{StaticResource GhostButton}"
+                                                Click="RemoveLocalSource" Visibility="Collapsed"
+                                                ToolTip="選んだフォルダーを一覧から外します（写真のファイルは削除されません）"
+                                                AutomationProperties.Name="選んだ保存元を一覧から外す"/>
                                         <Button x:Name="NextSourcesButton" Content="次へ →" Style="{StaticResource GhostButton}" Click="NextSources"/>
                                     </WrapPanel>
                                 </Grid>

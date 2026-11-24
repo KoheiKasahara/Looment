@@ -34,15 +34,15 @@ public partial class MainWindow
     private async Task LoadSourcesAsync(string? after, string? preferSource = null)
     {
         _localSources = await ReadLocalSourceStateAsync(_host ?? throw new HostFault("host_disconnected"));
-        string? metadataSource = _localSources.SourceId;
+        IReadOnlyList<string> metadataSources = _localSources.All;
         SourcePage page = await CallAsync<SourcePage>("sources_page", new { after, limit = PageSize });
-        if (page.Items.Count > PageSize || _personalLocal && (page.Items.Count > 1 || page.NextAfter is not null ||
-            page.Items.Any(row => row.SourceId != metadataSource || row.Kind != "NativeLocal")))
+        if (page.Items.Count > PageSize || _personalLocal && (page.Items.Count > metadataSources.Count || page.NextAfter is not null ||
+            page.Items.Any(row => !metadataSources.Contains(row.SourceId) || row.Kind != "NativeLocal")))
         {
             throw new HostFault("protocol_error");
         }
         string? previous = preferSource ?? (SourcesList.SelectedItem as SourceRow)?.SourceId;
-        var rows = page.Items.Select(row => row with { MetadataOnly = row.SourceId == metadataSource }).ToList();
+        var rows = page.Items.Select(row => row with { MetadataOnly = metadataSources.Contains(row.SourceId) }).ToList();
         SourcesList.ItemsSource = rows;
         _sourcesNext = page.NextAfter;
         SourcesList.SelectedItem = rows.FirstOrDefault(row => row.SourceId == previous) ?? rows.FirstOrDefault();

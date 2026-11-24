@@ -35,7 +35,8 @@ def run(args):
     host = Host(args.host, synchronized_fixture=synchronized)
     try:
         assert host.call("hello")["mode"] == "personal_local"
-        assert host.call("local_sources_get") == {"state": "personal_local", "source_id": None}
+        assert host.call("local_sources_get") == {"state": "personal_local", "source_id": None,
+                                                  "source_ids": [], "max_sources": 8}
         demo = host.call("demo_create")["project"]
         project = demo["project"]
         assert host.call("sources_page", after=None, limit=10)["items"] == []
@@ -97,7 +98,8 @@ def run(args):
         assert snapshot(root) == before
         host.close()
         host = Host(args.host, synchronized_fixture=synchronized)
-        assert host.call("local_sources_get") == {"state": "personal_local", "source_id": source}
+        assert host.call("local_sources_get") == {"state": "personal_local", "source_id": source,
+                                                  "source_ids": [source], "max_sources": 8}
         print("personal consent, actual SHA-256 and thumbnail, verified 90-frame MP4, stale-file refusal and persistence passed")
     finally:
         host.close(kill=host.proc.poll() is not None)

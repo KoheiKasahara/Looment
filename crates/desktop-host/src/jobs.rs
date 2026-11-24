@@ -22,6 +22,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const SCAN_TIME: Duration = Duration::from_secs(90);
+// Listing a large personal folder (thousands of files) on a slow disk.
+const FOLDER_SCAN_TIME: Duration = Duration::from_secs(15 * 60);
+// Upper bound per photo or video for one approved analysis run.
+const ANALYSIS_TIME_PER_ITEM: Duration = Duration::from_secs(3);
 const EXPORT_TIME: Duration = Duration::from_secs(360);
 const MAX_SLOTS: u32 = 120;
 const JOBS_PAGE_LIMIT: u32 = 100;
@@ -922,6 +926,7 @@ fn run_catalog_job(
 fn scan(core: &mut Core, worker: &MediaWorker, source: &SourceId, signal: &Signal) -> Result<()> {
     let deadline = Instant::now() + SCAN_TIME;
     if core.scans_metadata_only(&source.0) {
+        let deadline = Instant::now() + FOLDER_SCAN_TIME;
         let id = core.catalog.queue_scan(source, true)?;
         let report = run_catalog_job(core, worker, id, deadline, signal)?;
         let observed =
@@ -959,8 +964,8 @@ fn analyze(
     approval: &momentia_catalog::LocalAnalysisApproval,
     signal: &Signal,
 ) -> Result<()> {
-    let deadline = Instant::now() + SCAN_TIME;
     let total = approval.count();
+    let deadline = Instant::now() + SCAN_TIME.max(ANALYSIS_TIME_PER_ITEM * total);
     let mut completed = 0;
     signal.set_scan(0, Some(total));
     while completed < total {

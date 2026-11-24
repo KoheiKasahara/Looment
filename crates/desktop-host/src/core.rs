@@ -9,7 +9,7 @@ use momentia_catalog::{
 };
 use momentia_catalog::{
     Catalog, GeneratedLocalProof, LocalAnalysisApproval, LocalSourceEnrollment, LocalSourceIntent,
-    MediaWorker, SourceGuidance, SourceKind, SyntheticWorkspace,
+    MAX_PERSONAL_ITEMS, MediaWorker, SourceGuidance, SourceKind, SyntheticWorkspace,
 };
 use momentia_projects as projects;
 use projects::{
@@ -22,6 +22,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// Photos and videos the selection may consider across every folder.
+const MAX_SCOPE_ITEMS: usize = 20_000;
 
 pub struct Core {
     pub catalog: Catalog,
@@ -259,8 +262,9 @@ impl Core {
         self.scope.is_some()
             && self
                 .enrollment
-                .source()
-                .is_some_and(|source| source.0 == id)
+                .sources()
+                .iter()
+                .any(|source| source.0 == id)
     }
 
     pub fn require_scan_source(&self, id: &str) -> Result<()> {
@@ -355,17 +359,23 @@ impl Core {
                 Some((entry.media_id?, (entry.revision_id?, entry.source_id)))
             }));
         }
-        if let Some(source) = self.enrollment.source() {
-            let keys = self
-                .catalog
-                .source_revision_keys(source, 513, !self.personal_local())?;
-            if keys.len() > 512 {
+        for source in self.enrollment.sources() {
+            let keys = self.catalog.source_revision_keys(
+                source,
+                MAX_PERSONAL_ITEMS + 1,
+                !self.personal_local(),
+            )?;
+            if keys.len() > MAX_PERSONAL_ITEMS as usize {
                 return Err(Fault::new("catalog_integrity_error"));
             }
             for (media, revision) in keys {
+                // The same file can only be in one folder: folders never overlap.
                 if members.insert(media, (revision, source.clone())).is_some() {
                     return Err(Fault::new("catalog_integrity_error"));
                 }
+            }
+            if members.len() > MAX_SCOPE_ITEMS {
+                return Err(Fault::new("catalog_scope_limit"));
             }
         }
         Ok(members)
@@ -373,7 +383,7 @@ impl Core {
 
     pub fn content_allowed(&self, source: Option<&SourceId>, evidence: ExactContent) -> bool {
         if self.personal_local() {
-            return self.enrollment.source().is_some_and(|registered| {
+            return self.enrollment.sources().iter().any(|registered| {
                 source.is_none_or(|source| source == registered)
                     && self
                         .catalog
@@ -402,7 +412,7 @@ impl Core {
             if !self.personal_local() {
                 sources.push(SourceId(scope.source.clone()));
             }
-            sources.extend(self.enrollment.source().cloned());
+            sources.extend(self.enrollment.sources().iter().cloned());
         }
         sources
     }
@@ -638,7 +648,29 @@ impl Core {
                     .as_ref()
                     .and(self.enrollment.source())
                     .map(|id| &id.0);
-                Ok(json!({"state":self.enrollment.state(),"source_id":source_id}))
+                let source_ids: Vec<&str> = if self.scope.is_some() {
+                    self.enrollment.sources().iter().map(|id| id.0.as_str()).collect()
+                } else {
+                    Vec::new()
+                };
+                let max_sources = if self.personal_local() {
+                    momentia_catalog::MAX_PERSONAL_SOURCES
+                } else {
+                    1
+                };
+                Ok(json!({"state":self.enrollment.state(),"source_id":source_id,
+                    "source_ids":source_ids,"max_sources":max_sources}))
+            }
+            "local_source_remove" => {
+                #[derive(Deserialize)]
+                struct Args {
+                    source_id: String,
+                }
+                let args: Args = request.decode()?;
+                self.source()?;
+                self.enrollment
+                    .detach(&mut self.catalog, &SourceId(args.source_id))?;
+                Ok(json!({"removed":true}))
             }
             "local_source_prepare" => {
                 let args: LocalPrepareArgs = request.decode()?;
@@ -746,7 +778,13 @@ impl Core {
                         .is_none_or(|after| id.as_str() > after)
                 }) {
                     let row = self.source_row_by_id(&id)?;
+                    let display_name = if self.scans_metadata_only(&id) {
+                        self.catalog.source_display_name(&row.id)?
+                    } else {
+                        None
+                    };
                     rows.push(json!({"source_id":row.id.0,"kind":source_kind_code(row.kind),
+                        "display_name":display_name,
                         "guidance":guidance_code(row.guidance),"available":row.available,
                         "observed":row.observed,"pending":row.pending,"unsupported":row.unsupported,"skipped":row.skipped}));
                 }

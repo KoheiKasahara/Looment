@@ -124,10 +124,11 @@ fn personal_limit_counts_existing_assets_and_keeps_missing_history() -> Test {
             INSERT INTO media(id) SELECT id FROM n;
             INSERT INTO revisions(id,media_id,group_id,analysis_ok) SELECT id,id,1,1 FROM media;
             UPDATE media SET current_revision=id;")?;
-        tx.execute("WITH RECURSIVE n(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM n WHERE id<513)
+        // One more current file than a personal folder may contribute.
+        tx.execute("WITH RECURSIVE n(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM n WHERE id<?2)
             INSERT INTO locations(id,source_id,media_id,relative,identity,byte_size,mtime,format,seen,pending)
             SELECT id,?1,CASE WHEN id<=500 THEN id END,CAST(printf('%d.jpg',id) AS BLOB),zeroblob(24),1,0,'jpeg',1,(id>500) FROM n",
-            [&source.0])?;
+            rusqlite::params![&source.0, i64::from(MAX_PERSONAL_ITEMS) + 1])?;
         Ok(())
     })?;
     assert!(matches!(
@@ -142,7 +143,7 @@ fn personal_limit_counts_existing_assets_and_keeps_missing_history() -> Test {
         enrollment
             .prepare_analysis(&catalog, &source)?
             .eligible_count,
-        13
+        MAX_PERSONAL_ITEMS + 1 - 500
     );
     assert_eq!(
         catalog.source_revision_keys(&source, 513, false)?.len(),

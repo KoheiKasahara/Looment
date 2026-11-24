@@ -123,7 +123,8 @@ def confirm(host, prompt, error=None):
 def locked(exe):
     host = Host(exe)
     try:
-        assert host.call("local_sources_get") == {"state": "privacy_gate_pending", "source_id": None}
+        assert host.call("local_sources_get") == {"state": "privacy_gate_pending", "source_id": None,
+                                                  "source_ids": [], "max_sources": 1}
         # Syntactically valid wire input. No network lookup is part of prepare.
         prepare(host, r"\\invalid.invalid\scope\never-open", error="source_privacy_gate_pending")
         prepare(host, r"C:\MomentiaFixture\nonexisting", error="source_privacy_gate_pending")
@@ -164,7 +165,8 @@ def exercised(exe, container, namespace):
     host = Host(exe)
     try:
         assert host.call("hello")["mode"] == "synthetic_only"
-        assert host.call("local_sources_get") == {"state": "synthetic_test", "source_id": None}
+        assert host.call("local_sources_get") == {"state": "synthetic_test", "source_id": None,
+                                                  "source_ids": [], "max_sources": 1}
         host.call("demo_create")
         before = pages(host, "sources_page")
         assert len(before) == 1

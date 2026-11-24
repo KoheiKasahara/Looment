@@ -205,9 +205,11 @@ internal sealed record CatalogRow(
 }
 
 internal sealed record SourceRow(string SourceId, string Kind, bool Available, string Guidance, ulong Observed,
-    ulong Pending, ulong? Unsupported, ulong? Skipped, bool MetadataOnly = false)
+    ulong Pending, ulong? Unsupported, ulong? Skipped, bool MetadataOnly = false, string? DisplayName = null)
 {
-    public string Label => MetadataOnly ? "登録した写真フォルダー" : Labels.Source(Kind);
+    public string Label => MetadataOnly
+        ? (string.IsNullOrWhiteSpace(DisplayName) ? "登録した写真フォルダー" : $"📁 {DisplayName}")
+        : Labels.Source(Kind);
     public string Status =>
         $"{(Available ? "利用OK" : "接続待ち")} ・ {Observed:N0} 件" +
         (Pending > 0 ? $"（読み込み待ち {Pending:N0} 件）" : Observed > 0 ? "（準備完了）" : "（未読み込み）");
@@ -217,9 +219,15 @@ internal sealed record SourceRow(string SourceId, string Kind, bool Available, s
             : "JPEG・PNG の写真を読み取れます";
 }
 
-internal sealed record LocalSourcesState(string State, string? SourceId);
+internal sealed record LocalSourcesState(string State, string? SourceId, List<string>? SourceIds = null, int MaxSources = 1)
+{
+    /// Every registered folder; older hosts only report one.
+    internal IReadOnlyList<string> All => SourceIds ?? (SourceId is null ? [] : [SourceId]);
+    internal bool CanAddMore => All.Count < Math.Max(1, MaxSources);
+}
 internal sealed record LocalSourceProposal(string ConfirmationId, string DisplayName, string Intent);
 internal sealed record LocalSourceResult(string SourceId);
+internal sealed record LocalSourceRemoved(bool Removed);
 internal sealed record LocalSourceAnalysisProposal(string ConfirmationId, string SourceId, uint EligibleCount);
 
 internal sealed record CaptureMetadata(

@@ -20,6 +20,9 @@ public partial class MainWindow
             : "写真を読み込む（解析）";
     }
 
+    // One folder may contribute this many photos and videos (host: MAX_PERSONAL_ITEMS).
+    private const uint MaxAnalysisItems = 10_000;
+
     private async void AnalyzeSource(object sender, RoutedEventArgs args)
     {
         if (!AnalyzeSourceButton.IsEnabled || _currentScreen != Screen.Sources || AnalysisSource() is not SourceRow source)
@@ -32,7 +35,7 @@ public partial class MainWindow
             LocalSourceAnalysisProposal proposal = await CallAsync<LocalSourceAnalysisProposal>(
                 "local_source_analysis_prepare", new { source.SourceId });
             if (proposal.SourceId != source.SourceId || !IsSourceUuid(proposal.ConfirmationId) ||
-                proposal.EligibleCount is < 1 or > 512)
+                proposal.EligibleCount is < 1 or > MaxAnalysisItems)
             {
                 throw new HostFault("protocol_error");
             }
