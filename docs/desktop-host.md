@@ -18,7 +18,9 @@ WPF は隣接する `momentia-desktop-host.exe` を引数なしで起動する�
 
 走査と書き出しはアプリ専用SQLiteの単一writerをバックグラウンドへ移して1件ずつ行う。処理中に `job_get` と `job_cancel` を使える。別のカタログ操作には `host_busy` を返す。走査は観測と解析の件数、書き出しはステージとエンコードの実数に基づいて進捗を返す。MP4は検証と公開が完了して成功となる。有効なワーカーとエンコーダの子プロセスは Windows Job Object で管理する。親の標準入力が閉じた場合は進行中の仕事を取り消して終了する。ジョブのスレッドが異常終了した場合、ホストは以降の要求に `host_job_failed` を返す。WPFはこれを切断として扱い、再接続で起動したホストが中断したジョブを `interrupted` にする。
 
-明示設定されたP0-BのFFmpeg/ffprobeとDLL一式を使用し、開始時にファイルのハッシュを照合する。書き出しの計画・出力先はジョブ作成時に保存する。最大120枚の確定計画から、素材ごとの版・バイト長・SHA-256・衝突区分をレンダラーに渡す。登録済み保存元とアプリ領域を出力先の除外に含める。書き出しはH.264 1080p/30fps、1枚あたり1秒のMP4。既存ファイルへの上書きを拒否する。再起動時の進行中ジョブは中断として扱い、明示的なリトライで元の固定計画と出力先を使う。既に公開したMP4はレンダラーの保存済み受領記録と実体の照合で回復する。[レンダラー](renderer.md)・[P0-B](poc-encoder.md)
+明示設定されたP0-BのFFmpeg/ffprobeとDLL一式を使用し、開始時にファイルのハッシュを照合する。書き出しの計画・出力先はジョブ作成時に保存する。最大120枚の確定計画から、素材ごとの版・バイト長・SHA-256・衝突区分をレンダラーに渡す。登録済み保存元とアプリ領域を出力先の除外に含める。書き出しはH.264 1080p/30fps、1枚あたり1秒のMP4。既存ファイルへの上書きを拒否する。
+
+`export_start` に `music_path` を付けると BGM 付きで書き出す。ホストはパスを確認し、設定済みのエンコーダが登録済みの BGM 一式であることを確かめてから、その場で音楽ファイルのバイト長・SHA-256・形式を計画に固定する。パスは計画に入れず `desktop_job_music` に保存し、リトライでは同じパスと固定値を使う。変更されたファイルは `export_music_changed`、見つからないファイルは `export_music_unavailable`（ジョブは `blocked`）、読めない形式は `export_music_unsupported` になる。P0-B のエンコーダで BGM を指定すると `encoder_soundtrack_required` を返す。`encoder_get` の `soundtrack` は BGM 一式かどうかを示す。音楽の扱いは [レンダラー](renderer.md) を参照。再起動時の進行中ジョブは中断として扱い、明示的なリトライで元の固定計画と出力先を使う。既に公開したMP4はレンダラーの保存済み受領記録と実体の照合で回復する。[レンダラー](renderer.md)・[P0-B](poc-encoder.md)
 
 保存済みのジョブは起動後も `jobs_page` で確認できる。既存データは保存済みの走査元ID、または書き出しの凍結計画のプロジェクトIDで照合する。新しいジョブでは同じ書き込みトランザクションで所有プロジェクトを記録する。別スコープのジョブは履歴、個別取得、キャンセル、再試行の対象外。受領記録と出力は従来どおり、同じ凍結計画との整合性を確認する。
 
@@ -40,6 +42,8 @@ $env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
 cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml
 py -B crates/desktop-host/tests/windows_host.py --namespace $env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE --host (Join-Path $env:CARGO_TARGET_DIR 'release/momentia-desktop-host.exe') --encoder '<検証済みのP0-B一式>'
 ```
+
+`--encoder` に P0-B を指定すると、BGM 付きの要求が `encoder_soundtrack_required` で拒否されることを確認する。登録済みの BGM 一式を指定すると、合成 WAV を BGM にした書き出し、読めない形式と存在しないファイルの拒否、AAC 48kHz・2ch の音声と全編デコード、エンコード中の取り消し後に元の音楽ファイルを消してからのリトライまでを確認する。
 
 40枠を超える候補ページの試験では、新しい試験用GUIDに加えてビルド時に `MOMENTIA_SYNTHETIC_TEST_WIDE=1` を設定し、ホストをビルドする。生成写真を50枚追加して48採用枠を作り、全候補・採用・不採用の全ページを保存済み枠と照合する。日付・イベント補正とUndo、再起動後の採用状態を同じホストで確認する。
 

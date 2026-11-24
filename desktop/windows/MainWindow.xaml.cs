@@ -342,6 +342,7 @@ public partial class MainWindow : Window
         UpdateLocalSourceControls(active);
         UpdateSourceAnalysisControls(active);
         EncoderButton.IsEnabled = active;
+        UpdateMusicControls(project);
         ExportButton.IsEnabled = project && _canExport && _encoder?.State == "verified" &&
             _view?.Plan is { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } && !(_job?.Running ?? false);
         CancelButton.IsEnabled = active && _job is { Running: true } && _job.State != "cancelling";

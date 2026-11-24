@@ -8,7 +8,9 @@ use momentia_catalog::{
 use momentia_projects as projects;
 use momentia_renderer as renderer;
 use projects::{ManifestSeed, OutputLayout};
-use renderer::{Control, Phase, ProtectedRoot, RenderPlan, Renderer, RootKind, VerifiedEncoder};
+use renderer::{
+    Control, Phase, ProtectedRoot, RenderPlan, Renderer, RootKind, Soundtrack, VerifiedEncoder,
+};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -117,14 +119,30 @@ struct JobsPage {
 struct Encoder {
     directory: Option<PathBuf>,
     verified: bool,
+    // The registered BGM suite can also decode music and encode AAC.
+    soundtrack: bool,
 }
 
 impl Encoder {
+    fn check(directory: Option<PathBuf>) -> Self {
+        let suite = directory
+            .as_deref()
+            .and_then(|path| VerifiedEncoder::open(path).ok());
+        Self {
+            directory,
+            verified: suite.is_some(),
+            soundtrack: suite
+                .as_ref()
+                .is_some_and(VerifiedEncoder::supports_soundtrack),
+        }
+    }
+
     fn state(&self) -> Value {
+        let soundtrack = self.verified && self.soundtrack;
         match (&self.directory, self.verified) {
-            (None, _) => json!({"state":"unconfigured","code":null}),
-            (Some(_), true) => json!({"state":"verified","code":null}),
-            _ => json!({"state":"unavailable","code":"encoder_unverified"}),
+            (None, _) => json!({"state":"unconfigured","code":null,"soundtrack":false}),
+            (Some(_), true) => json!({"state":"verified","code":null,"soundtrack":soundtrack}),
+            _ => json!({"state":"unavailable","code":"encoder_unverified","soundtrack":false}),
         }
     }
 }
@@ -142,12 +160,22 @@ struct ExportArg {
     #[serde(flatten)]
     project: RevisionArgs,
     output_path: PathBuf,
+    // A local music file chosen in the native dialog. Absent or null is silent.
+    #[serde(default)]
+    music_path: Option<PathBuf>,
 }
 
 enum Work {
-    Scan { source: SourceId },
+    Scan {
+        source: SourceId,
+    },
     Analyze(momentia_catalog::LocalAnalysisApproval),
-    Export { output: PathBuf, plan: RenderPlan },
+    Export {
+        output: PathBuf,
+        plan: Box<RenderPlan>,
+        // Kept out of the plan, which the renderer copies into its manifest.
+        music: Option<PathBuf>,
+    },
 }
 
 impl Work {
@@ -223,6 +251,8 @@ fn set_job_progress(job: &mut Job, signal: &Signal) {
             job.completed = match p.phase {
                 Phase::Ready => 0,
                 Phase::Stage => p.completed * FPS,
+                // Music staging finishes the staging half of the progress.
+                Phase::Soundtrack => frames.saturating_sub(1),
                 Phase::Encode => frames + p.completed,
                 _ => frames * 2,
             }
@@ -255,9 +285,7 @@ impl Host {
                 .optional()?
                 .map(PathBuf::from))
         })?;
-        let verified = directory
-            .as_ref()
-            .is_some_and(|path| VerifiedEncoder::open(path).is_ok());
+        let encoder = Encoder::check(directory);
         let protected = vec![
             ProtectedRoot {
                 path: core.workspace.live_catalog_path()?,
@@ -272,10 +300,7 @@ impl Host {
             core: Some(core),
             worker,
             protected,
-            encoder: Encoder {
-                directory,
-                verified,
-            },
+            encoder,
             active: None,
             failed: false,
         })
@@ -325,6 +350,7 @@ impl Host {
         };
         if job.code.as_deref() == Some("encoder_unverified") {
             self.encoder.verified = false;
+            self.encoder.soundtrack = false;
         }
         self.core = Some(core);
         saved.or_else(|_| save_job(self.core()?, &job))
@@ -346,9 +372,9 @@ impl Host {
                 let arg: DirectoryArg = request.decode()?;
                 self.core()?;
                 validate_native_path(&arg.directory)?;
-                let verified = VerifiedEncoder::open(&arg.directory).is_ok();
-                if !verified {
-                    return Ok(json!({"state":"unavailable","code":"encoder_unverified"}));
+                let checked = Encoder::check(Some(arg.directory.clone()));
+                if !checked.verified {
+                    return Ok(checked.state());
                 }
                 let directory = arg
                     .directory
@@ -364,10 +390,7 @@ impl Host {
                         )?;
                         Ok(())
                     })?;
-                self.encoder = Encoder {
-                    directory: Some(arg.directory),
-                    verified,
-                };
+                self.encoder = checked;
                 Ok(self.encoder.state())
             }
             "scan_start" => {
@@ -417,10 +440,21 @@ impl Host {
                 if !self.encoder.verified {
                     return Err(Fault::new("encoder_unverified"));
                 }
+                let mut plan = render_plan(seed);
+                if let Some(music) = &arg.music_path {
+                    validate_native_path(music)
+                        .map_err(|_| Fault::new("export_music_path_unsafe"))?;
+                    if !self.encoder.soundtrack {
+                        return Err(Fault::new("encoder_soundtrack_required"));
+                    }
+                    // Freeze the exact bytes now; a retry must use the same music.
+                    plan.soundtrack = Some(Soundtrack::inspect(music).map_err(render_fault)?);
+                }
                 self.queue(
                     Work::Export {
                         output: arg.output_path,
-                        plan: render_plan(seed),
+                        plan: Box::new(plan),
+                        music: arg.music_path,
                     },
                     None,
                 )
@@ -462,9 +496,12 @@ impl Host {
                     Work::Scan { source } => {
                         self.core()?.require_scan_source(&source.0)?;
                     }
-                    Work::Export { .. } => {
+                    Work::Export { plan, .. } => {
                         if !self.encoder.verified {
                             return Err(Fault::new("encoder_unverified"));
+                        }
+                        if plan.soundtrack.is_some() && !self.encoder.soundtrack {
+                            return Err(Fault::new("encoder_soundtrack_required"));
                         }
                     }
                     Work::Analyze(_) => unreachable!("image analysis needs a fresh confirmation"),
@@ -511,7 +548,7 @@ impl Host {
                 } else {
                     None
                 };
-                if let Work::Export { plan, .. } = &mut work {
+                if let Work::Export { plan, music, .. } = &mut work {
                     if previous.is_none() {
                         plan.job_id =
                             u64::try_from(id).map_err(|_| Fault::new("host_data_invalid"))?;
@@ -520,6 +557,17 @@ impl Host {
                         "UPDATE desktop_jobs SET plan=?2 WHERE id=?1",
                         params![id, serde_json::to_vec(plan)?],
                     )?;
+                    if let Some(music) = music {
+                        tx.execute(
+                            "INSERT INTO desktop_job_music(job_id,path) VALUES (?1,?2)",
+                            params![
+                                id,
+                                music
+                                    .to_str()
+                                    .ok_or_else(|| Fault::new("export_music_path_unsafe"))?
+                            ],
+                        )?;
+                    }
                 }
                 Ok(Job {
                     kind,
@@ -542,13 +590,18 @@ impl Host {
             let result = match work {
                 Work::Scan { source } => scan(&mut core, &worker, &source, &signal_worker),
                 Work::Analyze(approval) => analyze(&mut core, &worker, &approval, &signal_worker),
-                Work::Export { output, plan } => export(
+                Work::Export {
+                    output,
+                    plan,
+                    music,
+                } => export(
                     &mut core,
                     &worker,
                     encoder.as_deref(),
                     protected,
                     &output,
-                    plan,
+                    music.as_deref(),
+                    *plan,
                     &signal_worker,
                 ),
             };
@@ -563,7 +616,9 @@ impl Host {
                 Err(error) => {
                     job_worker.state = match error.code.as_str() {
                         "job_cancelled" => "cancelled",
-                        "source_unavailable" | "source_eligibility_unverified" => "blocked",
+                        "source_unavailable"
+                        | "source_eligibility_unverified"
+                        | "export_music_unavailable" => "blocked",
                         "host_job_interrupted" => "interrupted",
                         _ => "failed",
                     };
@@ -730,9 +785,26 @@ fn load_work(tx: &Transaction<'_>, key: &JobKey) -> Result<Work> {
             )?;
             let output = PathBuf::from(path);
             validate_output(&output)?;
+            let plan: RenderPlan = serde_json::from_slice(&plan)?;
+            let music = tx
+                .query_row(
+                    "SELECT path FROM desktop_job_music WHERE job_id=?1",
+                    [key.job_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .map(PathBuf::from);
+            if let Some(music) = &music {
+                validate_native_path(music)?;
+            }
+            // Music evidence without its path, or a path without evidence, is not ours.
+            if plan.soundtrack.is_some() != music.is_some() {
+                return Err(Fault::new("host_data_invalid"));
+            }
             Ok(Work::Export {
                 output,
-                plan: serde_json::from_slice(&plan)?,
+                plan: Box::new(plan),
+                music,
             })
         }
     }
@@ -861,15 +933,18 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
                 reason: asset.reason.code().into(),
             })
             .collect(),
+        soundtrack: None,
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn export(
     core: &mut Core,
     worker: &MediaWorker,
     directory: Option<&Path>,
     mut protected: Vec<ProtectedRoot>,
     output: &Path,
+    music: Option<&Path>,
     plan: RenderPlan,
     signal: &Signal,
 ) -> Result<()> {
@@ -934,9 +1009,10 @@ fn export(
     let mut lease = None;
     // The renderer can recover a published receipt before requesting any source.
     renderer
-        .render(
+        .render_with_soundtrack(
             plan,
             output,
+            music,
             &protected,
             EXPORT_TIME,
             &signal.render,
@@ -989,6 +1065,11 @@ fn render_fault(error: renderer::Error) -> Fault {
         InvalidManifest => "export_manifest_invalid",
         ManifestConflict => "export_manifest_conflict",
         InvalidVideo => "export_validation_failed",
+        SoundtrackEncoder => "encoder_soundtrack_required",
+        SoundtrackUnavailable => "export_music_unavailable",
+        SoundtrackChanged => "export_music_changed",
+        SoundtrackUnsafePath => "export_music_path_unsafe",
+        SoundtrackUnsupported => "export_music_unsupported",
         Busy => "export_busy",
         EncoderExit { .. } | Runner => "export_encoder_failed",
         Io(_) => "export_storage_error",

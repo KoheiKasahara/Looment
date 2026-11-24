@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import math
 import queue
 import sqlite3
+import struct
 import subprocess
 import tempfile
 import threading
@@ -140,6 +142,63 @@ def verify_mp4(encoder, output, slots):
           flush=True)
 
 
+def synthetic_wav(rate=44100, channels=1, seconds=1):
+    frames = rate * seconds
+    data = b"".join(struct.pack("<h", int(math.sin(i * 440 * math.tau / rate) * 8000)) * channels
+                    for i in range(frames))
+    return (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " +
+            struct.pack("<IHHIIHH", 16, 1, channels, rate, rate * channels * 2, channels * 2, 16) +
+            b"data" + struct.pack("<I", len(data)) + data)
+
+
+def verify_music_mp4(encoder, output, slots):
+    probe = subprocess.run(
+        [encoder / "ffprobe.exe", "-v", "error", "-show_streams", "-show_format",
+         "-of", "json", output], check=True, capture_output=True, timeout=40)
+    report = json.loads(probe.stdout)
+    video, audio = report["streams"]
+    assert (video["codec_name"], int(video["nb_frames"])) == ("h264", slots * 30), report
+    assert (audio["codec_name"], audio["sample_rate"], audio["channels"]) == ("aac", "48000", 2), report
+    assert abs(float(audio["duration"]) - slots) <= 0.1, report
+    assert not audio.get("tags", {}).keys() - {"language", "handler_name", "vendor_id", "encoder"}, report
+    subprocess.run([encoder / "ffmpeg.exe", "-v", "error", "-xerror", "-nostdin",
+                    "-i", output, "-map", "0:a:0", "-f", "null", "-"], check=True, timeout=70)
+    print(f"MP4 with AAC {audio['sample_rate']} Hz x{audio['channels']} for {slots} s", flush=True)
+
+
+def export_music(host, args, project, rev, slots, output_dir, suite):
+    music = output_dir / "合成 BGM" / "tone.wav"
+    music.parent.mkdir()
+    music.write_bytes(synthetic_wav())
+    output = output_dir / "合成試験 music.mp4"
+    if not suite["soundtrack"]:
+        host.call("export_start", error="encoder_soundtrack_required", project_id=project,
+                  expected_revision=rev, output_path=str(output), music_path=str(music))
+        print("P0-B suite refuses music; supply the BGM suite to render it", flush=True)
+        return
+    notes = music.with_name("notes.mp3")
+    notes.write_bytes(b"synthetic text, not audio")
+    host.call("export_start", error="export_music_unsupported", project_id=project,
+              expected_revision=rev, output_path=str(output), music_path=str(notes))
+    host.call("export_start", error="export_music_unavailable", project_id=project,
+              expected_revision=rev, output_path=str(output), music_path=str(music.with_name("missing.wav")))
+    job = host.call("export_start", project_id=project, expected_revision=rev,
+                    output_path=str(output), music_path=str(music))
+    host.wait(job)
+    verify_music_mp4(args.encoder, output, slots)
+    # Cancel after the music is decoded, then retry with the file gone.
+    cancelled_output = output_dir / "cancelled music.mp4"
+    cancelled = host.call("export_start", project_id=project, expected_revision=rev,
+                          output_path=str(cancelled_output), music_path=str(music))
+    host.cancel_during_encode(cancelled, slots * 30)
+    host.wait(cancelled, "cancelled", "job_cancelled")
+    original = music.read_bytes()
+    music.unlink()
+    host.wait(host.call("job_retry", kind="export", job_id=cancelled["job_id"]))
+    verify_music_mp4(args.encoder, cancelled_output, slots)
+    music.write_bytes(original)
+
+
 def run(args, output_dir):
     host = Host(args.host)
     try:
@@ -237,7 +296,8 @@ def run(args, output_dir):
         slots = selected["plan"]["slot_count"]
         if args.encoder:
             assert host.call("encoder_configure", directory=str(output_dir))["state"] == "unavailable"
-            assert host.call("encoder_configure", directory=str(args.encoder))["state"] == "verified"
+            suite = host.call("encoder_configure", directory=str(args.encoder))
+            assert suite["state"] == "verified"
             host.call("export_start", error="export_path_unsafe", project_id=project,
                       expected_revision=rev, output_path="\\\\server\\share\\output.mp4")
             guarded = host.call("export_start", project_id=project, expected_revision=rev,
@@ -274,6 +334,7 @@ def run(args, output_dir):
             assert recovered["job_id"] != cancelled["job_id"]
             host.wait(recovered)
             assert cancelled_output.is_file()
+            export_music(host, args, project, rev, slots, output_dir, suite)
         assert before == photo_stats(source)
 
         # Same NTFS object and length, changed bytes, with its original last-write time.

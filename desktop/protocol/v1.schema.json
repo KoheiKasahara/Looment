@@ -192,7 +192,8 @@
         "properties": {
           "project_id": {"type":"integer","minimum":1},
           "expected_revision": {"type":"integer","minimum":1},
-          "output_path": {"type":"string","minLength":1,"maxLength":32767}
+          "output_path": {"type":"string","minLength":1,"maxLength":32767},
+          "music_path": {"anyOf":[{"type":"string","minLength":1,"maxLength":32767},{"type":"null"}]}
         },
         "required": ["project_id","expected_revision","output_path"],
         "additionalProperties": false
@@ -824,9 +825,10 @@
       "type": "object",
       "properties": {
         "state": {"enum":["unconfigured","verified","unavailable"]},
-        "code": {"anyOf":[{"$ref":"#/$defs/ErrorCode"},{"type":"null"}]}
+        "code": {"anyOf":[{"$ref":"#/$defs/ErrorCode"},{"type":"null"}]},
+        "soundtrack": {"type":"boolean"}
       },
-      "required": ["state","code"],
+      "required": ["state","code","soundtrack"],
       "additionalProperties": false
     },
     "JobPage": {

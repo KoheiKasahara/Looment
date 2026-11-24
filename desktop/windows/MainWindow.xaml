@@ -383,6 +383,13 @@
                                 <TextBlock Text="MP4 書き出し" Style="{StaticResource Section}"/>
                                 <TextBlock x:Name="EncoderText" Text="エンコーダ未確認" Style="{StaticResource Body}" Margin="0,0,0,8"/>
                                 <Button x:Name="EncoderButton" Content="エンコーダを設定" Click="ConfigureEncoder" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="MusicText" Text="BGM なし（無音）" Style="{StaticResource Body}" Margin="0,10,0,6"
+                                           AutomationProperties.Name="BGM"/>
+                                <WrapPanel Margin="0,0,0,6">
+                                    <Button x:Name="MusicButton" Content="BGM を選ぶ" Click="ChooseMusic" Margin="0,0,6,0"/>
+                                    <Button x:Name="ClearMusicButton" Content="BGM を外す" Click="ClearMusic"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="MusicExplanation" Style="{StaticResource Body}" Margin="0,0,0,6"/>
                                 <TextBlock x:Name="ExportExplanation" Text="順序と要確認項目を確かめ、出力先を選んでください。"
                                            Style="{StaticResource Body}" Margin="0,10,0,6"/>
                                 <TextBlock Text="同期フォルダーを選ぶと、保存後に同期サービスが MP4 を転送する場合があります。"

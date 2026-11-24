@@ -20,8 +20,11 @@ public partial class MainWindow
     private JobInfo? _job;
     private EncoderInfo? _encoder;
     private (long JobId, string Location)? _chosenExport;
+    // A local file chosen in the native dialog. The host hashes it at export_start.
+    private string? _music;
     internal string? EncoderDialogDirectory { private get; init; }
     internal string? ExportDialogDirectory { private get; init; }
+    internal string? MusicDialogDirectory { private get; init; }
 
     private async Task LoadSourcesAsync(string? after, string? preferSource = null)
     {
@@ -99,10 +102,56 @@ public partial class MainWindow
             "unavailable" => "エンコーダを利用できません",
             _ => throw new HostFault("protocol_error")
         };
+        if (_encoder is { State: "verified", Soundtrack: true })
+        {
+            EncoderText.Text += "（BGM 対応）";
+        }
         if (_encoder.Code is not null)
         {
             EncoderText.Text += $"　{Labels.Error(_encoder.Code)}";
         }
+    }
+
+    private async void ChooseMusic(object sender, RoutedEventArgs args)
+    {
+        OpenFileDialog dialog = new()
+        {
+            Title = "動画に付ける音楽ファイルを選択",
+            InitialDirectory = MusicDialogDirectory ?? "",
+            Filter = "音楽ファイル (*.mp3;*.m4a;*.flac;*.wav)|*.mp3;*.m4a;*.flac;*.wav",
+            Multiselect = false,
+            CheckFileExists = true,
+            ValidateNames = true,
+            RestoreDirectory = true,
+            DereferenceLinks = false
+        };
+        await RunAsync(() =>
+        {
+            if (RunNativeDialog(() => dialog.ShowDialog(this)) == true)
+            {
+                _music = dialog.FileName;
+                ShowStatus($"BGM に {Path.GetFileName(_music)} を選びました。書き出し時に読み込みます。");
+            }
+            return Task.CompletedTask;
+        });
+    }
+
+    private void ClearMusic(object sender, RoutedEventArgs args)
+    {
+        _music = null;
+        UpdateControls();
+    }
+
+    private void UpdateMusicControls(bool project)
+    {
+        bool soundtrack = _encoder is { State: "verified", Soundtrack: true };
+        bool idle = !(_job?.Running ?? false);
+        MusicText.Text = _music is null ? "BGM なし（無音）" : $"BGM: {Path.GetFileName(_music)}";
+        MusicButton.IsEnabled = project && soundtrack && idle;
+        ClearMusicButton.IsEnabled = project && _music is not null && idle;
+        MusicExplanation.Text = soundtrack
+            ? "MP3・M4A・FLAC・WAV を選べます。曲は動画の長さで切り、最後の2秒をフェードアウトします。曲が短い場合、残りは無音です。"
+            : "BGM を付けるには、BGM 対応の FFmpeg 一式をエンコーダに設定してください。";
     }
 
     private async void ConfigureEncoder(object sender, RoutedEventArgs args)
@@ -151,7 +200,8 @@ public partial class MainWindow
             }
             JobInfo job = await CallAsync<JobInfo>("export_start", new
             {
-                project_id = plan.Project, expected_revision = plan.Revision, output_path = destination
+                project_id = plan.Project, expected_revision = plan.Revision, output_path = destination,
+                music_path = _music
             });
             _chosenExport = (job.JobId, destination);
             SetJob(job, "export");
@@ -188,7 +238,8 @@ public partial class MainWindow
         string sync = knownOneDrive
             ? "OneDrive の設定先に含まれます。保存後に OneDrive が MP4 を転送する場合があります。"
             : "この保存先の同期設定は確認できません。同期フォルダーに保存すると、同期サービスが MP4 を転送する場合があります。";
-        string summary = $"{destination}\n\n{OutputVolumeSpace(destination)}\n{sync}";
+        string music = _music is null ? "BGM なし（無音）" : $"BGM: {Path.GetFileName(_music)}";
+        string summary = $"{destination}\n{music}\n\n{OutputVolumeSpace(destination)}\n{sync}";
         return RunNativeDialog(() => MessageBox.Show(this, summary, "書き出し先の確認", MessageBoxButton.OKCancel,
             MessageBoxImage.Information, MessageBoxResult.Cancel)) == MessageBoxResult.OK ? destination : null;
     }
