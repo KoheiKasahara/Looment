@@ -122,7 +122,11 @@ internal static class Labels
         "encoder_unavailable" or "encoder_unconfigured" or "encoder_unverified" =>
             "動画作成ツール（FFmpeg）が未設定です。「フォルダー指定」から指定してください。",
         "export_storage_error" => "保存先の空き容量と書き込み権限を確認してください。",
-        "unsupported_format" => "現在は JPEG・PNG の写真のみ対応しています。",
+        "unsupported_format" => "この形式には対応していません（対応：JPEG・PNG・HEIC の写真と、MP4・MOV の動画）。",
+        "codec_unavailable" =>
+            "この写真（HEIC）を開くには、Microsoft Store の「HEIF 画像拡張機能」と「HEVC ビデオ拡張機能」を Windows に入れてから、もう一度「写真を読み込む」を押してください。",
+        "catalog_scope_limit" => "写真と動画の合計が多すぎます（上限 20,000 件）。使わないフォルダーを外すか、フォルダーを分けてください。",
+        "preview_unavailable" => "この写真はプレビューできませんでした。フォルダーが接続されているか確認してください。",
         "thumbnail_invalid" => "サムネイル画像を表示できませんでした。",
         "request_too_large" => "一度の変更が多すぎます。少しずつ分けて操作してください。",
         "host_job_failed" => "処理中にエラーが起きました。「接続をやり直す」後に再試行してください。",

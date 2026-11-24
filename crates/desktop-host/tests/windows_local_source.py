@@ -55,7 +55,7 @@ def seed(container, grant_path):
         with path.open("xb") as output:
             output.write(PNG)
         files.append(path)
-    for name in ("未対応.heic", "未対応.mov"):
+    for name in ("未対応.webp", "未対応.avif"):
         path = nested / name
         with path.open("xb") as output:
             output.write(b"\x00\x00\x00\x18ftyp" + name[-4:].encode("ascii"))
@@ -141,7 +141,7 @@ def checked_db(namespace, source_id):
             / "catalog" / "momentia-catalog.sqlite")
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     try:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
         assert db.execute("SELECT source_id FROM metadata_only_sources").fetchone()[0] == source_id
         for table in ("revisions", "content_groups", "features", "cache"):
             assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,), table

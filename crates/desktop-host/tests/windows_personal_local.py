@@ -59,7 +59,7 @@ def run(args):
         host.wait(host.call("scan_start", source_id=source))
         assert len(rows(host, source)) == 5 and digests(args.namespace) == []
         analysis(host, source)
-        unsupported = tuple(identity(root / "未対応.heic"))
+        unsupported = tuple(identity(root / "未対応.webp"))
         expected_digests = [file_hash for key, (file_hash, _) in before.items() if key != unsupported]
         assert sorted(digests(args.namespace)) == sorted(expected_digests)
         png_row = next(row for row in rows(host, source) if row["format"] == "png")

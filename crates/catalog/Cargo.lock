@@ -288,6 +288,7 @@ dependencies = [
  "kamadak-exif",
  "moxcms",
  "sha2",
+ "windows-sys",
 ]
 
 [[package]]

@@ -788,7 +788,11 @@ fn fit_modes_letterbox_fill_and_blur_wide_photos() {
     use momentia_image_poc::{Fit, fit_rgb};
     // Left half red, right half blue, 200x100.
     let wide = RgbImage::from_fn(200, 100, |x, _| {
-        if x < 100 { Rgb([200, 0, 0]) } else { Rgb([0, 0, 200]) }
+        if x < 100 {
+            Rgb([200, 0, 0])
+        } else {
+            Rgb([0, 0, 200])
+        }
     });
 
     let boxed = fit_rgb(&wide, (100, 100), Fit::Letterbox);
@@ -803,12 +807,23 @@ fn fit_modes_letterbox_fill_and_blur_wide_photos() {
 
     let blurred = fit_rgb(&wide, (100, 100), Fit::BlurredBackground);
     let bar = blurred.get_pixel(10, 5).0;
-    assert!(bar[0] > 20 && bar[0] < 200, "background is a darkened copy: {bar:?}");
-    assert_eq!(blurred.get_pixel(10, 50).0, [200, 0, 0], "photo stays sharp in front");
+    assert!(
+        bar[0] > 20 && bar[0] < 200,
+        "background is a darkened copy: {bar:?}"
+    );
+    assert_eq!(
+        blurred.get_pixel(10, 50).0,
+        [200, 0, 0],
+        "photo stays sharp in front"
+    );
 
     // A photo with the frame's own shape is unchanged by every fit.
     let square = RgbImage::from_pixel(64, 64, Rgb([10, 120, 30]));
     for fit in [Fit::Letterbox, Fit::Fill, Fit::BlurredBackground] {
-        assert!(fit_rgb(&square, (32, 32), fit).pixels().all(|p| p.0 == [10, 120, 30]));
+        assert!(
+            fit_rgb(&square, (32, 32), fit)
+                .pixels()
+                .all(|p| p.0 == [10, 120, 30])
+        );
     }
 }

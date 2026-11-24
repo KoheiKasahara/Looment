@@ -51,7 +51,7 @@ def seed(container, grant):
     files = {"記念日/色.png": png("2025:05:15 12:00:00"),
              "photo-a.jpg": dusk, "photo-copy.jpg": dusk,
              "記念日/写真b.jpg": jpg("2025:06:20 18:30:00"),
-             "未対応.heic":b"\0\0\0\x18ftypheic\0\0\0\0mif1heic"}
+             "未対応.webp":b"RIFF\x0c\0\0\0WEBPVP8 "}
     permits = []
     for relative, data in files.items():
         path = root / relative
@@ -151,7 +151,7 @@ def run(args, output_dir):
         assert database_counts(args.namespace) == (4,3,4), database_counts(args.namespace)
         ready = rows(host,source)
         assert sum(row["status"]=="ready" for row in ready)==4
-        assert any(row["format"]=="heic" and row["status"]=="unsupported" for row in ready)
+        assert any(row["format"]=="other" and row["status"]=="unsupported" for row in ready)
         png_entry = next(row for row in ready if row["format"] == "png")
         key = asset(png_entry)
         thumb = host.call("thumbnail",asset=key)

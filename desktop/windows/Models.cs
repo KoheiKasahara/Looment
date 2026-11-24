@@ -216,7 +216,7 @@ internal sealed record SourceRow(string SourceId, string Kind, bool Available, s
     public string Counts =>
         (Unsupported is > 0 || Skipped is > 0)
             ? $"非対応 {Labels.Count(Unsupported)} ・ 対象外 {Labels.Count(Skipped)}"
-            : "JPEG・PNG の写真を読み取れます";
+            : "写真（JPEG・PNG・HEIC）と動画（MP4・MOV）を読み取れます";
 }
 
 internal sealed record LocalSourcesState(string State, string? SourceId, List<string>? SourceIds = null, int MaxSources = 1)

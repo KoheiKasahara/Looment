@@ -1,10 +1,13 @@
 //! Local JPEG/PNG analysis with a shared admission budget. All source access is read-only.
 
 mod header;
+mod heif;
 mod inventory;
 mod metadata;
 mod normalize;
 mod source;
+#[cfg(windows)]
+mod wic;
 
 use std::fmt;
 use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
@@ -19,7 +22,9 @@ use sha2::{Digest, Sha256};
 
 pub use inventory::{ExtensionCounts, count_extensions};
 pub use metadata::{CaptureTime, ExifSource, ExifStatus, OffsetStatus};
-pub use normalize::{Fit, HASH_VERSION, NORMALIZATION_VERSION, RENDER_NORMALIZATION_VERSION, fit_rgb};
+pub use normalize::{
+    Fit, HASH_VERSION, NORMALIZATION_VERSION, RENDER_NORMALIZATION_VERSION, fit_rgb,
+};
 pub use source::write_new_thumbnail;
 
 pub const MIB: u64 = 1024 * 1024;
@@ -44,6 +49,8 @@ pub enum Skip {
     DecoderPanic,
     ThumbnailFailed,
     InventoryFailed,
+    /// Windows lacks the codec (for HEIC: the HEIF/HEVC extensions).
+    CodecUnavailable,
 }
 
 impl fmt::Display for Skip {
@@ -64,6 +71,7 @@ impl fmt::Display for Skip {
             Self::DecoderPanic => "decoder_panic",
             Self::ThumbnailFailed => "thumbnail_failed",
             Self::InventoryFailed => "inventory_failed",
+            Self::CodecUnavailable => "codec_unavailable",
         })
     }
 }
@@ -72,6 +80,7 @@ impl fmt::Display for Skip {
 pub enum Format {
     Jpeg,
     Png,
+    Heic,
 }
 
 impl Format {
@@ -79,6 +88,7 @@ impl Format {
         match self {
             Self::Jpeg => "jpeg",
             Self::Png => "png",
+            Self::Heic => "heic",
         }
     }
 }
@@ -178,6 +188,8 @@ fn estimate_bytes(size: u64, header: &Header) -> u64 {
         Format::Jpeg => 2 * size + 4 * pixels + header.jpeg_coefficients,
         // 4/pixel for output and up to 4/pixel in the PNG decoder's own allocation allowance.
         Format::Png => size + 8 * pixels,
+        // The OS decoder's own buffers, the RGB copy and the colour transform.
+        Format::Heic => 2 * size + 10 * pixels,
     };
     variable + 16 * MIB
 }
@@ -339,8 +351,9 @@ fn decode_file<'a>(
         return Err(Skip::SourceChanged);
     }
     let decoded = catch_unwind(AssertUnwindSafe(|| {
-        let metadata = metadata::read(&snapshot, &owned_header, modified)?;
+        let mut metadata = metadata::read(&snapshot, &owned_header, modified)?;
         let pixels = decode(&snapshot[..primary_end], &owned_header)?;
+        metadata.orientation = heif_orientation(&owned_header, &pixels, metadata.orientation);
         Ok::<_, Skip>((pixels, metadata))
     }))
     .map_err(|_| Skip::DecoderPanic)??;
@@ -355,6 +368,10 @@ fn decode_file<'a>(
 }
 
 fn validate_container(snapshot: &[u8], header: &Header) -> Result<usize, Skip> {
+    if header.heif.is_some() {
+        // The box structure was checked by the header probe.
+        return Ok(snapshot.len());
+    }
     if let Some(entropy) = header.jpeg_entropy {
         // MPF files may append auxiliary images after the primary JPEG.
         // Decode only the primary stream, but keep the full file for hashing.
@@ -411,14 +428,77 @@ fn decode(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Skip> {
             let decoder = PngDecoder::with_limits(cursor, limits).map_err(|_| Skip::Malformed)?;
             decode_checked(decoder, header)
         }
+        Format::Heic => decode_heif(snapshot, header),
+    }
+}
+
+/// Decode HEIC with the operating system and bring it to sRGB. Windows hands
+/// back the stored (unrotated) image; if a decoder ever returns it already
+/// rotated, the swapped size shows that and the rotation is not applied twice.
+fn decode_heif(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Skip> {
+    let info = header.heif.as_ref().ok_or(Skip::Malformed)?;
+    let (width, height, rgb) = os_decode_heif(snapshot)?;
+    if (width, height) != (info.width, info.height) && (height, width) != (info.width, info.height)
+    {
+        return Err(Skip::Malformed);
+    }
+    let mut pixels = DynamicImage::ImageRgb8(
+        image::RgbImage::from_raw(width, height, rgb).ok_or(Skip::Malformed)?,
+    );
+    match &info.color {
+        heif::HeifColor::Unspecified | heif::HeifColor::Primaries(1 | 2) => {}
+        heif::HeifColor::Primaries(12) => {
+            normalize_profile(&mut pixels, &moxcms::ColorProfile::new_display_p3())?
+        }
+        heif::HeifColor::Primaries(9) => {
+            normalize_profile(&mut pixels, &moxcms::ColorProfile::new_bt2020())?
+        }
+        heif::HeifColor::Primaries(_) => return Err(Skip::UnsupportedColor),
+        heif::HeifColor::Icc(range) => {
+            let profile = snapshot.get(range.clone()).ok_or(Skip::Malformed)?;
+            normalize_jpeg_color(&mut pixels, profile)?;
+        }
+    }
+    Ok(pixels)
+}
+
+#[cfg(windows)]
+fn os_decode_heif(snapshot: &[u8]) -> Result<(u32, u32, Vec<u8>), Skip> {
+    wic::decode_rgb(snapshot)
+}
+
+/// Only Windows provides a HEIC decoder to this crate.
+#[cfg(not(windows))]
+fn os_decode_heif(_snapshot: &[u8]) -> Result<(u32, u32, Vec<u8>), Skip> {
+    Err(Skip::CodecUnavailable)
+}
+
+/// The orientation to apply after decoding (see `decode_heif`).
+fn heif_orientation(header: &Header, pixels: &DynamicImage, metadata_orientation: u8) -> u8 {
+    match &header.heif {
+        Some(info)
+            if info.width != info.height
+                && (pixels.width(), pixels.height()) == (info.height, info.width) =>
+        {
+            1
+        }
+        _ => metadata_orientation,
     }
 }
 
 fn normalize_jpeg_color(pixels: &mut DynamicImage, profile: &[u8]) -> Result<(), Skip> {
+    let profile =
+        moxcms::ColorProfile::new_from_slice(profile).map_err(|_| Skip::UnsupportedColor)?;
+    normalize_profile(pixels, &profile)
+}
+
+fn normalize_profile(
+    pixels: &mut DynamicImage,
+    profile: &moxcms::ColorProfile,
+) -> Result<(), Skip> {
     use moxcms::{ColorProfile, Layout, TransformOptions};
 
     let rgb = pixels.as_mut_rgb8().ok_or(Skip::UnsupportedColor)?;
-    let profile = ColorProfile::new_from_slice(profile).map_err(|_| Skip::UnsupportedColor)?;
     let transform = profile
         .create_transform_8bit(
             Layout::Rgb,
@@ -450,6 +530,27 @@ fn decode_checked(decoder: impl ImageDecoder, header: &Header) -> Result<Dynamic
 mod tests {
     use super::*;
     use std::sync::Barrier;
+
+    #[test]
+    fn heic_header_and_exif_are_read_before_any_decode() {
+        // A big-endian TIFF with one IFD entry: DateTimeOriginal is not
+        // needed here; an empty IFD is a valid Exif block.
+        let tiff = b"MM\0*\0\0\0\x08\0\0\0\0\0\0";
+        let file = heif::tests::synthetic(tiff, 3);
+        let header = header::probe(&mut Cursor::new(&file), file.len() as u64).unwrap();
+        assert_eq!(header.format, Format::Heic);
+        assert_eq!((header.width, header.height), (4032, 3024));
+        assert_eq!(header.color, Color::TaggedSrgb);
+        let metadata = metadata::read(&file, &header, None).unwrap();
+        assert_eq!(metadata.exif, metadata::ExifStatus::Valid);
+        // irot 3 (270 degrees anticlockwise) is displayed like Exif 6.
+        assert_eq!(metadata.orientation, 6);
+        #[cfg(not(windows))]
+        assert_eq!(
+            decode_heif(&file, &header).err(),
+            Some(Skip::CodecUnavailable)
+        );
+    }
 
     #[test]
     fn aggregate_reservation_is_atomic_and_recoverable() {

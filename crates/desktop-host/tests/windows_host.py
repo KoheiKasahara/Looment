@@ -226,7 +226,7 @@ def run(args, output_dir):
         status = host.call("sources_page", after=None, limit=1)["items"][0]
         assert (status["observed"], status["pending"], status["unsupported"], status["skipped"]) == (11, 0, 2, 1), status
         entries = all_pages(host, "source_entries_page", source_id=source_id)
-        assert {r["format"] for r in entries if r["status"] == "unsupported"} == {"heic", "video"}
+        assert {r["format"] for r in entries if r["status"] == "unsupported"} == {"other"}
         assert any(r["status"] == "skipped" and r["reason"] for r in entries)
         assert any(r["capture"]["provenance"] == "file_mtime" for r in entries)
         assert any(r["capture"]["provenance"] == "original_exif" for r in entries)

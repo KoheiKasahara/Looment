@@ -67,13 +67,11 @@ pub fn create(workspace: &SyntheticWorkspace, directory: &str) -> Result<Vec<Syn
     fixtures.extend([
         ("unknown-date.png", png),
         ("damaged.jpg", b"\xff\xd8\xff\xe0\x00\x00".to_vec()),
+        // Formats Momentia does not read (HEIC and MP4/MOV now are).
+        ("unsupported.webp", b"RIFF\x0c\0\0\0WEBPVP8 ".to_vec()),
         (
-            "unsupported.heic",
-            b"\0\0\0\x18ftypheic\0\0\0\0mif1heic".to_vec(),
-        ),
-        (
-            "unsupported.mov",
-            b"\0\0\0\x14ftypqt  \0\0\0\0qt  ".to_vec(),
+            "unsupported.avif",
+            b"\0\0\0\x14ftypavif\0\0\0\0avif".to_vec(),
         ),
     ]);
     let mut files = fixtures

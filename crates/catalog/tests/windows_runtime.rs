@@ -422,7 +422,8 @@ fn catalog_v1_open_and_restore_preserve_metadata_and_job_identity() -> Test {
     let ticket = scan(&mut catalog, &worker, &id, false)?.id;
     let retained = catalog.source_entries_page(&id, None, 10)?;
     catalog.project_transaction::<_, rusqlite::Error>(|tx| {
-        tx.execute_batch("DROP INDEX location_media_page; DROP TABLE metadata_only_sources; PRAGMA user_version=1;")
+        tx.execute_batch("DROP INDEX location_media_page; DROP TABLE metadata_only_sources;
+            DROP TABLE detached_sources; PRAGMA user_version=1;")
     })?;
     let old_backup = catalog.backup()?;
     drop(catalog);
@@ -435,7 +436,7 @@ fn catalog_v1_open_and_restore_preserve_metadata_and_job_identity() -> Test {
     let version = catalog.project_transaction::<_, rusqlite::Error>(|tx| {
         tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
     })?;
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     Ok(())
 }
 
@@ -476,11 +477,12 @@ fn unsupported_and_skipped_media_are_paged_without_repeated_decode() -> Test {
         folder.join("truncated.JPG"),
         [0xff, 0xd8, 0xff, 0xe1, 0, 16, b'E'],
     )?;
-    let heic = folder.join("phone.HEIC");
-    let video = folder.join("clip.MOV");
+    // HEIC and MP4/MOV are read now; WebP and AVIF stay unsupported.
+    let heic = folder.join("phone.WEBP");
+    let video = folder.join("clip.avif");
     let oversized = folder.join("over-limit.jpeg");
-    fs::write(&heic, b"\0\0\0\x18ftypheic\0\0\0\0heicmif1")?;
-    fs::write(&video, b"\0\0\0\x18ftypqt  \0\0\0\0qt  isom")?;
+    fs::write(&heic, b"RIFF\x0c\0\0\0WEBPVP8 ")?;
+    fs::write(&video, b"\0\0\0\x18ftypavif\0\0\0\0avifmif1")?;
     fs::File::create(&oversized)?.set_len(100 * 1024 * 1024 + 1)?;
     // Attribute-only discovery still works. Any attempt to open these three
     // files for data reading would fail, so success proves the no-read route.
@@ -511,8 +513,12 @@ fn unsupported_and_skipped_media_are_paged_without_repeated_decode() -> Test {
         catalog.source_entries_page(&source, Some(first_page.last().unwrap().location_id), 20)?;
     assert_eq!((first_page.len(), next_page.len()), (2, 3));
     let rows: Vec<_> = first_page.into_iter().chain(next_page).collect();
-    for format in [MediaFormat::Heic, MediaFormat::Video] {
-        let row = rows.iter().find(|row| row.format == format).unwrap();
+    let unsupported: Vec<_> = rows
+        .iter()
+        .filter(|row| row.format == MediaFormat::Other)
+        .collect();
+    assert_eq!(unsupported.len(), 2);
+    for row in unsupported {
         assert_eq!(
             (row.status, row.reason, row.media_id, row.revision_id),
             (

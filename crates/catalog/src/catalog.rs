@@ -15,7 +15,7 @@ use std::time::Duration;
 const APPLICATION_ID: i64 = 1_297_040_201;
 const VERSION: i64 = 4;
 /// Formats the media worker analyzes (SQL list).
-const ANALYZED_FORMATS: &str = "'jpeg','png'";
+const ANALYZED_FORMATS: &str = "'jpeg','png','heic'";
 /// Personal folders the user can register at once.
 pub const MAX_PERSONAL_SOURCES: usize = 8;
 /// Photos and videos one personal folder may contribute to analysis.
@@ -1757,16 +1757,35 @@ fn schema(db: &Connection) -> Result<(i64, i64)> {
 
 fn migrate_catalog(db: &mut Connection) -> Result<()> {
     let (app_id, version) = schema(db)?;
-    if app_id == APPLICATION_ID && version < VERSION {
+    if app_id == APPLICATION_ID && version < 3 {
         let tx = db.transaction()?;
         if version == 1 {
             tx.execute_batch(include_str!("catalog_v2.sql"))?;
         }
-        if version <= 2 {
-            tx.execute_batch(include_str!("catalog_v3.sql"))?;
-        }
-        tx.execute_batch(include_str!("catalog_v4.sql"))?;
+        tx.execute_batch(include_str!("catalog_v3.sql"))?;
         tx.commit()?;
+    }
+    let (app_id, version) = schema(db)?;
+    if app_id == APPLICATION_ID && version < 4 {
+        // Rebuilding referenced tables needs foreign keys off; it is only a
+        // no-op inside a transaction, so switch it around the transaction.
+        db.execute_batch("PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;")?;
+        let migrated = (|| -> Result<()> {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("catalog_v4.sql"))?;
+            let broken: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+                [],
+                |row| row.get(0),
+            )?;
+            if broken {
+                return Err(CatalogError::Corrupt);
+            }
+            tx.commit()?;
+            Ok(())
+        })();
+        db.execute_batch("PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON;")?;
+        migrated?;
     }
     Ok(())
 }

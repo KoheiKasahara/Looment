@@ -659,6 +659,7 @@ fn analyze_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
     let format = Some(match analysis.format {
         Format::Jpeg => MediaFormat::Jpeg,
         Format::Png => MediaFormat::Png,
+        Format::Heic => MediaFormat::Heic,
     });
     let thumbnail_bytes = analysis.thumbnail_png().len() as u64;
     let selection = match Features::from_analysis(&analysis, false) {
@@ -761,6 +762,7 @@ fn skip_reason(reason: Skip) -> MediaIssue {
         Skip::DecoderPanic => MediaIssue::DecoderPanic,
         Skip::ThumbnailFailed => MediaIssue::ThumbnailFailed,
         Skip::InventoryFailed => MediaIssue::InventoryFailed,
+        Skip::CodecUnavailable => MediaIssue::CodecUnavailable,
     }
 }
 

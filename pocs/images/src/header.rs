@@ -19,6 +19,8 @@ pub(crate) struct Header {
     pub jpeg_coefficients: u64,
     pub jpeg_icc: bool,
     pub jpeg_mpf: bool,
+    /// Container details of a HEIF (HEIC) image.
+    pub heif: Option<crate::heif::HeifInfo>,
 }
 
 pub(crate) fn probe(input: &mut (impl Read + Seek), size: u64) -> Result<Header, Skip> {
@@ -29,9 +31,57 @@ pub(crate) fn probe(input: &mut (impl Read + Seek), size: u64) -> Result<Header,
     } else if magic.starts_with(b"\xff\xd8") {
         seek(input, 2)?;
         jpeg(input, size)
+    } else if &magic[4..8] == b"ftyp" {
+        heif(input, size)
     } else {
         Err(Skip::UnsupportedFormat)
     }
+}
+
+/// HEIF keeps its metadata in boxes that may follow the image data, so the
+/// whole (size-limited) file is read once here.
+fn heif(input: &mut (impl Read + Seek), size: u64) -> Result<Header, Skip> {
+    seek(input, 0)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(size as usize)
+        .map_err(|_| Skip::WorkerBudget)?;
+    bytes.resize(size as usize, 0);
+    input.read_exact(&mut bytes).map_err(|error| {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            Skip::Malformed
+        } else {
+            Skip::ReadFailed
+        }
+    })?;
+    if !crate::heif::sniff(&bytes) {
+        return Err(Skip::UnsupportedFormat);
+    }
+    let info = crate::heif::parse(&bytes)?;
+    dimensions(info.width, info.height)?;
+    if info
+        .exif
+        .as_ref()
+        .is_some_and(|range| range.len() as u64 > MAX_EXIF)
+    {
+        return Err(Skip::MetadataLimit);
+    }
+    Ok(Header {
+        format: Format::Heic,
+        width: info.width,
+        height: info.height,
+        color: if info.color == crate::heif::HeifColor::Unspecified {
+            Color::AssumedSrgb
+        } else {
+            Color::TaggedSrgb
+        },
+        exif: info.exif.clone(),
+        jpeg_entropy: None,
+        jpeg_coefficients: 0,
+        jpeg_icc: false,
+        jpeg_mpf: false,
+        heif: Some(info),
+    })
 }
 
 fn dimensions(width: u32, height: u32) -> Result<(), Skip> {
@@ -150,6 +200,7 @@ fn png(input: &mut (impl Read + Seek), size: u64) -> Result<Header, Skip> {
                     jpeg_entropy: None,
                     jpeg_coefficients: 0,
                     jpeg_icc: false,
+                    heif: None,
                     jpeg_mpf: false,
                 });
             }
@@ -296,6 +347,7 @@ fn jpeg(input: &mut (impl Read + Seek), size: u64) -> Result<Header, Skip> {
                     },
                     jpeg_icc: icc,
                     jpeg_mpf: mpf,
+                    heif: None,
                 });
             }
             _ => {}

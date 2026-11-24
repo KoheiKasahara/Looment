@@ -117,7 +117,8 @@ fn area_sample(
     let (source_width, source_height) = source.dimensions();
     for output_y in 0..out_height {
         let y0 = crop.y + u64::from(output_y) * crop.height / u64::from(out_height);
-        let y1 = (crop.y + u64::from(output_y + 1) * crop.height / u64::from(out_height)).max(y0 + 1);
+        let y1 =
+            (crop.y + u64::from(output_y + 1) * crop.height / u64::from(out_height)).max(y0 + 1);
         for output_x in 0..out_width {
             let x0 = crop.x + u64::from(output_x) * crop.width / u64::from(out_width);
             let x1 =
@@ -149,8 +150,12 @@ fn area_sample(
 }
 
 /// The largest size with the source's aspect ratio that fits in the frame.
-fn contained((width, height): (u32, u32), (oriented_width, oriented_height): (u32, u32)) -> (u32, u32) {
-    if u64::from(width) * u64::from(oriented_height) <= u64::from(height) * u64::from(oriented_width)
+fn contained(
+    (width, height): (u32, u32),
+    (oriented_width, oriented_height): (u32, u32),
+) -> (u32, u32) {
+    if u64::from(width) * u64::from(oriented_height)
+        <= u64::from(height) * u64::from(oriented_width)
     {
         (
             width,
