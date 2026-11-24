@@ -35,8 +35,24 @@ public partial class MainWindow : Window
         _host = testHost;
         _chooseExportDestination = chooseExportDestination ?? ChooseExportDestination;
         InitializeComponent();
+        FitToWorkArea();
         _jobTimer.Tick += OnJobTimer;
         UpdateControls();
+    }
+
+    // The design size is taller than a 1920x1080 screen at 150% after the taskbar.
+    // Start within the work area; the content scrolls below its minimum layout.
+    private void FitToWorkArea()
+    {
+        Rect area = SystemParameters.WorkArea;
+        if (area.Width <= 0 || area.Height <= 0)
+        {
+            return;
+        }
+        MinWidth = Math.Min(MinWidth, area.Width);
+        MinHeight = Math.Min(MinHeight, area.Height);
+        Width = Math.Min(Width, area.Width);
+        Height = Math.Min(Height, area.Height);
     }
 
     internal async Task CloseHostAsync()
@@ -142,7 +158,7 @@ public partial class MainWindow : Window
             {
                 await ReloadAfterConflictAsync(_view.Project.Project);
             }
-            if (fault.Code is "host_missing" or "host_disconnected" or "host_timeout" or "protocol_error")
+            if (IsConnectionFault(fault.Code))
             {
                 await DisconnectAsync();
             }
@@ -163,6 +179,9 @@ public partial class MainWindow : Window
         }
     }
 
+    private static bool IsConnectionFault(string code) =>
+        code is "host_missing" or "host_disconnected" or "host_timeout" or "protocol_error" or "host_job_failed";
+
     private async Task ReloadAfterConflictAsync(long id)
     {
         try
@@ -177,6 +196,19 @@ public partial class MainWindow : Window
         {
             ShowStatus("更新された版を取得できません。プロジェクトを開き直してください。", warning: true);
         }
+    }
+
+    // Last resort for an exception outside RunAsync. Keeps the window open with a
+    // generic message; details are not shown or written anywhere.
+    internal bool ReportUnexpected()
+    {
+        if (_closing)
+        {
+            return false;
+        }
+        ShowStatus("予期しない問題が発生しました。画面を更新するか、ホストに再接続してください。", warning: true);
+        UpdateControls();
+        return true;
     }
 
     private void ShowStatus(string message, bool warning = false)
@@ -389,13 +421,16 @@ public partial class MainWindow : Window
             CatalogList.ItemsSource = null;
             _catalogBack.Clear();
             _catalogNext = _catalogAfter = null;
+            // Slot pages are positions, so a new revision of the same project keeps its page.
+            _slotBack.Clear();
+            _slotsAfter = null;
+            _timelineSlot = null;
         }
         _view = view;
         _slots = [];
         TimelineList.ItemsSource = null;
         BurstSlotPicker.ItemsSource = null;
         NoticesList.ItemsSource = null;
-        _slotBack.Clear();
         _slotsNext = _noticesNext = _burstNext = null;
         _burstCanSplit = false;
         ResetImages();

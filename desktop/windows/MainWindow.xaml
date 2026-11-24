@@ -22,14 +22,19 @@
                                DataContextChanged="ThumbnailRebound" IsVisibleChanged="ThumbnailRebound"/>
                     </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Label}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                         <TextBlock Text="{Binding Description}" Style="{StaticResource Body}" FontSize="12"/>
                     </StackPanel>
                 </Grid>
             </DataTemplate>
         </ResourceDictionary>
     </Window.Resources>
-    <Grid Background="{DynamicResource Canvas}">
+    <!-- Below the minimum layout size the whole window scrolls instead of clipping its lower actions. -->
+    <ScrollViewer x:Name="LayoutScroll" Focusable="False" Background="{DynamicResource Canvas}"
+                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+    <Grid Background="{DynamicResource Canvas}" MinWidth="860" MinHeight="560"
+          Width="{Binding ViewportWidth, ElementName=LayoutScroll}"
+          Height="{Binding ViewportHeight, ElementName=LayoutScroll}">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="218"/><ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
@@ -39,7 +44,8 @@
             </Grid.RowDefinitions>
             <StackPanel Margin="22,22,12,0">
                 <TextBlock Text="Momentia" Foreground="{StaticResource RailText}" FontSize="29" FontWeight="SemiBold"/>
-                <TextBlock x:Name="ConnectionCaption" Text="接続を確認中" Margin="0,5,0,0" Foreground="{StaticResource RailMuted}"/>
+                <TextBlock x:Name="ConnectionCaption" Text="接続を確認中" Margin="0,5,0,0" Foreground="{StaticResource RailMuted}"
+                           TextTrimming="CharacterEllipsis"/>
             </StackPanel>
             <ListBox x:Name="Navigation" Grid.Row="1" Margin="12,2" SelectedIndex="0"
                      AutomationProperties.Name="画面切替" SelectionChanged="OnNavigation">
@@ -118,7 +124,11 @@
                             </StackPanel>
                             <Border x:Name="HomeCoverFrame" Grid.Column="1" Width="175" Height="108" CornerRadius="7"
                                     Background="{StaticResource ImageWell}" Visibility="Collapsed">
-                                <Image x:Name="HomeCover" Stretch="UniformToFill" AutomationProperties.Name="採用済みの合成写真"/>
+                                <Image x:Name="HomeCover" Stretch="UniformToFill" AutomationProperties.Name="採用済みの合成写真">
+                                    <Image.Clip>
+                                        <RectangleGeometry Rect="0,0,175,108" RadiusX="7" RadiusY="7"/>
+                                    </Image.Clip>
+                                </Image>
                             </Border>
                         </Grid>
                     </Border>
@@ -131,7 +141,7 @@
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel>
-                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="16"/>
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap"/>
                                             <TextBlock Text="{Binding Range}" Style="{StaticResource Body}"/>
                                         </StackPanel>
                                     </DataTemplate>
@@ -157,7 +167,7 @@
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel>
-                                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                             <TextBlock Text="{Binding Status}" Style="{StaticResource Body}" FontSize="12"/>
                                             <TextBlock Text="{Binding Counts}" Style="{StaticResource Body}" FontSize="12"/>
                                         </StackPanel>
@@ -166,7 +176,8 @@
                             </ListBox>
                             <WrapPanel Grid.Row="3" Margin="0,10,0,0">
                                 <Button x:Name="AddLocalSourceButton" Content="フォルダーを追加" Click="AddLocalSource"/>
-                                <Button x:Name="ReconnectLocalSourceButton" Content="選んだ保存元を再接続" Click="ReconnectLocalSource"/>
+                                <Button x:Name="ReconnectLocalSourceButton" Content="再接続" Click="ReconnectLocalSource"
+                                        ToolTip="選んだ保存元を再接続" AutomationProperties.Name="選んだ保存元を再接続"/>
                                 <Button x:Name="RefreshSourcesButton" Content="一覧を更新" Click="RefreshSources"/>
                                 <Button x:Name="NextSourcesButton" Content="次のページ" Click="NextSources"/>
                             </WrapPanel>
@@ -182,7 +193,7 @@
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel>
-                                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                             <TextBlock Text="{Binding Detail}" Style="{StaticResource Body}"/>
                                         </StackPanel>
                                     </DataTemplate>
@@ -288,8 +299,14 @@
                                     <Grid Margin="3,8,3,2">
                                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                         <TextBlock x:Name="NoticeSummary" Text="再選別すると確認できます。" Style="{StaticResource Body}"/>
-                                        <ListBox x:Name="NoticesList" Grid.Row="1" DisplayMemberPath="Label"
-                                                 AutomationProperties.Name="要確認項目" SelectionChanged="NoticeSelected"/>
+                                        <ListBox x:Name="NoticesList" Grid.Row="1"
+                                                 AutomationProperties.Name="要確認項目" SelectionChanged="NoticeSelected">
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Label}" TextWrapping="Wrap"/>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
                                         <WrapPanel Grid.Row="2">
                                             <Button x:Name="ClearNoticeButton" Content="対象の手動編集を解除" Click="ClearNotice"/>
                                             <Button Content="期間設定を開く" Click="OpenSettings"/>
@@ -308,7 +325,7 @@
                                 <Border Height="157" Background="{StaticResource ImageWell}" CornerRadius="6">
                                     <Image x:Name="ReviewPreview" Stretch="Uniform" AutomationProperties.Name="選択中の写真"/>
                                 </Border>
-                                <TextBlock x:Name="ReviewTitle" Text="写真を選択" Style="{StaticResource Section}" Margin="0,9,0,4"/>
+                                <TextBlock x:Name="ReviewTitle" Text="写真を選択" Style="{StaticResource Section}" Margin="0,9,0,4" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="ReviewDetails" Style="{StaticResource Body}"/>
                                 <WrapPanel Margin="0,8,0,0">
                                     <Button x:Name="PinButton" Content="固定" Click="PinSelected" ToolTip="素材一覧で F"/>
@@ -348,7 +365,7 @@
                     <Border Style="{StaticResource Surface}">
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                            <TextBlock x:Name="TimelineSummary" Text="選別結果なし" Style="{StaticResource Section}"/>
+                            <TextBlock x:Name="TimelineSummary" Text="選別結果なし" Style="{StaticResource Section}" TextWrapping="Wrap"/>
                             <ListBox x:Name="TimelineList" Grid.Row="1" ItemTemplate="{StaticResource PhotoTemplate}"
                                      AutomationProperties.Name="採用順" SelectionChanged="TimelineSlotChanged"/>
                             <WrapPanel Grid.Row="2" Margin="0,10,0,0">
@@ -361,19 +378,22 @@
                         </Grid>
                     </Border>
                     <Border Grid.Column="2" Style="{StaticResource Surface}" VerticalAlignment="Top">
-                        <StackPanel>
-                            <TextBlock Text="MP4 書き出し" Style="{StaticResource Section}"/>
-                            <TextBlock x:Name="EncoderText" Text="エンコーダ未確認" Style="{StaticResource Body}" Margin="0,0,0,8"/>
-                            <Button x:Name="EncoderButton" Content="エンコーダを設定" Click="ConfigureEncoder" HorizontalAlignment="Left"/>
-                            <TextBlock x:Name="ExportExplanation" Text="順序と要確認項目を確かめ、出力先を選んでください。"
-                                       Style="{StaticResource Body}" Margin="0,10,0,6"/>
-                            <TextBlock Text="同期フォルダーを選ぶと、保存後に同期サービスが MP4 を転送する場合があります。"
-                                       Style="{StaticResource Body}" Margin="0,0,0,13"/>
-                            <Button x:Name="ExportButton" Content="出力先を選んで書き出す" Style="{StaticResource Primary}" Click="StartExport"/>
-                            <Button Content="要確認を開く" Click="OpenNotices"/>
-                            <Button x:Name="TimelineUseSlotCountButton" Content="採用枚数を目標にする"
-                                    Visibility="Collapsed" Click="UseSlotCount"/>
-                        </StackPanel>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                            <StackPanel>
+                                <TextBlock Text="MP4 書き出し" Style="{StaticResource Section}"/>
+                                <TextBlock x:Name="EncoderText" Text="エンコーダ未確認" Style="{StaticResource Body}" Margin="0,0,0,8"/>
+                                <Button x:Name="EncoderButton" Content="エンコーダを設定" Click="ConfigureEncoder" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="ExportExplanation" Text="順序と要確認項目を確かめ、出力先を選んでください。"
+                                           Style="{StaticResource Body}" Margin="0,10,0,6"/>
+                                <TextBlock Text="同期フォルダーを選ぶと、保存後に同期サービスが MP4 を転送する場合があります。"
+                                           Style="{StaticResource Body}" Margin="0,0,0,13"/>
+                                <Button x:Name="ExportButton" Content="出力先を選んで書き出す" Style="{StaticResource Primary}"
+                                        Click="StartExport" Margin="0,0,0,6"/>
+                                <Button Content="要確認を開く" Click="OpenNotices" Margin="0,0,0,6"/>
+                                <Button x:Name="TimelineUseSlotCountButton" Content="採用枚数を目標にする"
+                                        Visibility="Collapsed" Click="UseSlotCount" Margin="0,0,0,6"/>
+                            </StackPanel>
+                        </ScrollViewer>
                     </Border>
                 </Grid>
 
@@ -387,8 +407,14 @@
                                 <RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <TextBlock Text="保存されたジョブ" Style="{StaticResource Section}"/>
-                            <ListBox x:Name="JobHistoryList" Grid.Row="1" DisplayMemberPath="HistoryLabel"
-                                     SelectionChanged="JobHistorySelected" AutomationProperties.Name="保存されたジョブ"/>
+                            <ListBox x:Name="JobHistoryList" Grid.Row="1"
+                                     SelectionChanged="JobHistorySelected" AutomationProperties.Name="保存されたジョブ">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding HistoryLabel}" TextWrapping="Wrap"/>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
                             <TextBlock x:Name="JobHistoryEmpty" Grid.Row="1" IsHitTestVisible="False" Visibility="Collapsed"
                                        Text="保存されたジョブはありません。" Style="{StaticResource Body}" Margin="4,8"/>
                             <WrapPanel Grid.Row="2" Margin="0,8,0,0">
@@ -398,37 +424,40 @@
                         </Grid>
                     </Border>
                     <Border Grid.Column="2" Style="{StaticResource Surface}" VerticalAlignment="Top">
-                        <StackPanel>
-                            <TextBlock x:Name="JobTitle" Text="ジョブの状態" FontSize="23" FontWeight="SemiBold"/>
-                            <TextBlock x:Name="JobDetail" Text="確認中の走査・書き出しはありません。" Style="{StaticResource Body}" Margin="0,7,0,10"/>
-                            <ProgressBar x:Name="JobProgress" Height="8" Minimum="0" Maximum="100" Margin="0,0,0,15"
-                                         Foreground="{StaticResource Moss}" AutomationProperties.Name="処理の進み具合"/>
-                            <StackPanel x:Name="JobOutputPanel" Visibility="Collapsed" Margin="0,0,0,10">
-                                <Label Content="完成したMP4の場所" Target="{Binding ElementName=JobOutputLocation}"/>
-                                <TextBox x:Name="JobOutputLocation" IsReadOnly="True" TextWrapping="Wrap"
-                                         AutomationProperties.Name="完成したMP4の場所"/>
-                            </StackPanel>
-                            <WrapPanel>
-                                <Button x:Name="CancelButton" Content="キャンセル" Click="CancelJob"/>
-                                <Button x:Name="RetryButton" Content="再試行" Style="{StaticResource Primary}" Click="RetryJob"/>
-                                <Button x:Name="RefreshJobButton" Content="進捗を更新" Click="RefreshJob"/>
-                                <Button x:Name="OpenJobSourcesButton" Content="保存元・索引を開く" Click="OpenJobSources"
-                                        Visibility="Collapsed"/>
-                            </WrapPanel>
-                            <Expander Header="ジョブ番号で状態を確認" Margin="0,12,0,0">
-                                <WrapPanel Margin="0,6,0,0">
-                                    <ComboBox x:Name="JobKindPicker" Width="110" SelectedIndex="0" Margin="0,0,7,5" AutomationProperties.Name="ジョブの種類">
-                                        <ComboBoxItem Content="書き出し"/>
-                                        <ComboBoxItem Content="索引更新"/>
-                                    </ComboBox>
-                                    <TextBox x:Name="JobIdField" Width="95" Margin="0,0,7,5" AutomationProperties.Name="ジョブ番号"/>
-                                    <Button Content="ジョブを開く" Click="OpenJob"/>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                            <StackPanel>
+                                <TextBlock x:Name="JobTitle" Text="ジョブの状態" FontSize="23" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="JobDetail" Text="確認中の走査・書き出しはありません。" Style="{StaticResource Body}" Margin="0,7,0,10"/>
+                                <ProgressBar x:Name="JobProgress" Height="8" Minimum="0" Maximum="100" Margin="0,0,0,15"
+                                             Foreground="{StaticResource Moss}" AutomationProperties.Name="処理の進み具合"/>
+                                <StackPanel x:Name="JobOutputPanel" Visibility="Collapsed" Margin="0,0,0,10">
+                                    <Label Content="完成したMP4の場所" Target="{Binding ElementName=JobOutputLocation}"/>
+                                    <TextBox x:Name="JobOutputLocation" IsReadOnly="True" TextWrapping="Wrap"
+                                             AutomationProperties.Name="完成したMP4の場所"/>
+                                </StackPanel>
+                                <WrapPanel>
+                                    <Button x:Name="CancelButton" Content="キャンセル" Click="CancelJob"/>
+                                    <Button x:Name="RetryButton" Content="再試行" Style="{StaticResource Primary}" Click="RetryJob"/>
+                                    <Button x:Name="RefreshJobButton" Content="進捗を更新" Click="RefreshJob"/>
+                                    <Button x:Name="OpenJobSourcesButton" Content="保存元・索引を開く" Click="OpenJobSources"
+                                            Visibility="Collapsed"/>
                                 </WrapPanel>
-                            </Expander>
-                        </StackPanel>
+                                <Expander Header="ジョブ番号で状態を確認" Margin="0,12,0,0">
+                                    <WrapPanel Margin="0,6,0,0">
+                                        <ComboBox x:Name="JobKindPicker" Width="110" SelectedIndex="0" Margin="0,0,7,5" AutomationProperties.Name="ジョブの種類">
+                                            <ComboBoxItem Content="書き出し"/>
+                                            <ComboBoxItem Content="索引更新"/>
+                                        </ComboBox>
+                                        <TextBox x:Name="JobIdField" Width="95" Margin="0,0,7,5" AutomationProperties.Name="ジョブ番号"/>
+                                        <Button Content="ジョブを開く" Click="OpenJob"/>
+                                    </WrapPanel>
+                                </Expander>
+                            </StackPanel>
+                        </ScrollViewer>
                     </Border>
                 </Grid>
             </Grid>
         </Grid>
     </Grid>
+    </ScrollViewer>
 </Window>

@@ -126,7 +126,8 @@
         "properties": {
           "project_id": {"type":"integer","minimum":1},
           "expected_revision": {"type":"integer","minimum":1},
-          "edits": {"type":"array","items":{"$ref":"#/$defs/Edit"},"minItems":1}
+          "edits": {"type":"array","items":{"$ref":"#/$defs/Edit"},"minItems":1},
+          "reselect": {"type":"boolean"}
         },
         "required": ["project_id","expected_revision","edits"],
         "additionalProperties": false
@@ -136,7 +137,7 @@
     "undo": {
       "args": {
         "type": "object",
-        "properties": {"project_id":{"type":"integer","minimum":1},"expected_revision":{"type":"integer","minimum":1}},
+        "properties": {"project_id":{"type":"integer","minimum":1},"expected_revision":{"type":"integer","minimum":1},"reselect":{"type":"boolean"}},
         "required": ["project_id","expected_revision"],
         "additionalProperties": false
       },
@@ -145,7 +146,7 @@
     "redo": {
       "args": {
         "type": "object",
-        "properties": {"project_id":{"type":"integer","minimum":1},"expected_revision":{"type":"integer","minimum":1}},
+        "properties": {"project_id":{"type":"integer","minimum":1},"expected_revision":{"type":"integer","minimum":1},"reselect":{"type":"boolean"}},
         "required": ["project_id","expected_revision"],
         "additionalProperties": false
       },

@@ -62,7 +62,9 @@ public partial class MainWindow
         {
             Owner = this, Title = "画像解析の確認", Width = 460, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
-            ShowInTaskbar = false, Background = (Brush)FindResource("Paper")
+            ShowInTaskbar = false, Background = (Brush)FindResource("Paper"),
+            // A separate window does not inherit the owner's Japanese font and language.
+            FontFamily = FontFamily, FontSize = FontSize, Language = Language, UseLayoutRounding = true
         };
         var summary = new TextBlock
         {
