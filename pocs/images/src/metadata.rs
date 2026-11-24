@@ -59,7 +59,7 @@ pub(crate) fn read(
     let mut capture = modified.map_or(CaptureTime::Unknown, CaptureTime::FileModified);
     if let Some(raw) = raw {
         if let Some(field) = raw.get_field(Tag::ColorSpace, In::PRIMARY) {
-            if field.value.get_uint(0) != Some(1) {
+            if field.value.get_uint(0) != Some(1) && !header.jpeg_icc {
                 return Err(Skip::UnsupportedColor);
             }
             color = Color::TaggedSrgb;
@@ -70,6 +70,9 @@ pub(crate) fn read(
             .filter(|value| (1..=8).contains(value))
             .map_or(1, |value| value as u8);
         capture = read_capture(&raw).unwrap_or(capture);
+    }
+    if header.jpeg_icc {
+        color = Color::TaggedSrgb;
     }
     Ok(Metadata {
         orientation,

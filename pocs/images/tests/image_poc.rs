@@ -297,13 +297,19 @@ fn preserves_unknown_and_invalid_offset_and_falls_back_on_missing_datetime() {
 }
 
 #[test]
-fn skips_p3_and_hdr_and_distinguishes_srgb() {
+fn normalizes_jpeg_icc_and_rejects_unsupported_png_color() {
     let files = Scratch::new();
     let budget = WorkerBudget::default();
     let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
-    let rgb = RgbImage::new(3, 2);
+    let rgb = RgbImage::from_pixel(3, 2, image::Rgb([160, 110, 40]));
     let jpeg = files.write("p3.jpg", &rgb_jpeg(&rgb, Some(&profile)));
-    assert_eq!(failure(&jpeg, &budget), Skip::UnsupportedColor);
+    let jpeg = analyze(&jpeg, &budget).unwrap();
+    assert_eq!(jpeg.color, Color::TaggedSrgb);
+    let plain = files.write("plain.jpg", &rgb_jpeg(&rgb, None));
+    assert_ne!(
+        jpeg.thumbnail_png(),
+        analyze(&plain, &budget).unwrap().thumbnail_png()
+    );
 
     let mut png = Vec::new();
     let mut encoder = PngEncoder::new(&mut png);
@@ -327,6 +333,27 @@ fn skips_p3_and_hdr_and_distinguishes_srgb() {
     assert_eq!(analyze(&srgb, &budget).unwrap().color, Color::TaggedSrgb);
     let plain = files.write("plain.png", &small_png());
     assert_eq!(analyze(&plain, &budget).unwrap().color, Color::AssumedSrgb);
+}
+
+#[test]
+fn jpeg_mpf_decodes_only_the_primary_image() {
+    let files = Scratch::new();
+    let budget = WorkerBudget::default();
+    let primary = rgb_jpeg(&RgbImage::new(8, 8), None);
+    let auxiliary = rgb_jpeg(&RgbImage::new(3, 2), None);
+    let mut multi = primary.clone();
+    multi.extend_from_slice(&auxiliary);
+    let unmarked = files.write("unmarked.jpg", &multi);
+    assert_eq!(failure(&unmarked, &budget), Skip::Malformed);
+
+    multi.splice(2..2, *b"\xff\xe2\0\x06MPF\0");
+    let marked = files.write("primary.jpg", &multi);
+    let analysis = analyze(&marked, &budget).unwrap();
+    let plain = files.write("plain.jpg", &primary);
+    let plain = analyze(&plain, &budget).unwrap();
+    assert_eq!(analysis.encoded_dimensions, (8, 8));
+    assert_eq!(analysis.thumbnail_png(), plain.thumbnail_png());
+    assert_ne!(analysis.sha256, plain.sha256);
 }
 
 #[test]

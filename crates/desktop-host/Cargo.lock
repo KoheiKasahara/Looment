@@ -336,6 +336,7 @@ dependencies = [
  "image",
  "image_hasher",
  "kamadak-exif",
+ "moxcms",
  "sha2",
 ]
 

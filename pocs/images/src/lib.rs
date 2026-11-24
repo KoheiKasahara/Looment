@@ -315,14 +315,14 @@ fn decode_file<'a>(
     if owned_header != initial_header {
         return Err(Skip::SourceChanged);
     }
-    validate_container(&snapshot, &owned_header)?;
+    let primary_end = validate_container(&snapshot, &owned_header)?;
     let sha256 = Sha256::digest(&snapshot).into();
     if expected.is_some_and(|hash| hash != sha256) {
         return Err(Skip::SourceChanged);
     }
     let decoded = catch_unwind(AssertUnwindSafe(|| {
         let metadata = metadata::read(&snapshot, &owned_header, modified)?;
-        let pixels = decode(&snapshot, &owned_header)?;
+        let pixels = decode(&snapshot[..primary_end], &owned_header)?;
         Ok::<_, Skip>((pixels, metadata))
     }))
     .map_err(|_| Skip::DecoderPanic)??;
@@ -336,9 +336,11 @@ fn decode_file<'a>(
     })
 }
 
-fn validate_container(snapshot: &[u8], header: &Header) -> Result<(), Skip> {
+fn validate_container(snapshot: &[u8], header: &Header) -> Result<usize, Skip> {
     if let Some(entropy) = header.jpeg_entropy {
-        return header::validate_jpeg_scans(&snapshot[entropy..]);
+        // MPF files may append auxiliary images after the primary JPEG.
+        // Decode only the primary stream, but keep the full file for hashing.
+        return Ok(entropy + header::jpeg_end(&snapshot[entropy..], header.jpeg_mpf)?);
     }
     let mut bytes = &snapshot[8..];
     while let [a, b, c, d, ..] = bytes {
@@ -355,7 +357,7 @@ fn validate_container(snapshot: &[u8], header: &Header) -> Result<(), Skip> {
         bytes = &bytes[data_end + 4..];
     }
     if bytes.is_empty() {
-        Ok(())
+        Ok(snapshot.len())
     } else {
         Err(Skip::Malformed)
     }
@@ -371,13 +373,50 @@ fn decode(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Skip> {
         Format::Jpeg => {
             let mut decoder = JpegDecoder::new(cursor).map_err(|_| Skip::Malformed)?;
             decoder.set_limits(limits).map_err(|_| Skip::Malformed)?;
-            decode_checked(decoder, header)
+            let profile = if header.jpeg_icc {
+                Some(
+                    decoder
+                        .icc_profile()
+                        .map_err(|_| Skip::UnsupportedColor)?
+                        .ok_or(Skip::UnsupportedColor)?,
+                )
+            } else {
+                None
+            };
+            let mut pixels = decode_checked(decoder, header)?;
+            if let Some(profile) = profile {
+                normalize_jpeg_color(&mut pixels, &profile)?;
+            }
+            Ok(pixels)
         }
         Format::Png => {
             let decoder = PngDecoder::with_limits(cursor, limits).map_err(|_| Skip::Malformed)?;
             decode_checked(decoder, header)
         }
     }
+}
+
+fn normalize_jpeg_color(pixels: &mut DynamicImage, profile: &[u8]) -> Result<(), Skip> {
+    use moxcms::{ColorProfile, Layout, TransformOptions};
+
+    let rgb = pixels.as_mut_rgb8().ok_or(Skip::UnsupportedColor)?;
+    let profile = ColorProfile::new_from_slice(profile).map_err(|_| Skip::UnsupportedColor)?;
+    let transform = profile
+        .create_transform_8bit(
+            Layout::Rgb,
+            &ColorProfile::new_srgb(),
+            Layout::Rgb,
+            TransformOptions::default(),
+        )
+        .map_err(|_| Skip::UnsupportedColor)?;
+    let mut buffer = vec![0; rgb.width() as usize * 3];
+    for row in rgb.as_mut().chunks_exact_mut(buffer.len()) {
+        transform
+            .transform(row, &mut buffer)
+            .map_err(|_| Skip::UnsupportedColor)?;
+        row.copy_from_slice(&buffer);
+    }
+    Ok(())
 }
 
 fn decode_checked(decoder: impl ImageDecoder, header: &Header) -> Result<DynamicImage, Skip> {

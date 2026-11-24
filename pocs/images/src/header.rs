@@ -17,6 +17,8 @@ pub(crate) struct Header {
     pub exif: Option<Range<usize>>,
     pub jpeg_entropy: Option<usize>,
     pub jpeg_coefficients: u64,
+    pub jpeg_icc: bool,
+    pub jpeg_mpf: bool,
 }
 
 pub(crate) fn probe(input: &mut (impl Read + Seek), size: u64) -> Result<Header, Skip> {
@@ -147,6 +149,8 @@ fn png(input: &mut (impl Read + Seek), size: u64) -> Result<Header, Skip> {
                     exif,
                     jpeg_entropy: None,
                     jpeg_coefficients: 0,
+                    jpeg_icc: false,
+                    jpeg_mpf: false,
                 });
             }
             b"IHDR" | b"IEND" => return Err(Skip::Malformed),
@@ -233,6 +237,8 @@ fn jpeg(input: &mut (impl Read + Seek), size: u64) -> Result<Header, Skip> {
     let mut metadata = 0;
     let mut exif = None;
     let mut frame = None;
+    let mut icc = false;
+    let mut mpf = false;
     for _ in 0..MAX_RECORDS {
         seek(input, position)?;
         let (marker, after_marker) = jpeg_marker(input, position)?;
@@ -257,8 +263,14 @@ fn jpeg(input: &mut (impl Read + Seek), size: u64) -> Result<Header, Skip> {
             0xe1 if payload >= 6 && read::<6>(input)? == *b"Exif\0\0" => {
                 set_exif(&mut exif, start + 6, payload - 6)?;
             }
-            0xe2 if payload >= 12 && read::<12>(input)? == *b"ICC_PROFILE\0" => {
-                return Err(Skip::UnsupportedColor);
+            0xe2 if payload >= 4 => {
+                let prefix = read::<4>(input)?;
+                if prefix == *b"MPF\0" {
+                    mpf = true;
+                } else if prefix == *b"ICC_" && payload >= 12 && read::<8>(input)? == *b"PROFILE\0"
+                {
+                    icc = true;
+                }
             }
             0xda => {
                 let frame = frame.ok_or(Skip::Malformed)?;
@@ -282,6 +294,8 @@ fn jpeg(input: &mut (impl Read + Seek), size: u64) -> Result<Header, Skip> {
                     } else {
                         0
                     },
+                    jpeg_icc: icc,
+                    jpeg_mpf: mpf,
                 });
             }
             _ => {}
@@ -340,7 +354,8 @@ fn jpeg_frame(input: &mut impl Read, payload: u64, progressive: bool) -> Result<
     })
 }
 
-pub(crate) fn validate_jpeg_scans(mut bytes: &[u8]) -> Result<(), Skip> {
+pub(crate) fn jpeg_end(mut bytes: &[u8], allow_auxiliary_data: bool) -> Result<usize, Skip> {
+    let length = bytes.len();
     // Byte stuffing and restart markers are part of entropy data. Segment payloads must
     // be skipped as units so their contents cannot be mistaken for markers.
     for _ in 0..MAX_RECORDS {
@@ -358,7 +373,7 @@ pub(crate) fn validate_jpeg_scans(mut bytes: &[u8]) -> Result<(), Skip> {
             bytes = remaining;
             match marker {
                 0x00 | 0xd0..=0xd7 => continue,
-                0xd9 if bytes.is_empty() => return Ok(()),
+                0xd9 if bytes.is_empty() || allow_auxiliary_data => return Ok(length - bytes.len()),
                 0xc4 | 0xda | 0xdb | 0xdd => {
                     let length = match bytes {
                         [high, low, ..] => usize::from(u16::from_be_bytes([*high, *low])),
