@@ -94,6 +94,20 @@ BGM は P0-B と別の一式にする。[build-bgm.sh](../pocs/encoder/build-bgm
 
 2026-11-24 に、固定ソース（SHA-256 一致）を Linux x64 で同じ構成からビルドして確認した。Media Foundation は Windows 専用のため、`aac_mf` と `h264_mf` の代わりに FFmpeg の `aac` と `mpeg4` を試験用だけに有効にした。configure は追加部品の名前をすべて受け付け、`aformat`・`atrim`・`anull` は CLI の依存として入った。合成したサイン波の MP3（ID3・カバー画像付きを含む）、AAC と ALAC の M4A、96kHz FLAC、24bit 5.1ch と 8bit モノラルの WAV、音声付き MP4 から、5秒の動画でそれぞれちょうど 960,000 バイト（48kHz・ステレオ・5秒）の PCM ができた。3秒の曲は残りが無音になり、最後の2秒でフェードアウトした。音声のない MP4、音声でないファイル、未知の WAV コーデックはエラー終了した。PCM と画像の多重化、`ffprobe` の出力、映像と音声の全編デコードも通り、その出力でレンダラーの検査を試験した。Windows の `aac_mf` での出力長、プライミング、再生互換と所要時間は未測定。
 
+## 拡張版（bgm-2）の構成
+
+2026-11-24 に BGM 用の一式を拡張版（ビルド名 `…-bgm-2`）に置き換えた。BGM 一式はまだ台帳に登録していなかったため、同じ台帳ファイル [binary-sha256-bgm.json](../pocs/encoder/binary-sha256-bgm.json) と `-Profile BGM` の手順をそのまま使う。BGM に加えて、次の機能をこの一式で書き出す。
+
+| 機能 | 追加した部品 | 使い方 |
+|---|---|---|
+| ゆっくりズーム・パン、動画素材 | `pipe` プロトコル、`rawvideo` のデマルチプレクサ・デコーダ | レンダラーが 30fps の RGB24 フレームを1枚ずつ合成し、標準入力から `h264_mf` に渡す。フレームはディスクに保存しない |
+| 動画素材の切り出し | `hevc` デコーダ、`h264`/`hevc` パーサ、`rawvideo` のマルチプレクサ・エンコーダ、`transpose`・`hflip`・`vflip` | `-ss` で動画の中央へ移動し、表示秒数ぶんを縮小した RGB24 にする。スマホ動画の回転は FFmpeg が自動で適用する。音声は使わない |
+| BGM の開始位置・音量・くり返し・複数曲 | `aformat`、`atrim`、`asetpts`、`aloop`、`volume`、`concat` | 既定（1曲・最初から・元の音量・くり返しなし）は従来と同じフィルタ文字列で、既存のジョブの PCM はそのまま再利用できる |
+
+追加部品も LGPL 2.1-or-later に含まれ、GPL・nonfree・version3 は無効のまま。HEVC のソフトウェアデコードは特許の扱いを配布前に [ライセンス表](oss-license-matrix.md) で判定する（個人利用の範囲では、利用者が用意した一式を使う）。台帳の登録と確認の手順は前節と同じで、`-encoders` に加えて `-decoders`（`hevc`、`rawvideo`）、`-filters`（`aloop`、`volume`、`concat`、`transpose`）、`-protocols`（`pipe`）の結果も記録する。
+
+この一式がない場合、無音・静止画だけの書き出しは P0-B 一式のまま動く。ズームや動画素材を含む計画は `encoder_extended_required` を返し、画面で拡張版の指定を案内する。Windows 上での実ビルド、ハッシュ登録、`h264_mf` へのパイプ入力の速度と所要時間、HEVC 切り出しの再生互換は未確認。
+
 ## 家族への配布条件
 
 将来の家族向け配布で FFmpeg を同梱する場合、受領者に対する FFmpeg とランタイムのライセンス、著作権表示、免責、対応ソース提供を配布物に含める。FFmpeg 9.1 は主に LGPL-2.1-or-later で、一部の MIT/X11/BSD 系ファイルは各表示も確認する。共有DLLの差し替えを妨げず、対応ソース一式に正確なソース、変更点、ビルド手順・ツールチェーン情報を添える。FFmpeg CLIとDLLの配布義務、Momentia本体のライセンス、Windowsの Media Foundation 利用条件と H.264 の特許条件はそれぞれ判定する。家族への提供も Q08 の配布ゲートで扱う。[FFmpegの固定版ライセンス](https://github.com/FFmpeg/FFmpeg/blob/74e4393595cf2b5857f0da925c4e0dd74ea306e5/LICENSE.md)・[FFmpeg公式チェックリスト](https://ffmpeg.org/legal.html)・[既存ライセンス表](oss-license-matrix.md#6-ffmpegのビルド使用配布)
