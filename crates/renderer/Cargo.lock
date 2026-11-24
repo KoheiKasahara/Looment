@@ -228,6 +228,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "momentia-frames"
+version = "0.1.0"
+
+[[package]]
 name = "momentia-image-poc"
 version = "0.1.0"
 dependencies = [
@@ -244,6 +248,7 @@ name = "momentia-renderer"
 version = "0.1.0"
 dependencies = [
  "image",
+ "momentia-frames",
  "momentia-image-poc",
  "momentia-windows-privacy",
  "serde",

@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
+momentia-frames = { path = "../frames" }
 momentia-image-poc = { path = "../../pocs/images" }
 momentia-windows-privacy = { path = "../windows-privacy" }
 serde = { version = "=1.0.229", features = ["derive"] }

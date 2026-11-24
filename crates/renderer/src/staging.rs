@@ -9,7 +9,7 @@ use image::{
     ColorType, ExtendedColorType, ImageDecoder, ImageEncoder, Limits,
     codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder},
 };
-use momentia_image_poc::{RENDER_NORMALIZATION_VERSION, WorkerBudget, decode_verified};
+use momentia_image_poc::{WorkerBudget, decode_verified};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -44,18 +44,59 @@ impl Stage<'_> {
         ppm_stem: &str,
         locate: &mut impl FnMut(AssetKey) -> Option<SourceLocation>,
     ) -> Result<bool, Error> {
+        self.process_frame(slot, ppm_stem, locate, true)
+    }
+
+    /// The fitted photo without its caption or date, for frames that move
+    /// under a fixed text overlay.
+    pub(crate) fn process_base(
+        &self,
+        slot: &Slot,
+        ppm_stem: &str,
+        locate: &mut impl FnMut(AssetKey) -> Option<SourceLocation>,
+    ) -> Result<bool, Error> {
+        self.process_frame(slot, ppm_stem, locate, false)
+    }
+
+    /// Copy a video slot's exact bytes into the attempt as `name`.
+    pub(crate) fn snapshot_clip(
+        &self,
+        slot: &Slot,
+        name: &str,
+        locate: &mut impl FnMut(AssetKey) -> Option<SourceLocation>,
+    ) -> Result<(), Error> {
+        let path = self.snapshot(slot, locate)?;
+        path.persist(self.attempt.path().join(name))
+            .map_err(|error| Error::from(error.error))?;
+        Ok(())
+    }
+
+    fn process_frame(
+        &self,
+        slot: &Slot,
+        ppm_stem: &str,
+        locate: &mut impl FnMut(AssetKey) -> Option<SourceLocation>,
+        with_text: bool,
+    ) -> Result<bool, Error> {
         let (width, height) = self.manifest.dimensions;
+        let fit = self.manifest.plan.photo_fit;
+        let overlay = |pixels: &mut Vec<u8>| -> Result<(), Error> {
+            if with_text {
+                text::overlay_photo_text(
+                    pixels,
+                    (width, height),
+                    slot.caption.as_deref(),
+                    slot.capture_label.as_deref(),
+                )?;
+            }
+            Ok(())
+        };
         let cache_stem = format!("{:06}", slot.position + 1);
         let png_name = format!("{cache_stem}.png");
         let receipt_name = format!("{cache_stem}.json");
 
         if let Some(mut pixels) = self.cache(&png_name, &receipt_name, slot) {
-            text::overlay_photo_text(
-                &mut pixels,
-                (width, height),
-                slot.caption.as_deref(),
-                slot.capture_label.as_deref(),
-            )?;
+            overlay(&mut pixels)?;
             self.write_ppm(ppm_stem, &pixels, (width, height))?;
             return Ok(true);
         }
@@ -68,7 +109,7 @@ impl Stage<'_> {
             }
         })?;
         let pixels = image
-            .into_letterbox((width, height))
+            .into_frame((width, height), fit.image())
             .map_err(|reason| Error::Image {
                 position: slot.position,
                 reason,
@@ -83,7 +124,7 @@ impl Stage<'_> {
             original_bytes: slot.byte_length,
             png_sha256: Sha256::digest(&png).into(),
             png_bytes: png.len() as u64,
-            normalization: RENDER_NORMALIZATION_VERSION.into(),
+            normalization: fit.image().render_normalization().into(),
             dimensions: (width, height),
         };
         let receipt = serde_json::to_vec(&receipt).map_err(|_| Error::InvalidManifest)?;
@@ -93,35 +134,45 @@ impl Stage<'_> {
         write_atomic(self.job, &png_name, &png, true)?;
         write_atomic(self.job, &receipt_name, &receipt, true)?;
         let mut frame = pixels.as_rgb8().to_vec();
-        text::overlay_photo_text(
-            &mut frame,
-            (width, height),
-            slot.caption.as_deref(),
-            slot.capture_label.as_deref(),
-        )?;
+        overlay(&mut frame)?;
         self.write_ppm(ppm_stem, &frame, (width, height))?;
         Ok(false)
     }
 
     /// Leave exactly the plan's duration of decoded PCM as `audio.pcm` in the
-    /// attempt. Returns whether the job's verified PCM was reused.
+    /// attempt. Returns whether the job's verified PCM was reused. `paths`
+    /// lists the main track and then each additional track, in plan order.
     pub(crate) fn soundtrack(
         &self,
         track: &Soundtrack,
-        path: Option<&Path>,
+        paths: &[&Path],
         encoder: &VerifiedEncoder,
     ) -> Result<bool, Error> {
-        let duration_ms = self.manifest.plan.total_duration_ms();
+        let plan = &self.manifest.plan;
+        let tracks: Vec<&Soundtrack> = std::iter::once(track)
+            .chain(plan.extra_soundtracks.iter())
+            .collect();
+        let options = plan.soundtrack_options.frames();
+        let duration_ms = plan.total_duration_ms();
         let expected = pcm_bytes(duration_ms);
         let receipt = |pcm_sha256, pcm_bytes| SoundtrackReceipt {
             original_sha256: track.sha256,
             original_bytes: track.byte_length,
             format: track.format,
-            processing: SOUNDTRACK_PROCESSING.into(),
+            processing: momentia_frames::audio::processing_label(
+                SOUNDTRACK_PROCESSING,
+                tracks.len(),
+                options,
+            ),
             encoder_suite_sha256: encoder.provenance(),
             samples: samples_for_duration_ms(duration_ms),
             pcm_sha256,
             pcm_bytes,
+            extra: plan
+                .extra_soundtracks
+                .iter()
+                .map(|extra| (extra.byte_length, extra.sha256))
+                .collect(),
         };
         if let Some(pcm) = self.soundtrack_cache(&receipt, expected) {
             self.runner.check()?;
@@ -129,14 +180,24 @@ impl Stage<'_> {
             return Ok(true);
         }
 
-        self.snapshot_soundtrack(track, path.ok_or(Error::SoundtrackUnavailable)?)?;
+        if paths.len() != tracks.len() {
+            return Err(Error::SoundtrackUnavailable);
+        }
+        let mut inputs = Vec::with_capacity(tracks.len());
+        for (index, (track, path)) in tracks.iter().zip(paths).enumerate() {
+            let name = soundtrack_input(index);
+            self.snapshot_soundtrack(track, path, &name)?;
+            inputs.push((track.format, name));
+        }
         encoder
-            .prepare_soundtrack(self.runner, self.attempt, track.format, duration_ms)
+            .prepare_soundtrack(self.runner, self.attempt, &inputs, options, duration_ms)
             .map_err(|error| match error {
                 Error::EncoderExit { .. } => Error::SoundtrackUnsupported,
                 other => other,
             })?;
-        fs::remove_file(self.attempt.path().join("soundtrack.bin"))?;
+        for (_, name) in &inputs {
+            fs::remove_file(self.attempt.path().join(name))?;
+        }
         let mut pcm = Vec::new();
         self.attempt
             .read(OsStr::new("audio.pcm"))?
@@ -164,7 +225,7 @@ impl Stage<'_> {
         self.job
             .read(OsStr::new("soundtrack.json"))
             .ok()?
-            .take(4097)
+            .take(8193)
             .read_to_end(&mut bytes)
             .ok()?;
         let saved: SoundtrackReceipt = serde_json::from_slice(&bytes).ok()?;
@@ -184,7 +245,7 @@ impl Stage<'_> {
 
     /// Copy the music file into the attempt and keep the copy only if the
     /// same stream matches the frozen length and SHA-256.
-    fn snapshot_soundtrack(&self, track: &Soundtrack, path: &Path) -> Result<(), Error> {
+    fn snapshot_soundtrack(&self, track: &Soundtrack, path: &Path, copy: &str) -> Result<(), Error> {
         let local = |error| match error {
             Error::Io(_) => Error::SoundtrackUnavailable,
             Error::UnsafePath => Error::SoundtrackUnsafePath,
@@ -202,7 +263,7 @@ impl Stage<'_> {
         if input.metadata()?.len() != track.byte_length {
             return Err(Error::SoundtrackChanged);
         }
-        let mut copy = File::create_new(self.attempt.path().join("soundtrack.bin"))?;
+        let mut copy = File::create_new(self.attempt.path().join(copy))?;
         let digest = transfer(&mut input, &mut copy, track.byte_length, || {
             self.runner.check()
         })
@@ -239,7 +300,8 @@ impl Stage<'_> {
         let receipt: Receipt = serde_json::from_slice(&bytes).ok()?;
         if receipt.original_bytes != slot.byte_length
             || receipt.original_sha256 != slot.sha256
-            || receipt.normalization != RENDER_NORMALIZATION_VERSION
+            || receipt.normalization
+                != self.manifest.plan.photo_fit.image().render_normalization()
             || receipt.dimensions != self.manifest.dimensions
             || !(1..=MAX_PNG).contains(&receipt.png_bytes)
         {
@@ -333,6 +395,16 @@ impl Stage<'_> {
         }
         owned.as_file().sync_all()?;
         Ok(owned.into_temp_path())
+    }
+}
+
+/// Attempt file name of the `index`th music track (the first keeps its
+/// original name).
+fn soundtrack_input(index: usize) -> String {
+    if index == 0 {
+        "soundtrack.bin".into()
+    } else {
+        format!("soundtrack-{}.bin", index + 1)
     }
 }
 

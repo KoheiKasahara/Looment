@@ -194,7 +194,9 @@
           "project_id": {"type":"integer","minimum":1},
           "expected_revision": {"type":"integer","minimum":1},
           "output_path": {"type":"string","minLength":1,"maxLength":32767},
-          "music_path": {"anyOf":[{"type":"string","minLength":1,"maxLength":32767},{"type":"null"}]}
+          "music_path": {"anyOf":[{"type":"string","minLength":1,"maxLength":32767},{"type":"null"}]},
+          "extra_music_paths": {"type":"array","maxItems":4,"items":{"type":"string","minLength":1,"maxLength":32767}},
+          "music_options": {"anyOf":[{"$ref":"#/$defs/MusicOptions"},{"type":"null"}]}
         },
         "required": ["project_id","expected_revision","output_path"],
         "additionalProperties": false
@@ -391,7 +393,19 @@
       "required": ["day","millis","offset_minutes"],
       "additionalProperties": false
     },
-    "Layout": {"enum":["Landscape1080p","Portrait1080p"]},
+    "Layout": {"enum":["Landscape1080p","Portrait1080p","Square1080p"]},
+    "PhotoFit": {"enum":["Letterbox","BlurredBackground","Fill"]},
+    "Motion": {"enum":["None","KenBurns"]},
+    "MusicOptions": {
+      "type": "object",
+      "properties": {
+        "start_ms": {"type":"integer","minimum":0,"maximum":3600000},
+        "volume_percent": {"type":"integer","minimum":10,"maximum":200},
+        "loop_music": {"type":"boolean"}
+      },
+      "required": ["start_ms","volume_percent","loop_music"],
+      "additionalProperties": false
+    },
     "TransitionKind": {"enum":["None","Crossfade","FadeBlack","SlideLeft"]},
     "SlideTheme": {"enum":["Dark","Warm","Forest"]},
     "TitleSlide": {
@@ -431,7 +445,9 @@
         "transition_duration_ms": {"type":"integer","minimum":200,"maximum":1500},
         "show_capture_date": {"type":"boolean"},
         "opening_slide": {"anyOf":[{"$ref":"#/$defs/TitleSlide"},{"type":"null"}]},
-        "ending_slide": {"anyOf":[{"$ref":"#/$defs/TitleSlide"},{"type":"null"}]}
+        "ending_slide": {"anyOf":[{"$ref":"#/$defs/TitleSlide"},{"type":"null"}]},
+        "photo_fit": {"$ref":"#/$defs/PhotoFit"},
+        "motion": {"$ref":"#/$defs/Motion"}
       },
       "required": ["name","first","last","target","per_month","per_day","per_event","group_bursts","output"],
       "additionalProperties": false
@@ -874,7 +890,8 @@
       "properties": {
         "state": {"enum":["unconfigured","verified","unavailable"]},
         "code": {"anyOf":[{"$ref":"#/$defs/ErrorCode"},{"type":"null"}]},
-        "soundtrack": {"type":"boolean"}
+        "soundtrack": {"type":"boolean"},
+        "extended": {"type":"boolean"}
       },
       "required": ["state","code","soundtrack"],
       "additionalProperties": false

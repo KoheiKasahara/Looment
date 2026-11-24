@@ -43,7 +43,8 @@ internal sealed record ProjectSettings(
     string Name, WireDay First, WireDay Last, uint Target, uint? PerMonth, uint PerDay,
     uint PerEvent, bool GroupBursts, string Output,
     uint PhotoDurationMs = 1000, string Transition = "None", uint TransitionDurationMs = 500,
-    bool ShowCaptureDate = false, TitleSlide? OpeningSlide = null, TitleSlide? EndingSlide = null)
+    bool ShowCaptureDate = false, TitleSlide? OpeningSlide = null, TitleSlide? EndingSlide = null,
+    string PhotoFit = "Letterbox", string Motion = "None")
 {
     internal uint OpeningMs => OpeningSlide?.DurationMs ?? 0;
     internal uint EndingMs => EndingSlide?.DurationMs ?? 0;
@@ -248,7 +249,10 @@ internal sealed record Notice(AssetKey Target, JsonElement Kind, bool BlocksExpo
     internal string Label => Labels.Notice(Name);
 }
 
-internal sealed record EncoderInfo(string State, string? Code, bool Soundtrack);
+internal sealed record EncoderInfo(string State, string? Code, bool Soundtrack, bool Extended = false);
+
+// Start, volume and repeat of the BGM, sent with export_start.
+internal sealed record MusicOptions(uint StartMs, ushort VolumePercent, bool LoopMusic);
 internal sealed record JobPage(List<JobInfo> Items, long? NextBefore);
 internal sealed record JobInfo(string Kind, long JobId, string State, ulong Completed, ulong? Total, string? Code,
     string? Action = null)

@@ -97,6 +97,42 @@ pub struct Soundtrack {
     pub format: SoundtrackFormat,
 }
 
+/// How the music is cut and mixed. The default plays the first track from
+/// its beginning at its own volume and does not repeat it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SoundtrackOptions {
+    #[serde(default)]
+    pub start_ms: u32,
+    #[serde(default = "full_volume")]
+    pub volume_percent: u16,
+    #[serde(default)]
+    pub loop_music: bool,
+}
+
+fn full_volume() -> u16 {
+    100
+}
+
+impl Default for SoundtrackOptions {
+    fn default() -> Self {
+        Self {
+            start_ms: 0,
+            volume_percent: 100,
+            loop_music: false,
+        }
+    }
+}
+
+impl SoundtrackOptions {
+    pub(crate) fn frames(self) -> momentia_frames::audio::AudioOptions {
+        momentia_frames::audio::AudioOptions {
+            start_ms: self.start_ms,
+            volume_percent: self.volume_percent,
+            loop_music: self.loop_music,
+        }
+    }
+}
+
 /// Output audio settings recorded in the manifest.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SoundtrackOutput {
@@ -135,6 +171,9 @@ pub(crate) struct SoundtrackReceipt {
     pub samples: u32,
     pub pcm_sha256: [u8; 32],
     pub pcm_bytes: u64,
+    /// Length and SHA-256 of each additional track, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra: Vec<(u64, [u8; 32])>,
 }
 
 /// Exact sample count at 48 kHz for any 100 ms duration multiple (`100 ms = 4,800 samples`).

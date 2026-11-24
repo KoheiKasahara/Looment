@@ -566,6 +566,7 @@
                                         <ComboBox x:Name="Layout" AutomationProperties.Name="画面の向き" SelectedIndex="0">
                                             <ComboBoxItem Content="横長（テレビ・PC向け　1920 × 1080）"/>
                                             <ComboBoxItem Content="縦長（スマホ向け　1080 × 1920）"/>
+                                            <ComboBoxItem Content="正方形（SNS投稿向け　1080 × 1080）"/>
                                         </ComboBox>
                                         <TextBlock Text="※ 書き出しは最大120枚・最長10分まで作成できます。" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
                                     </StackPanel>
@@ -941,11 +942,11 @@
                                 </TabItem>
 
                                 <!-- Tab 2: Video Editor (Title Slides, Transitions, Display Speed) -->
-                                <TabItem x:Name="VideoEditorTab" Header="タイトル・アニメーション">
+                                <TabItem x:Name="VideoEditorTab" Header="見せ方・タイトル・切替">
                                     <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Margin="0,4,0,0">
                                         <StackPanel Margin="0,0,4,4">
                                             <TextBlock Text="思い出ムービーの仕上げ編集" Style="{StaticResource Section}" Margin="0,0,0,2"/>
-                                            <TextBlock Text="切替アニメーションや、動画の前後にタイトルスライドを追加できます。変更後は下の「編集内容を反映する」を押してください。"
+                                            <TextBlock Text="写真の見せ方や切替アニメーション、動画の前後のタイトルスライドを設定できます。変更したら、いちばん下の「編集内容を動画に反映する」を押してください。"
                                                        Style="{StaticResource Caption}" Margin="0,0,0,10"/>
 
                                             <!-- Transition & Display Timing Card -->
@@ -989,6 +990,28 @@
 
                                                     <CheckBox x:Name="ShowCaptureDateCheck" Content="写真の隅に撮影日（YYYY/MM/DD）を重ねて表示する"
                                                               Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Photo Presentation Card: fit and slow zoom -->
+                                            <Border Style="{StaticResource InsetCard}" Padding="12,10" Margin="0,0,0,10">
+                                                <StackPanel>
+                                                    <TextBlock Text="写真の見せ方" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,2"/>
+                                                    <TextBlock Text="動画の画面と形がちがう写真（横長の動画に縦長の写真など）を、どう収めるか選べます。"
+                                                               Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+                                                    <Label Content="写真の収め方" Target="{Binding ElementName=PhotoFitCombo}"/>
+                                                    <ComboBox x:Name="PhotoFitCombo" AutomationProperties.Name="写真の収め方"
+                                                              SelectedIndex="0" SelectionChanged="VideoEditorFieldChanged">
+                                                        <ComboBoxItem Content="黒い帯をつけて、写真全体を見せる（標準）"/>
+                                                        <ComboBoxItem Content="ぼかした背景で、写真全体を見せる（おすすめ）"/>
+                                                        <ComboBoxItem Content="画面いっぱいに大きく見せる（はみ出た部分は切れます）"/>
+                                                    </ComboBox>
+                                                    <TextBlock x:Name="PhotoFitHint" Style="{StaticResource Caption}" FontSize="11.5" Margin="0,0,0,8"
+                                                               Text="写真のまわりのすき間を黒くします。写真は切れません。"/>
+                                                    <CheckBox x:Name="KenBurnsCheck" Content="写真をゆっくり動かす（少しずつズーム・横に流れる）"
+                                                              Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
+                                                    <TextBlock x:Name="KenBurnsHint" Style="{StaticResource Caption}" FontSize="11.5" Margin="24,2,0,0"
+                                                               Text="止まった写真に動きがついて、ムービーらしくなります。書き出しには拡張版の動画作成ツールが必要です。"/>
                                                 </StackPanel>
                                             </Border>
 
@@ -1181,6 +1204,39 @@
                                             <Button x:Name="FitBgmCountButton" Content="BGM の長さに合わせて枚数を調整"
                                                     Style="{StaticResource SoftButton}" MinHeight="30" Padding="10,3" Margin="0,6,0,0"
                                                     HorizontalAlignment="Left" Visibility="Collapsed" Click="FitCountToBgmFromTimeline"/>
+
+                                            <!-- More tracks and fine BGM settings -->
+                                            <StackPanel x:Name="MusicDetailsPanel" Visibility="Collapsed" Margin="0,8,0,0">
+                                                <TextBlock x:Name="ExtraMusicText" Style="{StaticResource Caption}" FontSize="11.5"
+                                                           TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,4"
+                                                           AutomationProperties.Name="続けて流す曲"/>
+                                                <WrapPanel>
+                                                    <Button x:Name="AddMusicButton" Content="＋ 続けて流す曲を追加" Style="{StaticResource ChipButton}"
+                                                            Click="AddMusic" ToolTip="1曲目のあとに続けて流す曲を追加します（全部で5曲まで）"/>
+                                                    <Button x:Name="RemoveLastMusicButton" Content="最後に追加した曲を外す" Style="{StaticResource ChipButton}"
+                                                            Click="RemoveLastMusic" Visibility="Collapsed"/>
+                                                </WrapPanel>
+                                                <Expander x:Name="MusicOptionsExpander" Header="BGM の細かい設定（音量・開始位置・くり返し）"
+                                                          IsExpanded="False" Margin="0,6,0,0">
+                                                    <StackPanel Margin="0,4,0,0">
+                                                        <Label Content="曲の何秒目から流すか（秒）" Target="{Binding ElementName=MusicStartBox}"/>
+                                                        <TextBox x:Name="MusicStartBox" AutomationProperties.Name="曲の開始位置（秒）" Text="0"
+                                                                 local:UiHints.Placeholder="0" TextChanged="MusicOptionsChanged"/>
+                                                        <TextBlock Text="前奏を飛ばしたいときなどに。0 のままなら曲の最初から流れます。"
+                                                                   Style="{StaticResource Caption}" FontSize="11" Margin="0,0,0,6"/>
+                                                        <Label x:Name="MusicVolumeLabel" Content="音量：100%" Target="{Binding ElementName=MusicVolumeSlider}"/>
+                                                        <Slider x:Name="MusicVolumeSlider" AutomationProperties.Name="BGMの音量" Minimum="10" Maximum="200"
+                                                                Value="100" TickFrequency="10" IsSnapToTickEnabled="True" SmallChange="10" LargeChange="20"
+                                                                ValueChanged="MusicVolumeChanged" Margin="0,0,0,2"/>
+                                                        <TextBlock Text="100% が元の音量です。小さめにすると、落ち着いた雰囲気になります。"
+                                                                   Style="{StaticResource Caption}" FontSize="11" Margin="0,0,0,6"/>
+                                                        <CheckBox x:Name="MusicLoopCheck" Content="曲が動画より短いときは、くり返して流す"
+                                                                  Checked="MusicOptionsToggled" Unchecked="MusicOptionsToggled"/>
+                                                        <TextBlock Text="オフのときは、曲が終わったあと無音になります。最後の2秒はどちらも自然に小さくなります。"
+                                                                   Style="{StaticResource Caption}" FontSize="11" Margin="24,2,0,0"/>
+                                                    </StackPanel>
+                                                </Expander>
+                                            </StackPanel>
                                         </StackPanel>
                                     </Border>
 

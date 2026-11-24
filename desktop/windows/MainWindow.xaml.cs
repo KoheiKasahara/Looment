@@ -618,7 +618,12 @@ public partial class MainWindow : Window
             DayLimit.Text = settings.PerDay.ToString(CultureInfo.InvariantCulture);
             EventLimit.Text = settings.PerEvent.ToString(CultureInfo.InvariantCulture);
             MonthLimit.Text = settings.PerMonth?.ToString(CultureInfo.InvariantCulture) ?? "";
-            Layout.SelectedIndex = settings.Output == "Portrait1080p" ? 1 : 0;
+            Layout.SelectedIndex = settings.Output switch
+            {
+                "Portrait1080p" => 1,
+                "Square1080p" => 2,
+                _ => 0
+            };
             GroupBursts.IsChecked = settings.GroupBursts;
         }
         finally
@@ -751,13 +756,20 @@ public partial class MainWindow : Window
         return new ProjectSettings(
             SettingsName.Text.Trim(), WireDay.From(first), WireDay.From(last), target,
             perMonth, perDay, perEvent, GroupBursts.IsChecked == true,
-            Layout.SelectedIndex == 1 ? "Portrait1080p" : "Landscape1080p",
+            Layout.SelectedIndex switch
+            {
+                1 => "Portrait1080p",
+                2 => "Square1080p",
+                _ => "Landscape1080p"
+            },
             photoDurationMs,
             existing?.Transition ?? "None",
             existing?.TransitionDurationMs ?? 500,
             existing?.ShowCaptureDate ?? false,
             existing?.OpeningSlide,
-            existing?.EndingSlide);
+            existing?.EndingSlide,
+            existing?.PhotoFit ?? "Letterbox",
+            existing?.Motion ?? "None");
     }
 
     private async void SaveSettings(object sender, RoutedEventArgs args) => await SaveSettingsCoreAsync(andPlan: false);

@@ -548,6 +548,8 @@ pub fn manifest_seed(
         show_capture_date: settings.show_capture_date,
         opening_slide: settings.opening_slide,
         ending_slide: settings.ending_slide,
+        photo_fit: settings.photo_fit,
+        motion: settings.motion,
         assets,
     })
 }

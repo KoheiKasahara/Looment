@@ -213,3 +213,48 @@ fn within(value: &str, seconds: f64, tolerance: f64) -> bool {
         .parse::<f64>()
         .is_ok_and(|value| (value - seconds).abs() <= tolerance)
 }
+
+/// What the streaming renderer needs to know about a copied video clip.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ClipInfo {
+    /// Displayed size, after the clip's rotation is applied.
+    pub width: u32,
+    pub height: u32,
+    pub duration_ms: u32,
+}
+
+/// Parse `ffprobe -show_streams -show_format -of json` for the first video
+/// stream. Rotation comes from the display matrix (or the legacy tag).
+pub(crate) fn clip_info(bytes: &[u8]) -> Option<ClipInfo> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let stream = value["streams"]
+        .as_array()?
+        .iter()
+        .find(|stream| stream["codec_type"] == "video")?;
+    let width = u32::try_from(stream["width"].as_u64()?).ok()?;
+    let height = u32::try_from(stream["height"].as_u64()?).ok()?;
+    if !(16..=8192).contains(&width) || !(16..=8192).contains(&height) {
+        return None;
+    }
+    let rotation = stream["side_data_list"]
+        .as_array()
+        .and_then(|list| list.iter().find_map(|side| side["rotation"].as_f64()))
+        .or_else(|| stream["tags"]["rotate"].as_str()?.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let quarter = ((rotation / 90.0).round() as i64).rem_euclid(4);
+    let (width, height) = if quarter % 2 == 1 {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let seconds = |text: &serde_json::Value| text.as_str()?.parse::<f64>().ok();
+    let duration = seconds(&stream["duration"]).or_else(|| seconds(&value["format"]["duration"]))?;
+    if !duration.is_finite() || duration <= 0.0 || duration > 24.0 * 3600.0 {
+        return None;
+    }
+    Some(ClipInfo {
+        width,
+        height,
+        duration_ms: (duration * 1000.0) as u32,
+    })
+}

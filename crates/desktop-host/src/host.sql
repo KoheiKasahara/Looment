@@ -38,3 +38,11 @@ CREATE TABLE IF NOT EXISTS desktop_job_music (
     job_id INTEGER PRIMARY KEY REFERENCES desktop_jobs(id) ON DELETE CASCADE,
     path TEXT NOT NULL CHECK(length(path) BETWEEN 1 AND 32767)
 ) STRICT;
+
+-- Further tracks played after the first one, in `position` order.
+CREATE TABLE IF NOT EXISTS desktop_job_music_extra (
+    job_id INTEGER NOT NULL REFERENCES desktop_jobs(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK(position BETWEEN 1 AND 4),
+    path TEXT NOT NULL CHECK(length(path) BETWEEN 1 AND 32767),
+    PRIMARY KEY(job_id, position)
+) STRICT;

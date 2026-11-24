@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 
 pub use inventory::{ExtensionCounts, count_extensions};
 pub use metadata::{CaptureTime, ExifSource, ExifStatus, OffsetStatus};
-pub use normalize::{HASH_VERSION, NORMALIZATION_VERSION, RENDER_NORMALIZATION_VERSION};
+pub use normalize::{Fit, HASH_VERSION, NORMALIZATION_VERSION, RENDER_NORMALIZATION_VERSION, fit_rgb};
 pub use source::write_new_thumbnail;
 
 pub const MIB: u64 = 1024 * 1024;
@@ -231,22 +231,40 @@ impl RenderPixels<'_> {
     pub fn as_rgb8(&self) -> &[u8] {
         self.image.as_raw()
     }
+
+    /// Release the memory reservation and keep only the fitted frame.
+    pub fn into_image(self) -> image::RgbImage {
+        self.image
+    }
 }
 
 impl<'a> VerifiedImage<'a> {
     /// Normalize one fitted, opaque 1080p frame with black padding.
     pub fn into_letterbox(self, dimensions: (u32, u32)) -> Result<RenderPixels<'a>, Skip> {
-        if !matches!(dimensions, (1920, 1080) | (1080, 1920)) {
+        self.into_frame(dimensions, Fit::Letterbox)
+    }
+
+    /// Normalize one opaque 1080p frame using the requested fit.
+    pub fn into_frame(self, dimensions: (u32, u32), fit: Fit) -> Result<RenderPixels<'a>, Skip> {
+        if !RENDER_DIMENSIONS.contains(&dimensions) {
             return Err(Skip::PixelLimit);
         }
         let decoded = self.decoded;
-        let image = normalize::letterbox(&decoded.pixels, decoded.metadata.orientation, dimensions);
+        let image = normalize::fit_frame(
+            &decoded.pixels,
+            decoded.metadata.orientation,
+            dimensions,
+            fit,
+        );
         Ok(RenderPixels {
             image,
             _reservation: decoded.reservation,
         })
     }
 }
+
+/// Output frame sizes the renderer may request.
+pub const RENDER_DIMENSIONS: [(u32, u32); 3] = [(1920, 1080), (1080, 1920), (1080, 1080)];
 
 /// Read and hash one bounded owned snapshot. Pixel decoding runs only for the
 /// exact bytes approved by the caller. The caller owns source/root eligibility.
