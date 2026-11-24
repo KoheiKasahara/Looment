@@ -4,7 +4,7 @@ Momentia は、写真を選別して1枚1秒の振り返り動画を作る Windo
 
 ## 合成素材の開発デモを起動する
 
-Windows x64 の WPF 画面、Rust ホスト、SQLite カタログ、メディアワーカーを使います。デモは内蔵の合成素材で索引、候補レビュー、並べ替え、MP4 書き出しを試せます。私的な写真の登録と家族配布には [残る受入条件](docs/release-offline.md) があります。
+Windows x64 の WPF 画面、Rust ホスト、SQLite カタログ、メディアワーカーを使います。デモは内蔵の合成素材で索引、候補レビュー、並べ替え、MP4 書き出しを試せます。個人素材の通常利用と家族配布には [残る受入条件](docs/release-offline.md) があります。
 
 開発時は Windows x64、PowerShell 7.2 以降、Git、.NET 10 SDK、Rust 1.100.0 Windows GNU と x64 の MinGW-w64 コンパイラ一式を用意します。Cargo の固定依存は事前にキャッシュします。起動には現在のセキュリティパッチが入った Windows x64 .NET 10 Desktop Runtime が必要です。[.NET 10 の公式配布](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
 
@@ -13,7 +13,7 @@ pwsh -NoProfile -File tools/dev/Build.ps1
 pwsh -NoProfile -File tools/dev/Launch.ps1
 ```
 
-作業用ツールチェーンの場合は `Build.ps1` に `-CargoHome`、`-RustupHome`、`-GnuBin`（gcc.exe・ar.exe・dlltool.exe のあるフォルダー）、`-DotnetSdk`（SDK の dotnet.exe）、`-RuntimeRoot`（検証済みの .NET x64 ランタイムルート）を指定できます。ビルドのたびに `out/local-demo/` に新しい起動フォルダーを作成します。`Launch.ps1` はビルド時のハッシュとランタイムを確認して起動します。以前のビルドは `-Build` にフォルダー名を指定して起動できます。[ビルド・オフライン受入手順](docs/release-offline.md)
+作業用ツールチェーンの場合は `Build.ps1` に `-CargoHome`、`-RustupHome`、`-GnuBin`（gcc.exe・ar.exe・dlltool.exe のあるフォルダー）、`-DotnetSdk`（SDK の dotnet.exe）、`-RuntimeRoot`（検証済みの .NET x64 ランタイムルート）を指定できます。ビルドのたびに `out/local-demo/` に新しい起動フォルダーを作成します。無引数の `Launch.ps1` は最新の合成デモを選び、ファイルのハッシュとランタイムを確認して起動します。以前の合成デモは `-Build` にフォルダー名を指定して起動できます。[ビルド・オフライン受入手順](docs/release-offline.md)
 
 1. **プロジェクト** で **合成デモを作成** を選びます。
 2. **保存元・索引** で合成保存元を選択し、索引を更新します。
@@ -23,7 +23,16 @@ pwsh -NoProfile -File tools/dev/Launch.ps1
 
 ## 個人用プレビュー
 
-`tools/dev/Build.ps1 -PersonalLocal` で、合成デモと別のカタログを使う個人用プレビューを作成できます。起動後に **プロジェクトを作成** → **フォルダーを追加** と進み、ローカル NTFS フォルダーの絶対パスを入力します。登録後に **メタデータを走査** し、続けて **画像解析を確認** で JPEG・PNG の読み取りを承認します。プレビューは保存元1件、解析対象512件までを想定しています。通常の合成デモでは個人フォルダーの登録は無効です。個人用プレビューの配布に向けたオフライン動作とクラッシュ時の通信の検証は未完了です。
+個人用プレビューは、明示的に選ぶ開発者向け機能です。合成デモとは別のカタログを使います。
+
+```powershell
+pwsh -NoProfile -File tools/dev/Build.ps1 -PersonalLocal
+pwsh -NoProfile -File tools/dev/Launch.ps1 -PersonalLocal
+```
+
+`Launch.ps1 -PersonalLocal` は最新の個人用プレビューを選びます。個人用プレビューの版を指定する場合も、`-PersonalLocal` と `-Build <フォルダー名>` を併用します。指定した用途とビルドが一致しない場合は起動を拒否します。
+
+起動後に **プロジェクトを作成** → **フォルダーを追加** と進み、ローカル NTFS フォルダーの絶対パスを入力します。登録後に **メタデータを走査** し、続けて **画像解析を確認** で JPEG・PNG の読み取りを承認します。保存元は1件、解析対象は最大512件です。プレビューではまず生成した素材で操作を確認してください。隔離環境でのオフライン動作、通常時・クラッシュ時の通信と WER の確認（#1）、家族向け配布の受入は未完了です。[隔離試験の範囲](docs/poc-native-preview.md#独立端末での受入)・[配布前の条件](docs/release-offline.md)
 
 ## 設計・検証の記録
 

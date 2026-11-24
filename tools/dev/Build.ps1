@@ -39,6 +39,8 @@ try {
         SQLITE_MAX_EXPR_DEPTH = $null
         SQLITE_MAX_COLUMN = $null
         MOMENTIA_SYNTHETIC_TEST_NAMESPACE = $null
+        MOMENTIA_SYNTHETIC_TEST_WIDE = $null
+        MOMENTIA_LOCAL_SOURCE_TEST_SCOPE_JSON = $null
     }
     if ($CargoHome) {
         $environment.CARGO_HOME = Assert-LocalPath $CargoHome
@@ -156,7 +158,8 @@ try {
         sha256 = $hashes
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $stage 'build.json') -Encoding utf8
     Write-Host "Built $($origin.purpose) at $app"
-    Write-Host "Launch from this checkout using tools/dev/Launch.ps1."
+    $launchOption = if ($PersonalLocal) { ' -PersonalLocal' } else { '' }
+    Write-Host "Launch from this checkout using tools/dev/Launch.ps1 -Build $id$launchOption"
 } finally {
     if ($buildLock) { $buildLock.Dispose() }
     Pop-Location
