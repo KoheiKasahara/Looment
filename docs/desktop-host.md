@@ -2,9 +2,9 @@
 
 WPF は隣接する `momentia-desktop-host.exe` を引数なしで起動する。ホストは Windows の `SEM_FAILCRITICALERRORS` と `SEM_NOGPFAULTERRORBOX` が親から継承されていることを確認する。標準入出力はローカルの JSON Lines v1 に使う。要求64KiBと応答1MiBの上限、版・引数・ID・ページサイズを検証する。生のパス、例外、SQL は応答に出さない。エンコーダのフォルダーと出力先は画面で明示選択する。[通信仕様](../desktop/protocol/README.md)
 
-## 合成デモの範囲
+## 合成試験の範囲
 
-ホストのモードは `synthetic_only`。ローカルに作る生成画像、生成したEXIF、未対応形式と破損画像の見本を使用する。デモのSQLiteと原本フォルダーは通常のカタログ領域から分離する。生成時に記録したボリューム・ファイルID、ファイル長、SHA-256の記録を用い、認めた名前だけをワーカーに渡す。許可済みパスの実体をワーカーのハンドルで照合し、JPEG/PNGは実際にコピーしたバイト列を照合してからデコードする。HEICと動画はメタデータだけ扱う。プレビューは承認済み素材の現行IDと生成時のバイト証拠に結び付ける。
+通常のホストは `personal_local` で、利用者が登録したローカルフォルダーを扱う。`synthetic-test` を指定してビルドしたホストは `synthetic_only` で、生成画像、生成したEXIF、未対応形式と破損画像の見本を使用する。試験のSQLiteと原本フォルダーは個人用のカタログ領域から分離する。生成時に記録したボリューム・ファイルID、ファイル長、SHA-256の記録を用い、認めた名前だけをワーカーに渡す。許可済みパスの実体をワーカーのハンドルで照合し、JPEG/PNGは実際にコピーしたバイト列を照合してからデコードする。HEICと動画はメタデータだけ扱う。プレビューは承認済み素材の現行IDと生成時のバイト証拠に結び付ける。
 
 ホストと画像ワーカーは同じリビジョンでビルドし、2本を一緒に置く。許可リストを理解する内部メッセージ v4 は新しいメッセージ名を使い、旧版ワーカーでの受理を防ぐ。ローカル合成試験の範囲は固定NTFS上の生成デモと、試験認可を組み込んだ外部生成フォルダー。私的な写真、実際のGoogle Driveや外付けHDDは試験対象外。[ローカル保存元の登録境界](local-source-enrollment.md)
 
@@ -35,11 +35,11 @@ cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manife
 cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml
 ```
 
-独立した結合試験はビルド時に `MOMENTIA_SYNTHETIC_TEST_NAMESPACE` を新しいGUIDに設定してからホストを再ビルドする。製品候補をビルドする場合は未設定のシェルを使う。次のテストは作成した合成写真とジョブだけを対象とし、既存のホスト利用とは別領域で行う。 `--encoder` を指定すると、設定したエンコーダでの書き出し、衝突、取り消し、回復と、独立したffprobeおよびフレーム連結点の復号まで検証する。
+独立した結合試験はビルド時に `MOMENTIA_SYNTHETIC_TEST_NAMESPACE` を新しいGUIDに設定し、`--features synthetic-test` でホストを再ビルドする。次のテストは作成した合成写真とジョブだけを対象とし、既存のホスト利用とは別領域で行う。 `--encoder` を指定すると、設定したエンコーダでの書き出し、衝突、取り消し、回復と、独立したffprobeおよびフレーム連結点の復号まで検証する。
 
 ```powershell
 $env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
-cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml
+cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features synthetic-test
 py -B crates/desktop-host/tests/windows_host.py --namespace $env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE --host (Join-Path $env:CARGO_TARGET_DIR 'release/momentia-desktop-host.exe') --encoder '<検証済みのP0-B一式>'
 ```
 

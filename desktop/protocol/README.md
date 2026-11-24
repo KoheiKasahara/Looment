@@ -34,9 +34,9 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 
 連写分割は `apply_edits` の `{"SplitBurst":{"anchor":AssetKey,"member":AssetKey}}` を使う。期待版は連写一覧を読み出した現行の保存済み選別版とする。指定素材はその連写に属し、グループには2枚以上が必要。再選別後、指定素材を独立した連写単位として扱い、撮影日時・イベント・各枠制限は維持する。採用枠に現れた場合は `manual.burst_separated:true`。Undo/Redoは通常の編集履歴を使う。
 
-v1の `mode` は通常の `synthetic_only` と明示起動の `personal_local`。WPFはランチャーが設定した起動モードと応答を照合し、一致する場合にだけプロジェクトを読み込む。設定がない直接起動は `synthetic_only` とする。ホストが許可された素材の範囲を強制し、URL、shell、任意SQLを受け付けない。個人用プレビューのプライバシー検証は未完了。利用者が明示選択したエンコーダのディレクトリとMP4出力パスを実体と照合し、配布・上書きの条件を検証する。
+v1の `mode` は通常起動の `personal_local` と、合成試験専用の `synthetic_only`。通常のWPFは `personal_local` の応答を確認してからプロジェクトを読み込む。試験ハーネスでは合成試験専用ホストとの接続も検証する。ホストが許可された素材の範囲を強制し、URL、shell、任意SQLを受け付けない。個人用プレビューのプライバシー検証は未完了。利用者が明示選択したエンコーダのディレクトリとMP4出力パスを実体と照合し、配布・上書きの条件を検証する。
 
-`local_sources_get` はローカルフォルダーの登録可否と登録済みの `source_id` を返す。通常のホストは `privacy_gate_pending` で、未登録時やゲートが閉じているときのIDはnull。試験専用の `synthetic_test` は `synthetic_only` のホストに限る。 `personal_local` のホストは同名の登録状態を返す。有効な状態では、利用者が指定したフォルダーのパスと再接続するUUIDを `local_source_prepare` に渡せる。新規登録は `reconnect_source_id:null`。画面で利用者が確認した後、`local_source_confirm` に期限付きの `confirmation_id` を渡す。登録済みのUUIDでメタデータ先行の `scan_start` と既存の保存元ページを使う。保存元のフルパスはUIへ返さない。[ローカル保存元の登録境界](../../docs/local-source-enrollment.md)
+`local_sources_get` はローカルフォルダーの登録可否と登録済みの `source_id` を返す。 `personal_local` のホストは同名の登録状態を返す。 `synthetic_only` のホストは試験用の登録状態 `synthetic_test` または `privacy_gate_pending` を返す。未登録時やゲートが閉じているときのIDはnull。有効な状態では、利用者が指定したフォルダーのパスと再接続するUUIDを `local_source_prepare` に渡せる。新規登録は `reconnect_source_id:null`。画面で利用者が確認した後、`local_source_confirm` に期限付きの `confirmation_id` を渡す。登録済みのUUIDでメタデータ先行の `scan_start` と既存の保存元ページを使う。保存元のフルパスはUIへ返さない。[ローカル保存元の登録境界](../../docs/local-source-enrollment.md)
 
 完了済み走査の画像を利用者が解析するときは `local_source_analysis_prepare` の `eligible_count` を確認画面に表示し、承認を受けてから `local_source_analysis_confirm` に確認IDを渡す。履歴の `kind:"scan", action:"image_analysis"` は画像解析専用。解析の再試行は新しい確認を取得する。通常ホストの解析操作は `source_privacy_gate_pending` を返す。
 

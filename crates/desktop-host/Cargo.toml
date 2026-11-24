@@ -6,9 +6,9 @@ rust-version = "1.100"
 publish = false
 
 [features]
-local-source-test = []
-catalog-scale-test = []
-personal-local = []
+synthetic-test = []
+local-source-test = ["synthetic-test"]
+catalog-scale-test = ["synthetic-test"]
 
 [dependencies]
 base64 = "=0.22.1"
