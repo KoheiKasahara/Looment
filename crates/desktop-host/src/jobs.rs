@@ -366,8 +366,10 @@ impl Host {
         }
         self.reap()?;
         match request.op.as_str() {
-            "hello" => Ok(json!({"mode":if crate::PERSONAL_LOCAL { "personal_local" } else { "synthetic_only" },
-                "can_export":self.encoder.verified})),
+            "hello" => Ok(
+                json!({"mode":if crate::PERSONAL_LOCAL { "personal_local" } else { "synthetic_only" },
+                "can_export":self.encoder.verified}),
+            ),
             "encoder_get" => Ok(self.encoder.state()),
             "encoder_configure" => {
                 let arg: DirectoryArg = request.decode()?;

@@ -173,8 +173,18 @@ impl Core {
     pub fn open(namespace: &str) -> Result<Self> {
         #[cfg(feature = "catalog-scale-test")]
         crate::catalog_scale::check_namespace(namespace)?;
-        let mut catalog = Catalog::open_desktop_sandbox(namespace)?;
-        let workspace = Arc::new(SyntheticWorkspace::open(namespace)?);
+        let (mut catalog, workspace) = if crate::PERSONAL_TEST {
+            (
+                Catalog::open_personal_test_sandbox(namespace)?,
+                SyntheticWorkspace::open_personal_test(namespace)?,
+            )
+        } else {
+            (
+                Catalog::open_desktop_sandbox(namespace)?,
+                SyntheticWorkspace::open(namespace)?,
+            )
+        };
+        let workspace = Arc::new(workspace);
         let scope = catalog.project_transaction(|tx| -> Result<Option<demo::Scope>> {
             projects::migrate(tx)?;
             tx.execute_batch(include_str!("host.sql"))?;
@@ -331,11 +341,14 @@ impl Core {
     fn scoped_members(&self) -> Result<BTreeMap<MediaId, (RevisionId, SourceId)>> {
         let mut members = BTreeMap::new();
         if !self.personal_local() {
-            members.extend(self.entries()?.into_iter()
-                .filter_map(|entry| Some((entry.media_id?, (entry.revision_id?, entry.source_id)))));
+            members.extend(self.entries()?.into_iter().filter_map(|entry| {
+                Some((entry.media_id?, (entry.revision_id?, entry.source_id)))
+            }));
         }
         if let Some(source) = self.enrollment.source() {
-            let keys = self.catalog.source_revision_keys(source, 513)?;
+            let keys = self
+                .catalog
+                .source_revision_keys(source, 513, !self.personal_local())?;
             if keys.len() > 512 {
                 return Err(Fault::new("catalog_integrity_error"));
             }
@@ -352,7 +365,10 @@ impl Core {
         if self.personal_local() {
             return self.enrollment.source().is_some_and(|registered| {
                 source.is_none_or(|source| source == registered)
-                    && self.catalog.source_has_content(registered, evidence).unwrap_or(false)
+                    && self
+                        .catalog
+                        .source_has_content(registered, evidence)
+                        .unwrap_or(false)
             });
         }
         self.scope.as_ref().is_some_and(|scope| {
@@ -530,7 +546,8 @@ impl Core {
             }
             "local_source_prepare" => {
                 let args: LocalPrepareArgs = request.decode()?;
-                if self.enrollment.state() != momentia_catalog::LocalSourceState::PrivacyGatePending {
+                if self.enrollment.state() != momentia_catalog::LocalSourceState::PrivacyGatePending
+                {
                     self.source()?;
                 }
                 let intent = args
@@ -616,13 +633,18 @@ impl Core {
             }
             "sources_page" => {
                 let args: PageArgs<String> = request.decode()?;
-                let mut approved: Vec<_> = self.read_sources().into_iter().map(|source| source.0).collect();
+                let mut approved: Vec<_> = self
+                    .read_sources()
+                    .into_iter()
+                    .map(|source| source.0)
+                    .collect();
                 approved.sort_unstable();
                 let mut rows = Vec::new();
-                for id in approved
-                    .into_iter()
-                    .filter(|id| args.after.as_deref().is_none_or(|after| id.as_str() > after))
-                {
+                for id in approved.into_iter().filter(|id| {
+                    args.after
+                        .as_deref()
+                        .is_none_or(|after| id.as_str() > after)
+                }) {
                     let row = self.source_row_by_id(&id)?;
                     rows.push(json!({"source_id":row.id.0,"kind":source_kind_code(row.kind),
                         "guidance":guidance_code(row.guidance),"available":row.available,

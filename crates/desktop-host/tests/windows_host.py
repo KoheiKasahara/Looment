@@ -17,7 +17,7 @@ import time
 
 
 class Host:
-    def __init__(self, executable):
+    def __init__(self, executable, synchronized_fixture=None):
         self.id = 0
         flags = ctypes.WinDLL("kernel32").GetErrorMode()
         ctypes.WinDLL("kernel32").SetErrorMode(flags | 3)
@@ -27,6 +27,8 @@ class Host:
             if name in os.environ
         }
         env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
+        if synchronized_fixture is not None:
+            env["OneDrive"] = str(synchronized_fixture)
         self.proc = subprocess.Popen([executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, cwd=executable.parent, env=env)
         self.lines = queue.Queue()

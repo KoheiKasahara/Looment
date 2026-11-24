@@ -69,13 +69,19 @@ fn personal_folder_requires_confirmation_and_survives_reopen() -> Test {
     let before = fs::metadata(&input)?.modified()?;
     let mut catalog = Catalog::open_desktop_sandbox(&namespace)?;
     let mut locked = LocalSourceEnrollment::locked();
-    assert!(matches!(locked.prepare(folder.clone(), LocalSourceIntent::Register),
-        Err(CatalogError::PrivacyGatePending)));
+    assert!(matches!(
+        locked.prepare(folder.clone(), LocalSourceIntent::Register),
+        Err(CatalogError::PrivacyGatePending)
+    ));
     let mut enrollment = LocalSourceEnrollment::personal_local(&mut catalog)?;
     let prompt = enrollment.prepare(folder, LocalSourceIntent::Register)?;
     assert!(enrollment.source().is_none());
     let source = enrollment.confirm(&mut catalog, &worker, &prompt.confirmation_id)?;
-    assert!(enrollment.confirm(&mut catalog, &worker, &prompt.confirmation_id).is_err());
+    assert!(
+        enrollment
+            .confirm(&mut catalog, &worker, &prompt.confirmation_id)
+            .is_err()
+    );
     assert_eq!(scan(&mut catalog, &worker, &source, false)?.observed, 1);
     assert!(catalog.selection_page(None, 10)?.is_empty());
     assert!(catalog.queue_analysis(&source, 1).is_err());
@@ -83,7 +89,13 @@ fn personal_folder_requires_confirmation_and_survives_reopen() -> Test {
     assert_eq!(prompt.eligible_count, 1);
     let approval = enrollment.confirm_analysis(&catalog, &prompt.confirmation_id)?;
     catalog.queue_approved_analysis(&approval, 1)?;
-    assert_eq!(catalog.run_next(&worker, TWENTY, || false)?.unwrap().processed, 1);
+    assert_eq!(
+        catalog
+            .run_next(&worker, TWENTY, || false)?
+            .unwrap()
+            .processed,
+        1
+    );
     drop(catalog);
     let mut catalog = Catalog::open_desktop_sandbox(&namespace)?;
     let enrollment = LocalSourceEnrollment::personal_local(&mut catalog)?;
@@ -93,6 +105,50 @@ fn personal_folder_requires_confirmation_and_survives_reopen() -> Test {
     assert!(catalog.source_has_content(&source, rows[0].exact_content.unwrap())?);
     assert_eq!(fs::metadata(&input)?.modified()?, before);
     assert_eq!(fs::read(input)?, JPEG);
+    Ok(())
+}
+
+#[test]
+fn personal_limit_counts_existing_assets_and_keeps_missing_history() -> Test {
+    let (namespace, folder, catalog, worker) = setup()?;
+    drop(catalog);
+    let mut catalog = Catalog::open_desktop_sandbox(&namespace)?;
+    let mut enrollment = LocalSourceEnrollment::personal_local(&mut catalog)?;
+    let registration = enrollment.prepare(folder, LocalSourceIntent::Register)?;
+    let source = enrollment.confirm(&mut catalog, &worker, &registration.confirmation_id)?;
+    assert_eq!(scan(&mut catalog, &worker, &source, false)?.observed, 0);
+    catalog.project_transaction::<_, rusqlite::Error>(|tx| {
+        // Reproduce a partial/incremental queue without decoding hundreds of images.
+        tx.execute("INSERT INTO content_groups(id,byte_length,sha256,byte_variant) VALUES(1,1,zeroblob(32),0)", [])?;
+        tx.execute_batch("WITH RECURSIVE n(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM n WHERE id<500)
+            INSERT INTO media(id) SELECT id FROM n;
+            INSERT INTO revisions(id,media_id,group_id,analysis_ok) SELECT id,id,1,1 FROM media;
+            UPDATE media SET current_revision=id;")?;
+        tx.execute("WITH RECURSIVE n(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM n WHERE id<513)
+            INSERT INTO locations(id,source_id,media_id,relative,identity,byte_size,mtime,format,seen,pending)
+            SELECT id,?1,CASE WHEN id<=500 THEN id END,CAST(printf('%d.jpg',id) AS BLOB),zeroblob(24),1,0,'jpeg',1,(id>500) FROM n",
+            [&source.0])?;
+        Ok(())
+    })?;
+    assert!(matches!(
+        enrollment.prepare_analysis(&catalog, &source),
+        Err(CatalogError::InvalidRequest)
+    ));
+    catalog.project_transaction::<_, rusqlite::Error>(|tx| {
+        tx.execute("UPDATE locations SET missing=1 WHERE id=1", [])?;
+        Ok(())
+    })?;
+    assert_eq!(
+        enrollment
+            .prepare_analysis(&catalog, &source)?
+            .eligible_count,
+        13
+    );
+    assert_eq!(
+        catalog.source_revision_keys(&source, 513, false)?.len(),
+        499
+    );
+    assert_eq!(catalog.source_revision_keys(&source, 513, true)?.len(), 500);
     Ok(())
 }
 

@@ -162,6 +162,18 @@ fn open(path: &Path, read_data: bool) -> io::Result<File> {
 
 pub(crate) type Identity = [u8; 24];
 
+pub(crate) fn fixed_drive(path: &Path) -> bool {
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let (Prefix::Disk(drive) | Prefix::VerbatimDisk(drive)) = prefix.kind() else {
+        return false;
+    };
+    let drive = [u16::from(drive), b':' as u16, b'\\' as u16, 0];
+    // The buffer names a drive root only; provider directories are never entered.
+    unsafe { GetDriveTypeW(drive.as_ptr()) == DRIVE_FIXED }
+}
+
 pub(crate) fn identity(file: &File) -> io::Result<Identity> {
     let mut info = FILE_ID_INFO::default();
     // FileIdInfo requires a writable FILE_ID_INFO of exactly this size.

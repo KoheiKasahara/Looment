@@ -35,8 +35,16 @@ pub fn settings() -> ProjectSettings {
 pub fn personal_settings() -> ProjectSettings {
     ProjectSettings::new(
         "写真の振り返り".into(),
-        LocalDay { year: 1970, month: 1, day: 1 },
-        LocalDay { year: 2099, month: 12, day: 31 },
+        LocalDay {
+            year: 1970,
+            month: 1,
+            day: 1,
+        },
+        LocalDay {
+            year: 2099,
+            month: 12,
+            day: 31,
+        },
         30,
     )
 }

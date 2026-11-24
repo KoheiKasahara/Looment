@@ -43,6 +43,10 @@ impl MetadataScope {
         }
     }
 
+    pub(crate) fn is_personal(&self) -> bool {
+        self.container.is_none() && self.files.is_none()
+    }
+
     pub(crate) fn file(&self, identity: &[u8], bytes: u64) -> Option<&MetadataPermit> {
         self.files
             .as_ref()?
@@ -267,9 +271,10 @@ impl LocalSourceEnrollment {
         self.pending = None;
         self.analysis = None;
         if !local_folder(&path)
-            || self.proof.as_ref().is_some_and(|proof| {
-                path.parent() != Some(proof.container.as_path())
-            })
+            || self
+                .proof
+                .as_ref()
+                .is_some_and(|proof| path.parent() != Some(proof.container.as_path()))
         {
             return Err(CatalogError::IneligibleSource);
         }
