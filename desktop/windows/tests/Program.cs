@@ -159,9 +159,19 @@ internal static partial class Program
         Check(!Labels.Error("scan_timed_out").Contains("scan_timed_out", StringComparison.Ordinal) &&
             !Labels.Error("host_job_failed").Contains("host_job_failed", StringComparison.Ordinal), "job failures have labels");
         Check(HostProcess.TimeoutFor("export_start") > HostProcess.TimeoutFor("thumbnail"), "music hashing gets a longer timeout");
+        Check(HostProcess.TimeoutFor("music_inspect") > HostProcess.TimeoutFor("thumbnail"), "music duration inspect gets a longer timeout");
         Check(new[] { "encoder_soundtrack_required", "export_music_unavailable", "export_music_changed",
-            "export_music_path_unsafe", "export_music_unsupported" }.All(code => !Labels.Error(code).Contains(code, StringComparison.Ordinal)),
-            "music failures have labels");
+            "export_music_path_unsafe", "export_music_unsupported", "export_duration_limit" }.All(code => !Labels.Error(code).Contains(code, StringComparison.Ordinal)),
+            "music and duration failures have labels");
+        Check(DurationFormatting.TryParseSecondsToMs("1.5", 500, 10_000, out uint parsedDur) && parsedDur == 1500 &&
+            !DurationFormatting.TryParseSecondsToMs("0.3", 500, 10_000, out _) &&
+            !DurationFormatting.TryParseSecondsToMs("1.25", 500, 10_000, out _), "photo duration parser");
+        BgmCountPlan exactBgm = BgmPlanner.Calculate(96_000, 1500, 3000, 3000, 120);
+        Check(exactBgm.RecommendedCount == 60 && !exactBgm.ClampedToMax && !exactBgm.TooShortForSlides, "bgm exact count with slides");
+        BgmCountPlan clampedBgm = BgmPlanner.Calculate(186_000, 1000, 3000, 3000, 120);
+        Check(clampedBgm.RecommendedCount == 120 && clampedBgm.ClampedToMax && clampedBgm.SuggestedPhotoDurationMs == 1500, "bgm clamped count suggests duration");
+        BgmCountPlan shortBgm = BgmPlanner.Calculate(4000, 1000, 3000, 3000, 120);
+        Check(shortBgm.RecommendedCount == 1 && shortBgm.TooShortForSlides, "bgm shorter than slides");
         Check(MainWindow.IsUnderKnownOneDrive(@"C:\OneDrive\albums\out.mp4", [@"c:\OneDrive\"]), "OneDrive folder");
         Check(!MainWindow.IsUnderKnownOneDrive(@"C:\OneDriveArchive\out.mp4", [null, @"C:\OneDrive"]), "OneDrive sibling");
         Check(MainWindow.PersonalFolderPath(@"""C:\写真\生成素材""") == @"C:\写真\生成素材" &&
@@ -192,6 +202,10 @@ internal static partial class Program
                 ExpectFault(() => image.Decode(new AssetKey(52, 1)), "thumbnail_invalid");
                 break;
             case "encoder_get" or "encoder_configure": Protocol.Decode<EncoderInfo>(raw, id); break;
+            case "music_inspect":
+                MusicInfo musicInfo = Protocol.Decode<MusicInfo>(raw, id);
+                Check(musicInfo.Format == "mp3" && musicInfo.DurationMs == 92500, "music inspect response");
+                break;
             case "jobs_page": Protocol.Decode<JobPage>(raw, id); break;
             case "local_sources_get": Protocol.Decode<LocalSourcesState>(raw, id); break;
             case "local_source_prepare": Protocol.Decode<LocalSourceProposal>(raw, id); break;
@@ -267,6 +281,61 @@ internal static partial class Program
                     && edits[1]!["Media"]!["change"]!["Decision"]!.GetValue<string>() == "Include"
                     && edits[2]!["Media"]!["change"]!["Order"]!.GetValue<int>() == 0, "swap is one typed edit");
                 var navigation = Element<ListBox>(window, "Navigation");
+
+                // Exercise duration setting, video editor (slides/transition/date), and per-photo caption.
+                navigation.SelectedIndex = 2;
+                await UntilAsync(() => Element<Button>(window, "SaveSettingsButton").IsEnabled);
+                Element<TextBox>(window, "PhotoDurationBox").Text = "1.5";
+                Check(Element<TextBlock>(window, "DurationPreviewText").Text.Contains("1.5秒", StringComparison.Ordinal),
+                    "settings duration preview reflects photo duration");
+
+                navigation.SelectedIndex = 4;
+                await UntilAsync(() => Element<ListBox>(window, "TimelineList").Items.Count > 0 &&
+                    Element<Button>(window, "SaveCaptionButton").IsEnabled);
+                fixtureHost.LastEdits = null;
+                Element<TextBox>(window, "SlotCaptionBox").Text = "はじめての海！";
+                Click(window, "SaveCaptionButton");
+                await UntilAsync(() => fixtureHost.LastEdits is not null);
+                JsonArray capEdits = fixtureHost.LastEdits!["edits"]!.AsArray();
+                Check(capEdits.Count == 1 &&
+                    capEdits[0]!["Media"]!["change"]!["Caption"]!.GetValue<string>() == "はじめての海！",
+                    "caption edit sends typed Caption change");
+
+                Element<TabControl>(window, "TimelineTabs").SelectedIndex = 1;
+                await UntilAsync(() => Element<Button>(window, "SaveVideoEditButton").IsEnabled);
+                Element<ComboBox>(window, "TransitionCombo").SelectedIndex = 1;
+                Element<TextBox>(window, "EditorPhotoDurationBox").Text = "2.0";
+                Element<CheckBox>(window, "ShowCaptureDateCheck").IsChecked = true;
+                Element<CheckBox>(window, "OpeningSlideCheck").IsChecked = true;
+                Element<TextBox>(window, "OpeningTitleBox").Text = "2026年 夏の思い出";
+                Element<TextBox>(window, "OpeningSubtitleBox").Text = "家族旅行";
+                Element<CheckBox>(window, "EndingSlideCheck").IsChecked = true;
+                Element<TextBox>(window, "EndingTitleBox").Text = "Thank you!";
+                Click(window, "SaveVideoEditButton");
+                await UntilAsync(() => fixtureHost.LastSettings is not null);
+                JsonObject savedSettings = fixtureHost.LastSettings!["settings"]!.AsObject();
+                Check(savedSettings["photo_duration_ms"]!.GetValue<uint>() == 2000 &&
+                    savedSettings["transition"]!.GetValue<string>() == "Crossfade" &&
+                    savedSettings["show_capture_date"]!.GetValue<bool>() &&
+                    savedSettings["opening_slide"]!["title"]!.GetValue<string>() == "2026年 夏の思い出" &&
+                    savedSettings["ending_slide"]!["title"]!.GetValue<string>() == "Thank you!" &&
+                    fixtureHost.LastSettings!["reselect"]?.GetValue<bool>() == true,
+                    "video editor saves slides, transition, duration, and capture date");
+
+                // Verify ExportButton remains reachable without scrolling at minimum window size (900x620).
+                window.Width = window.MinWidth;
+                window.Height = window.MinHeight;
+                window.UpdateLayout();
+                await Dispatcher.Yield(DispatcherPriority.Render);
+                Element<TabControl>(window, "TimelineTabs").SelectedIndex = 0;
+                window.UpdateLayout();
+                await Dispatcher.Yield(DispatcherPriority.Render);
+                var exportBtn = Element<Button>(window, "ExportButton");
+                var rootEl = (FrameworkElement)window.Content;
+                Rect exportBounds = exportBtn.TransformToAncestor(rootEl).TransformBounds(new Rect(exportBtn.RenderSize));
+                Check(!exportBounds.IsEmpty && new Rect(rootEl.RenderSize).Contains(exportBounds),
+                    "ExportButton fits within minimum 900x620 viewport");
+
                 var samples = new List<double>();
                 for (int count = 0; count < 36; count++)
                 {
@@ -646,7 +715,8 @@ internal static partial class Program
 
     private sealed class FixtureHost(Fixtures fixtures, int candidateCount = 0) : IHostSession
     {
-        internal JsonObject? LastEdits { get; private set; }
+        internal JsonObject? LastEdits { get; set; }
+        internal JsonObject? LastSettings { get; set; }
         public Task<T> CallAsync<T>(string operation, object arguments, CancellationToken cancellation = default)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -685,6 +755,15 @@ internal static partial class Program
                 else
                 {
                     data["next_after"] = 5;
+                }
+            }
+            if (operation == "project_settings")
+            {
+                JsonObject request = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!.AsObject();
+                LastSettings = request;
+                if (request["reselect"]?.GetValue<bool>() == true)
+                {
+                    data = fixtures.Data("project_settings_video_options");
                 }
             }
             if (operation is "apply_edits" or "undo" or "redo")

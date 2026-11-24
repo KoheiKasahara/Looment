@@ -148,6 +148,8 @@ struct SettingsArgs {
     project_id: ProjectId,
     expected_revision: Revision,
     settings: ProjectSettings,
+    #[serde(default)]
+    reselect: bool,
 }
 
 #[derive(Deserialize)]
@@ -600,13 +602,17 @@ impl Core {
             "project_settings" => {
                 let args: SettingsArgs = request.decode()?;
                 self.require_project(args.project_id)?;
+                let snapshot = args.reselect.then(|| self.snapshot()).transpose()?;
                 self.catalog.project_transaction(|tx| {
-                    projects::update_settings(
+                    let state = projects::update_settings(
                         tx,
                         args.project_id,
                         args.expected_revision,
                         &args.settings,
                     )?;
+                    if let Some(snapshot) = &snapshot {
+                        projects::regenerate(tx, args.project_id, state.revision, snapshot)?;
+                    }
                     view(tx, args.project_id)
                 })
             }

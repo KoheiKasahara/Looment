@@ -8,6 +8,96 @@ pub const FEATURE_CONFIGURATION_VERSION: u32 = 1;
 pub const PAGE_LIMIT: u32 = 500;
 const ANCHOR_LIMIT: u16 = 32;
 
+pub const VIDEO_FPS: u16 = 30;
+pub const DEFAULT_PHOTO_DURATION_MS: u32 = 1000;
+pub const MIN_PHOTO_DURATION_MS: u32 = 500;
+pub const MAX_PHOTO_DURATION_MS: u32 = 10_000;
+pub const DURATION_STEP_MS: u32 = 100;
+
+pub const DEFAULT_SLIDE_DURATION_MS: u32 = 3000;
+pub const MIN_SLIDE_DURATION_MS: u32 = 1000;
+pub const MAX_SLIDE_DURATION_MS: u32 = 10_000;
+
+pub const DEFAULT_TRANSITION_DURATION_MS: u32 = 500;
+pub const MIN_TRANSITION_DURATION_MS: u32 = 200;
+pub const MAX_TRANSITION_DURATION_MS: u32 = 1500;
+
+pub const MAX_SLIDE_TITLE_CHARS: usize = 80;
+pub const MAX_SLIDE_SUBTITLE_CHARS: usize = 120;
+pub const MAX_CAPTION_CHARS: usize = 80;
+
+fn default_photo_duration_ms() -> u32 {
+    DEFAULT_PHOTO_DURATION_MS
+}
+
+fn is_default_photo_duration_ms(value: &u32) -> bool {
+    *value == DEFAULT_PHOTO_DURATION_MS
+}
+
+fn default_slide_duration_ms() -> u32 {
+    DEFAULT_SLIDE_DURATION_MS
+}
+
+fn default_transition_duration_ms() -> u32 {
+    DEFAULT_TRANSITION_DURATION_MS
+}
+
+fn is_default_transition_duration_ms(value: &u32) -> bool {
+    *value == DEFAULT_TRANSITION_DURATION_MS
+}
+
+fn is_default_transition(value: &TransitionKind) -> bool {
+    *value == TransitionKind::None
+}
+
+pub fn duration_ms_to_frames(duration_ms: u32) -> u64 {
+    u64::from(duration_ms / DURATION_STEP_MS) * 3
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum TransitionKind {
+    #[default]
+    None,
+    Crossfade,
+    FadeBlack,
+    SlideLeft,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SlideTheme {
+    #[default]
+    Dark,
+    Warm,
+    Forest,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TitleSlide {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub subtitle: String,
+    #[serde(default = "default_slide_duration_ms")]
+    pub duration_ms: u32,
+    #[serde(default)]
+    pub theme: SlideTheme,
+}
+
+impl TitleSlide {
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.title.trim().is_empty()
+            || self.title.contains('\0')
+            || self.title.chars().count() > MAX_SLIDE_TITLE_CHARS
+            || self.subtitle.contains('\0')
+            || self.subtitle.chars().count() > MAX_SLIDE_SUBTITLE_CHARS
+            || !(MIN_SLIDE_DURATION_MS..=MAX_SLIDE_DURATION_MS).contains(&self.duration_ms)
+            || !self.duration_ms.is_multiple_of(DURATION_STEP_MS)
+        {
+            return Err(Error::InvalidSettings);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct ProjectId(pub i64);
 
@@ -128,6 +218,24 @@ pub struct ProjectSettings {
     pub per_event: u32,
     pub group_bursts: bool,
     pub output: OutputLayout,
+    #[serde(
+        default = "default_photo_duration_ms",
+        skip_serializing_if = "is_default_photo_duration_ms"
+    )]
+    pub photo_duration_ms: u32,
+    #[serde(default, skip_serializing_if = "is_default_transition")]
+    pub transition: TransitionKind,
+    #[serde(
+        default = "default_transition_duration_ms",
+        skip_serializing_if = "is_default_transition_duration_ms"
+    )]
+    pub transition_duration_ms: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub show_capture_date: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_slide: Option<TitleSlide>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ending_slide: Option<TitleSlide>,
 }
 
 impl ProjectSettings {
@@ -142,6 +250,12 @@ impl ProjectSettings {
             per_event: 2,
             group_bursts: true,
             output: OutputLayout::Landscape1080p,
+            photo_duration_ms: DEFAULT_PHOTO_DURATION_MS,
+            transition: TransitionKind::None,
+            transition_duration_ms: DEFAULT_TRANSITION_DURATION_MS,
+            show_capture_date: false,
+            opening_slide: None,
+            ending_slide: None,
         }
     }
 
@@ -152,8 +266,19 @@ impl ProjectSettings {
             || self.name.trim().is_empty()
             || self.name.contains('\0')
             || self.target == 0
+            || !(MIN_PHOTO_DURATION_MS..=MAX_PHOTO_DURATION_MS).contains(&self.photo_duration_ms)
+            || !self.photo_duration_ms.is_multiple_of(DURATION_STEP_MS)
+            || !(MIN_TRANSITION_DURATION_MS..=MAX_TRANSITION_DURATION_MS)
+                .contains(&self.transition_duration_ms)
+            || !self.transition_duration_ms.is_multiple_of(DURATION_STEP_MS)
         {
             return Err(Error::InvalidSettings);
+        }
+        if let Some(slide) = &self.opening_slide {
+            slide.validate()?;
+        }
+        if let Some(slide) = &self.ending_slide {
+            slide.validate()?;
         }
         Ok(engine::Settings {
             period: engine::Period { first, last },
@@ -216,16 +341,17 @@ pub enum Decision {
     Exclude,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum MediaEdit {
     Decision(Option<Decision>),
     Order(Option<u32>),
     Capture(Option<LocalCapture>),
     Event(Option<i64>),
+    Caption(Option<String>),
     Clear,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Edit {
     Media {
         base: AssetKey,
@@ -251,6 +377,8 @@ pub struct ActiveMediaEdit {
     pub event: Option<i64>,
     #[serde(default)]
     pub burst_separated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -334,6 +462,8 @@ pub struct ManualProvenance {
     pub event_overridden: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub burst_separated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub caption_overridden: bool,
 }
 
 impl From<&ActiveMediaEdit> for ManualProvenance {
@@ -344,6 +474,7 @@ impl From<&ActiveMediaEdit> for ManualProvenance {
             capture_overridden: edit.capture.is_some(),
             event_overridden: edit.event.is_some(),
             burst_separated: edit.burst_separated,
+            caption_overridden: edit.caption.is_some(),
         }
     }
 }
@@ -360,6 +491,8 @@ pub struct SavedSlot {
     pub event: Option<SavedEvent>,
     pub burst_anchor: Option<AssetKey>,
     pub quality: Quality,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -440,6 +573,10 @@ pub struct ManifestAsset {
     pub content: ContentEvidence,
     pub reason: SlotReason,
     pub manual: Option<ManualProvenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<LocalCapture>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -456,5 +593,23 @@ pub struct ManifestSeed {
     pub fps: u16,
     pub frames_per_asset: u16,
     pub frame_count: u64,
+    #[serde(
+        default = "default_photo_duration_ms",
+        skip_serializing_if = "is_default_photo_duration_ms"
+    )]
+    pub photo_duration_ms: u32,
+    #[serde(default, skip_serializing_if = "is_default_transition")]
+    pub transition: TransitionKind,
+    #[serde(
+        default = "default_transition_duration_ms",
+        skip_serializing_if = "is_default_transition_duration_ms"
+    )]
+    pub transition_duration_ms: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub show_capture_date: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_slide: Option<TitleSlide>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ending_slide: Option<TitleSlide>,
     pub assets: Vec<ManifestAsset>,
 }

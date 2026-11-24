@@ -6,10 +6,11 @@ use serde::{Deserialize, Serialize};
 use crate::store::{Heads, append_version, can_split_burst, mutate, read_version};
 use crate::{
     ActiveEdits, ActiveMediaEdit, AssetKey, CatalogItem, CatalogSnapshot, ContentEvidence,
-    Decision, Edit, Error, MediaEdit, ProjectId, ProjectState, Revision, RevisionKind,
+    Decision, Edit, Error, MAX_CAPTION_CHARS, MediaEdit, ProjectId, ProjectState, Revision,
+    RevisionKind,
 };
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct RecordedEdit {
     edit: Edit,
     evidence: Option<ContentEvidence>,
@@ -46,12 +47,14 @@ impl EditState {
                     MediaEdit::Order(position) => current.order = position,
                     MediaEdit::Capture(capture) => current.capture = capture,
                     MediaEdit::Event(event) => current.event = event,
+                    MediaEdit::Caption(caption) => current.caption = caption,
                     MediaEdit::Clear => unreachable!("clear handled above"),
                 }
                 if current.decision.is_none()
                     && current.order.is_none()
                     && current.capture.is_none()
                     && current.event.is_none()
+                    && current.caption.is_none()
                     && !current.burst_separated
                 {
                     self.media.remove(&base.media_id);
@@ -77,6 +80,7 @@ impl EditState {
             capture: None,
             event: None,
             burst_separated: false,
+            caption: None,
         });
         if current.base != base {
             return Err(Error::StaleEdit { base: current.base });
@@ -109,10 +113,13 @@ pub fn apply_edits(
     mutate(tx, project, expected, |version, next| {
         let mut active = replay(tx, project, version.heads.edit)?;
         let mut operations = Vec::with_capacity(changes.len());
-        for &edit in changes {
+        for edit in changes {
             let evidence = validate(tx, project, expected, edit, &active, snapshot)?;
-            let operation = RecordedEdit { edit, evidence };
-            active.apply(operation)?;
+            let operation = RecordedEdit {
+                edit: edit.clone(),
+                evidence,
+            };
+            active.apply(operation.clone())?;
             operations.push(operation);
         }
         tx.execute(
@@ -143,15 +150,15 @@ fn validate(
     tx: &Transaction<'_>,
     project: ProjectId,
     revision: Revision,
-    edit: Edit,
+    edit: &Edit,
     active: &EditState,
     snapshot: &CatalogSnapshot,
 ) -> Result<Option<ContentEvidence>, Error> {
     match edit {
         Edit::ExcludeContent { evidence, exclude } => {
-            if exclude
-                && !snapshot.contains_content(evidence)
-                && !active.excluded_content.contains(&evidence)
+            if *exclude
+                && !snapshot.contains_content(*evidence)
+                && !active.excluded_content.contains(evidence)
             {
                 return Err(Error::InvalidEdit);
             }
@@ -162,14 +169,21 @@ fn validate(
             change: MediaEdit::Clear,
         } => {
             let current = active.media.get(&base.media_id).ok_or(Error::InvalidEdit)?;
-            if current.base != base {
+            if current.base != *base {
                 return Err(Error::StaleEdit { base: current.base });
             }
             Ok(current.evidence)
         }
         Edit::Media { base, change } => {
-            let item = current_asset(snapshot, base)?;
+            let item = current_asset(snapshot, *base)?;
             if matches!(change, MediaEdit::Capture(Some(capture)) if capture.as_civil().is_none()) {
+                return Err(Error::InvalidEdit);
+            }
+            if let MediaEdit::Caption(Some(text)) = change
+                && (text.trim().is_empty()
+                    || text.contains('\0')
+                    || text.chars().count() > MAX_CAPTION_CHARS)
+            {
                 return Err(Error::InvalidEdit);
             }
             if matches!(
@@ -183,11 +197,11 @@ fn validate(
             Ok(item.content)
         }
         Edit::SplitBurst { anchor, member } => {
-            current_asset(snapshot, anchor)?;
-            let item = current_asset(snapshot, member)?;
+            current_asset(snapshot, *anchor)?;
+            let item = current_asset(snapshot, *member)?;
             if !item.available
                 || item.content.is_none()
-                || !can_split_burst(tx, project, revision, anchor, member)?
+                || !can_split_burst(tx, project, revision, *anchor, *member)?
             {
                 return Err(Error::InvalidBurstSplit);
             }

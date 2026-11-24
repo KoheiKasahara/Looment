@@ -491,6 +491,11 @@ fn presented(
         .iter()
         .map(|edit| (edit.base, ManualProvenance::from(edit)))
         .collect();
+    let captions: BTreeMap<_, _> = active
+        .media
+        .iter()
+        .filter_map(|edit| Some((edit.base, edit.caption.clone()?)))
+        .collect();
     let mut slots = Vec::with_capacity(plan.slots.len());
     for (ordinal, slot) in plan.slots.iter().enumerate() {
         let selected = logical(slot.key);
@@ -508,6 +513,7 @@ fn presented(
             }),
             burst_anchor: slot.burst_anchor.map(logical),
             quality: slot.quality.into(),
+            caption: captions.get(&selected).cloned(),
         });
     }
     let mut notices = std::mem::take(&mut input.notices);

@@ -1,0 +1,585 @@
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace Momentia.Desktop;
+
+public partial class MainWindow
+{
+    private MusicInfo? _musicInfo;
+    private bool _syncingTiming;
+    private bool _fillingEditor;
+    private uint? _suggestedDurationMs;
+
+    private static string TransitionCodeFromIndex(int index) => index switch
+    {
+        1 => "Crossfade",
+        2 => "FadeBlack",
+        3 => "SlideLeft",
+        _ => "None"
+    };
+
+    private static int TransitionIndexFromCode(string code) => code switch
+    {
+        "Crossfade" => 1,
+        "FadeBlack" => 2,
+        "SlideLeft" => 3,
+        _ => 0
+    };
+
+    private static string ThemeCodeFromIndex(int index) => index switch
+    {
+        1 => "Warm",
+        2 => "Forest",
+        _ => "Dark"
+    };
+
+    private static int ThemeIndexFromCode(string code) => code switch
+    {
+        "Warm" => 1,
+        "Forest" => 2,
+        _ => 0
+    };
+
+    private static string FormatSecondsInput(uint ms) =>
+        (ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture);
+
+    private uint CurrentPhotoDurationMsOrDefault()
+    {
+        if (PhotoDurationBox is not null &&
+            DurationFormatting.TryParseSecondsToMs(PhotoDurationBox.Text, BgmPlanner.MinPhotoDurationMs, BgmPlanner.MaxPhotoDurationMs, out uint ms))
+        {
+            return ms;
+        }
+        return _view?.Project.Settings.PhotoDurationMs ?? 1000;
+    }
+
+    private void FillVideoEditor(ProjectSettings settings)
+    {
+        if (TransitionCombo is null)
+        {
+            return;
+        }
+        _fillingEditor = true;
+        try
+        {
+            PhotoDurationBox.Text = FormatSecondsInput(settings.PhotoDurationMs);
+            EditorPhotoDurationBox.Text = FormatSecondsInput(settings.PhotoDurationMs);
+            TransitionCombo.SelectedIndex = TransitionIndexFromCode(settings.Transition);
+            TransitionDurationBox.Text = FormatSecondsInput(settings.TransitionDurationMs);
+            ShowCaptureDateCheck.IsChecked = settings.ShowCaptureDate;
+
+            OpeningSlideCheck.IsChecked = settings.OpeningSlide is not null;
+            OpeningTitleBox.Text = settings.OpeningSlide?.Title ?? settings.Name;
+            OpeningSubtitleBox.Text = settings.OpeningSlide?.Subtitle ?? $"{settings.First} 〜 {settings.Last}";
+            OpeningDurationBox.Text = FormatSecondsInput(settings.OpeningSlide?.DurationMs ?? 3000);
+            OpeningThemeCombo.SelectedIndex = ThemeIndexFromCode(settings.OpeningSlide?.Theme ?? "Dark");
+
+            EndingSlideCheck.IsChecked = settings.EndingSlide is not null;
+            EndingTitleBox.Text = settings.EndingSlide?.Title ?? "Thank you!";
+            EndingSubtitleBox.Text = settings.EndingSlide?.Subtitle ?? "";
+            EndingDurationBox.Text = FormatSecondsInput(settings.EndingSlide?.DurationMs ?? 3000);
+            EndingThemeCombo.SelectedIndex = ThemeIndexFromCode(settings.EndingSlide?.Theme ?? "Dark");
+        }
+        finally
+        {
+            _fillingEditor = false;
+        }
+        UpdateVideoEditorUi();
+        UpdateSlideSummaryBanner(settings);
+    }
+
+    private void UpdateSlideSummaryBanner(ProjectSettings settings)
+    {
+        if (SlideSummaryBanner is null)
+        {
+            return;
+        }
+        var parts = new List<string>();
+        if (settings.OpeningSlide is { } opening)
+        {
+            parts.Add($"冒頭「{opening.Title}」({DurationFormatting.Seconds(opening.DurationMs)})");
+        }
+        if (settings.EndingSlide is { } ending)
+        {
+            parts.Add($"末尾「{ending.Title}」({DurationFormatting.Seconds(ending.DurationMs)})");
+        }
+        if (settings.Transition != "None")
+        {
+            parts.Add($"切替：{Labels.Transition(settings.Transition)}({DurationFormatting.Seconds(settings.TransitionDurationMs)})");
+        }
+        if (settings.ShowCaptureDate)
+        {
+            parts.Add("撮影日表示ON");
+        }
+        if (parts.Count > 0)
+        {
+            SlideSummaryText.Text = string.Join("　／　", parts);
+            SlideSummaryBanner.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SlideSummaryBanner.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void UpdateVideoEditorUi()
+    {
+        if (TransitionCombo is null || TransitionDurationPanel is null || OpeningSlideCheck is null ||
+            EndingSlideCheck is null || OpeningPreviewCard is null || EndingPreviewCard is null)
+        {
+            return;
+        }
+        TransitionDurationPanel.Visibility = TransitionCombo.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
+        OpeningSlideFields.Visibility = OpeningSlideCheck.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        EndingSlideFields.Visibility = EndingSlideCheck.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+
+        ApplySlidePreviewStyle(
+            OpeningPreviewCard, OpeningPreviewTitle, OpeningPreviewBar, OpeningPreviewSubtitle,
+            OpeningTitleBox.Text, OpeningSubtitleBox.Text, ThemeCodeFromIndex(OpeningThemeCombo.SelectedIndex));
+        ApplySlidePreviewStyle(
+            EndingPreviewCard, EndingPreviewTitle, EndingPreviewBar, EndingPreviewSubtitle,
+            EndingTitleBox.Text, EndingSubtitleBox.Text, ThemeCodeFromIndex(EndingThemeCombo.SelectedIndex));
+
+        UpdateEditorDurationSummary();
+    }
+
+    private static void ApplySlidePreviewStyle(
+        Border card, TextBlock titleBlock, Border bar, TextBlock subtitleBlock,
+        string title, string subtitle, string theme)
+    {
+        (Color bg, Color titleColor, Color subColor, Color barColor) = theme switch
+        {
+            "Warm" => (Color.FromRgb(0xF5, 0xEF, 0xE3), Color.FromRgb(0x26, 0x24, 0x20),
+                Color.FromRgb(0x62, 0x5A, 0x50), Color.FromRgb(0x4B, 0x7A, 0x5E)),
+            "Forest" => (Color.FromRgb(0x1E, 0x33, 0x27), Color.FromRgb(0xF7, 0xFA, 0xF8),
+                Color.FromRgb(0xB8, 0xCE, 0xC0), Color.FromRgb(0x86, 0xB8, 0x98)),
+            _ => (Color.FromRgb(0x18, 0x1D, 0x20), Color.FromRgb(0xF8, 0xF6, 0xF2),
+                Color.FromRgb(0xC5, 0xCC, 0xC8), Color.FromRgb(0x7F, 0xA8, 0x8C))
+        };
+        card.Background = new SolidColorBrush(bg);
+        titleBlock.Foreground = new SolidColorBrush(titleColor);
+        subtitleBlock.Foreground = new SolidColorBrush(subColor);
+        bar.Background = new SolidColorBrush(barColor);
+        titleBlock.Text = string.IsNullOrWhiteSpace(title) ? "タイトルを入力" : title.Trim();
+        subtitleBlock.Text = subtitle.Trim();
+        subtitleBlock.Visibility = string.IsNullOrWhiteSpace(subtitle) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void UpdateEditorDurationSummary()
+    {
+        if (EditorTotalDurationText is null || EditorPhotoDurationBox is null ||
+            OpeningSlideCheck is null || OpeningDurationBox is null ||
+            EndingSlideCheck is null || EndingDurationBox is null)
+        {
+            return;
+        }
+        int slots = _view?.Plan?.SlotCount ?? (int)(_view?.Project.Settings.Target ?? 0);
+        if (!DurationFormatting.TryParseSecondsToMs(EditorPhotoDurationBox.Text, BgmPlanner.MinPhotoDurationMs, BgmPlanner.MaxPhotoDurationMs, out uint photoMs))
+        {
+            EditorTotalDurationText.Text = "1枚の表示秒数は 0.5〜10.0 秒（0.1秒刻み）で入力してください";
+            EditorTotalDurationText.Foreground = (Brush)FindResource("WarningInk");
+            return;
+        }
+        uint openingMs = 0;
+        if (OpeningSlideCheck.IsChecked == true)
+        {
+            if (!DurationFormatting.TryParseSecondsToMs(OpeningDurationBox.Text, 1000, 10_000, out openingMs))
+            {
+                EditorTotalDurationText.Text = "オープニング秒数は 1.0〜10.0 秒で入力してください";
+                EditorTotalDurationText.Foreground = (Brush)FindResource("WarningInk");
+                return;
+            }
+        }
+        uint endingMs = 0;
+        if (EndingSlideCheck.IsChecked == true)
+        {
+            if (!DurationFormatting.TryParseSecondsToMs(EndingDurationBox.Text, 1000, 10_000, out endingMs))
+            {
+                EditorTotalDurationText.Text = "エンディング秒数は 1.0〜10.0 秒で入力してください";
+                EditorTotalDurationText.Foreground = (Brush)FindResource("WarningInk");
+                return;
+            }
+        }
+        ulong totalMs = (ulong)openingMs + (ulong)Math.Max(0, slots) * photoMs + endingMs;
+        string summary = $"合計：{DurationFormatting.Span(totalMs)}（写真 {slots} 枚 × {DurationFormatting.Seconds(photoMs)}";
+        if (openingMs > 0 || endingMs > 0)
+        {
+            summary += $" ＋ スライド {DurationFormatting.Seconds(openingMs + endingMs)}";
+        }
+        summary += "）";
+        if (totalMs > BgmPlanner.MaxExportDurationMs)
+        {
+            EditorTotalDurationText.Text = summary + " ※ 上限10分超過";
+            EditorTotalDurationText.Foreground = (Brush)FindResource("WarningInk");
+        }
+        else
+        {
+            EditorTotalDurationText.Text = summary;
+            EditorTotalDurationText.Foreground = (Brush)FindResource("Moss");
+        }
+    }
+
+    private void VideoEditorFieldChanged(object sender, RoutedEventArgs args)
+    {
+        if (_loaded && !_fillingEditor)
+        {
+            UpdateVideoEditorUi();
+        }
+    }
+
+    private void VideoEditorTextChanged(object sender, TextChangedEventArgs args)
+    {
+        if (_loaded && !_fillingEditor)
+        {
+            UpdateVideoEditorUi();
+        }
+    }
+
+    private void SettingsTimingChanged(object sender, TextChangedEventArgs args)
+    {
+        if (!_loaded || _fillingEditor || _syncingTiming)
+        {
+            return;
+        }
+        if (AutoMatchBgmCheck?.IsChecked == true && _musicInfo is not null)
+        {
+            ApplyBgmAutoCount();
+        }
+        UpdateDurationPreview();
+    }
+
+    private void PresetPhotoDur05(object sender, RoutedEventArgs args) => SetPhotoDurationText("0.5");
+    private void PresetPhotoDur10(object sender, RoutedEventArgs args) => SetPhotoDurationText("1.0");
+    private void PresetPhotoDur15(object sender, RoutedEventArgs args) => SetPhotoDurationText("1.5");
+    private void PresetPhotoDur20(object sender, RoutedEventArgs args) => SetPhotoDurationText("2.0");
+    private void PresetPhotoDur30(object sender, RoutedEventArgs args) => SetPhotoDurationText("3.0");
+
+    private void SetPhotoDurationText(string value)
+    {
+        PhotoDurationBox.Text = value;
+        if (AutoMatchBgmCheck.IsChecked == true && _musicInfo is not null)
+        {
+            ApplyBgmAutoCount();
+        }
+        UpdateDurationPreview();
+    }
+
+    private void PresetTrans03(object sender, RoutedEventArgs args) => TransitionDurationBox.Text = "0.3";
+    private void PresetTrans05(object sender, RoutedEventArgs args) => TransitionDurationBox.Text = "0.5";
+    private void PresetTrans08(object sender, RoutedEventArgs args) => TransitionDurationBox.Text = "0.8";
+    private void PresetTrans10(object sender, RoutedEventArgs args) => TransitionDurationBox.Text = "1.0";
+
+    private void FillOpeningWithProjectName(object sender, RoutedEventArgs args)
+    {
+        if (_view?.Project.Settings is { } settings)
+        {
+            OpeningTitleBox.Text = settings.Name;
+        }
+    }
+
+    private void FillOpeningWithPeriod(object sender, RoutedEventArgs args)
+    {
+        if (_view?.Project.Settings is { } settings)
+        {
+            OpeningSubtitleBox.Text = $"{settings.First} 〜 {settings.Last}";
+        }
+    }
+
+    private void FillEndingThankYou(object sender, RoutedEventArgs args) => EndingTitleBox.Text = "Thank you!";
+    private void FillEndingSeeYou(object sender, RoutedEventArgs args) => EndingTitleBox.Text = "また来年も行こうね";
+
+    private void OpenVideoEditorTab(object sender, RoutedEventArgs args)
+    {
+        if (TimelineTabs is not null)
+        {
+            TimelineTabs.SelectedIndex = 1;
+        }
+    }
+
+    private void AutoMatchBgmToggled(object sender, RoutedEventArgs args)
+    {
+        if (!_loaded || _fillingEditor)
+        {
+            return;
+        }
+        if (AutoMatchBgmCheck.IsChecked == true && _musicInfo is not null)
+        {
+            ApplyBgmAutoCount();
+        }
+        else
+        {
+            UpdateBgmMatchHint();
+        }
+        UpdateDurationPreview();
+    }
+
+    private void ApplySuggestedDuration(object sender, RoutedEventArgs args)
+    {
+        if (_suggestedDurationMs is uint suggested)
+        {
+            PhotoDurationBox.Text = FormatSecondsInput(suggested);
+            AutoMatchBgmCheck.IsChecked = true;
+            ApplyBgmAutoCount();
+            UpdateDurationPreview();
+        }
+    }
+
+    private void ApplyBgmAutoCount()
+    {
+        if (_musicInfo is null)
+        {
+            return;
+        }
+        uint photoMs = CurrentPhotoDurationMsOrDefault();
+        uint openingMs = _view?.Project.Settings.OpeningMs ?? 0;
+        uint endingMs = _view?.Project.Settings.EndingMs ?? 0;
+        BgmCountPlan plan = BgmPlanner.Calculate(_musicInfo.DurationMs, photoMs, openingMs, endingMs, ExportSlotLimit);
+        _suggestedDurationMs = plan.SuggestedPhotoDurationMs;
+        if (AutoMatchBgmCheck.IsChecked == true)
+        {
+            _syncingTiming = true;
+            try
+            {
+                TargetCount.Text = plan.RecommendedCount.ToString(CultureInfo.InvariantCulture);
+            }
+            finally
+            {
+                _syncingTiming = false;
+            }
+        }
+        UpdateBgmMatchHint(plan, photoMs);
+    }
+
+    private void UpdateBgmMatchHint(BgmCountPlan? calculated = null, uint? photoMsOverride = null)
+    {
+        if (BgmMatchHintText is null)
+        {
+            return;
+        }
+        if (_musicInfo is null)
+        {
+            BgmAutoPanel.Visibility = Visibility.Collapsed;
+            ApplySuggestedDurationButton.Visibility = Visibility.Collapsed;
+            _suggestedDurationMs = null;
+            return;
+        }
+        BgmAutoPanel.Visibility = Visibility.Visible;
+        uint photoMs = photoMsOverride ?? CurrentPhotoDurationMsOrDefault();
+        uint openingMs = _view?.Project.Settings.OpeningMs ?? 0;
+        uint endingMs = _view?.Project.Settings.EndingMs ?? 0;
+        BgmCountPlan plan = calculated ?? BgmPlanner.Calculate(_musicInfo.DurationMs, photoMs, openingMs, endingMs, ExportSlotLimit);
+        _suggestedDurationMs = plan.SuggestedPhotoDurationMs;
+
+        if (plan.TooShortForSlides)
+        {
+            BgmMatchHintText.Text = $"前後スライドの合計が BGM（{DurationFormatting.Span(_musicInfo.DurationMs)}）以上のため、1 枚をおすすめします。";
+            BgmMatchHintText.Foreground = (Brush)FindResource("WarningInk");
+            ApplySuggestedDurationButton.Visibility = Visibility.Collapsed;
+        }
+        else if (plan.ClampedToMax)
+        {
+            BgmMatchHintText.Text = plan.SuggestedPhotoDurationMs is uint suggested
+                ? $"BGM（{DurationFormatting.Span(_musicInfo.DurationMs)}）に対して 1枚 {DurationFormatting.Seconds(photoMs)} では上限 {ExportSlotLimit} 枚を超えるため {plan.RecommendedCount} 枚に設定。1枚 {DurationFormatting.Seconds(suggested)} にすると曲全体にぴったり合います。"
+                : $"BGM（{DurationFormatting.Span(_musicInfo.DurationMs)}）に対して上限 {ExportSlotLimit} 枚で計算しました。";
+            BgmMatchHintText.Foreground = (Brush)FindResource("WarningInk");
+            if (plan.SuggestedPhotoDurationMs is uint s)
+            {
+                ApplySuggestedDurationButton.Content = $"1枚 {DurationFormatting.Seconds(s)} に合わせる";
+                ApplySuggestedDurationButton.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ApplySuggestedDurationButton.Visibility = Visibility.Collapsed;
+            }
+        }
+        else if (AutoMatchBgmCheck.IsChecked == true)
+        {
+            string slideNote = (openingMs + endingMs) > 0
+                ? $"（前後スライド {DurationFormatting.Seconds(openingMs + endingMs)} を除く）"
+                : "";
+            BgmMatchHintText.Text = $"BGM（{DurationFormatting.Span(_musicInfo.DurationMs)}）{slideNote} ÷ 1枚 {DurationFormatting.Seconds(photoMs)} → {plan.RecommendedCount} 枚に自動設定しました。";
+            BgmMatchHintText.Foreground = (Brush)FindResource("Moss");
+            ApplySuggestedDurationButton.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            BgmMatchHintText.Text = $"BGM（{DurationFormatting.Span(_musicInfo.DurationMs)}）に合わせる場合の目安：{plan.RecommendedCount} 枚（手動指定中）";
+            BgmMatchHintText.Foreground = (Brush)FindResource("Muted");
+            ApplySuggestedDurationButton.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async Task InspectSelectedMusicAsync(string path)
+    {
+        MusicInfo info = await CallAsync<MusicInfo>("music_inspect", new { music_path = path });
+        _music = path;
+        _musicInfo = info;
+        if (AutoMatchBgmCheck.IsChecked == true)
+        {
+            ApplyBgmAutoCount();
+        }
+        else
+        {
+            UpdateBgmMatchHint();
+        }
+        UpdateDurationPreview();
+        string fileName = Path.GetFileName(path);
+        uint photoMs = CurrentPhotoDurationMsOrDefault();
+        uint openingMs = _view?.Project.Settings.OpeningMs ?? 0;
+        uint endingMs = _view?.Project.Settings.EndingMs ?? 0;
+        BgmCountPlan plan = BgmPlanner.Calculate(info.DurationMs, photoMs, openingMs, endingMs, ExportSlotLimit);
+        ShowStatus($"BGM「{fileName}」（{DurationFormatting.Span(info.DurationMs)}）を読み込みました。1枚 {DurationFormatting.Seconds(photoMs)} の目安は {plan.RecommendedCount} 枚です。");
+    }
+
+    private async void FitCountToBgmFromTimeline(object sender, RoutedEventArgs args)
+    {
+        if (_view?.Project is not { } project || _musicInfo is null)
+        {
+            return;
+        }
+        ProjectSettings current = project.Settings;
+        BgmCountPlan plan = BgmPlanner.Calculate(
+            _musicInfo.DurationMs, current.PhotoDurationMs, current.OpeningMs, current.EndingMs, ExportSlotLimit);
+        ProjectSettings updated = current with { Target = plan.RecommendedCount };
+        await RunAsync(async () =>
+        {
+            SetProject(await CallAsync<ProjectView>("project_settings", new
+            {
+                project_id = project.Project,
+                expected_revision = project.Revision,
+                settings = updated,
+                reselect = true
+            }));
+            await LoadSlotsAsync(null, resetPager: true);
+            ShowStatus($"BGM（{DurationFormatting.Span(_musicInfo.DurationMs)}）に合わせて目標枚数を {plan.RecommendedCount} 枚に更新し、写真を選び直しました。");
+        });
+    }
+
+    private void SyncSelectedSlotCaption()
+    {
+        if (SlotCaptionBox is null)
+        {
+            return;
+        }
+        SelectionSlot? slot = CurrentSlot();
+        SlotCaptionBox.Text = slot?.Caption ?? "";
+    }
+
+    private async void SaveSlotCaption(object sender, RoutedEventArgs args)
+    {
+        if (CurrentSlot() is not { } slot)
+        {
+            return;
+        }
+        string text = SlotCaptionBox.Text.Trim();
+        if (text.Length > 80)
+        {
+            ShowStatus("写真の文字は80文字以内で入力してください。", warning: true);
+            return;
+        }
+        await RunAsync(() => ApplyCoreAsync([Edits.Caption(slot.Selected, string.IsNullOrEmpty(text) ? null : text)], slot.Selected, slot.Slot));
+    }
+
+    private async void ClearSlotCaption(object sender, RoutedEventArgs args)
+    {
+        if (CurrentSlot() is not { } slot || string.IsNullOrEmpty(slot.Caption))
+        {
+            return;
+        }
+        await RunAsync(() => ApplyCoreAsync([Edits.Caption(slot.Selected, null)], slot.Selected, slot.Slot));
+    }
+
+    private async void SaveVideoEditSettings(object sender, RoutedEventArgs args)
+    {
+        if (_view?.Project is not { } project)
+        {
+            return;
+        }
+        if (!DurationFormatting.TryParseSecondsToMs(EditorPhotoDurationBox.Text, BgmPlanner.MinPhotoDurationMs, BgmPlanner.MaxPhotoDurationMs, out uint photoMs))
+        {
+            ShowStatus("1枚の表示秒数は 0.5〜10.0 秒（0.1秒刻み）で入力してください。", warning: true);
+            return;
+        }
+        string transition = TransitionCodeFromIndex(TransitionCombo.SelectedIndex);
+        if (!DurationFormatting.TryParseSecondsToMs(TransitionDurationBox.Text, 200, 1500, out uint transitionMs))
+        {
+            ShowStatus("切替の長さは 0.2〜1.5 秒（0.1秒刻み）で入力してください。", warning: true);
+            return;
+        }
+
+        TitleSlide? opening = null;
+        if (OpeningSlideCheck.IsChecked == true)
+        {
+            string title = OpeningTitleBox.Text.Trim();
+            string subtitle = OpeningSubtitleBox.Text.Trim();
+            if (string.IsNullOrEmpty(title) || title.Length > 80)
+            {
+                ShowStatus("オープニングのタイトルを 1〜80 文字で入力してください。", warning: true);
+                return;
+            }
+            if (subtitle.Length > 120)
+            {
+                ShowStatus("オープニングのサブタイトルは 120 文字以内で入力してください。", warning: true);
+                return;
+            }
+            if (!DurationFormatting.TryParseSecondsToMs(OpeningDurationBox.Text, 1000, 10_000, out uint dur))
+            {
+                ShowStatus("オープニングの表示秒数は 1.0〜10.0 秒（0.1秒刻み）で入力してください。", warning: true);
+                return;
+            }
+            opening = new TitleSlide(title, subtitle, dur, ThemeCodeFromIndex(OpeningThemeCombo.SelectedIndex));
+        }
+
+        TitleSlide? ending = null;
+        if (EndingSlideCheck.IsChecked == true)
+        {
+            string title = EndingTitleBox.Text.Trim();
+            string subtitle = EndingSubtitleBox.Text.Trim();
+            if (string.IsNullOrEmpty(title) || title.Length > 80)
+            {
+                ShowStatus("エンディングのタイトルを 1〜80 文字で入力してください。", warning: true);
+                return;
+            }
+            if (subtitle.Length > 120)
+            {
+                ShowStatus("エンディングのサブタイトルは 120 文字以内で入力してください。", warning: true);
+                return;
+            }
+            if (!DurationFormatting.TryParseSecondsToMs(EndingDurationBox.Text, 1000, 10_000, out uint dur))
+            {
+                ShowStatus("エンディングの表示秒数は 1.0〜10.0 秒（0.1秒刻み）で入力してください。", warning: true);
+                return;
+            }
+            ending = new TitleSlide(title, subtitle, dur, ThemeCodeFromIndex(EndingThemeCombo.SelectedIndex));
+        }
+
+        ProjectSettings updated = project.Settings with
+        {
+            PhotoDurationMs = photoMs,
+            Transition = transition,
+            TransitionDurationMs = transitionMs,
+            ShowCaptureDate = ShowCaptureDateCheck.IsChecked == true,
+            OpeningSlide = opening,
+            EndingSlide = ending
+        };
+        bool hadPlan = _view.Plan is not null;
+        await RunAsync(async () =>
+        {
+            SetProject(await CallAsync<ProjectView>("project_settings", new
+            {
+                project_id = project.Project,
+                expected_revision = project.Revision,
+                settings = updated,
+                reselect = hadPlan
+            }));
+            if (hadPlan)
+            {
+                await LoadSlotsAsync(null, resetPager: true);
+            }
+            ShowStatus("動画の編集内容（表示秒数・アニメーション・タイトルスライド）を反映しました！");
+        });
+    }
+}

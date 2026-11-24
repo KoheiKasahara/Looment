@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Control, Error, Phase, Preset, probe,
-    soundtrack::{SAMPLE_RATE, SoundtrackFormat, fade_out_samples},
+    soundtrack::{SAMPLE_RATE, SoundtrackFormat, fade_out_samples, samples_for_duration_ms},
     winfs::Directory,
     winjob::Runner,
 };
@@ -146,17 +146,17 @@ impl VerifiedEncoder {
         self.provenance
     }
 
-    /// Decode the snapshot to exactly `seconds` of 48 kHz stereo PCM: trim a
+    /// Decode the snapshot to exactly `duration_ms` of 48 kHz stereo PCM: trim a
     /// longer track, pad a shorter one with silence and fade out the end.
     pub(crate) fn prepare_soundtrack(
         &self,
         runner: &Runner<'_>,
         work: &Directory,
         format: SoundtrackFormat,
-        seconds: u32,
+        duration_ms: u32,
     ) -> Result<(), Error> {
-        let samples = seconds * SAMPLE_RATE;
-        let fade = fade_out_samples(seconds);
+        let samples = samples_for_duration_ms(duration_ms);
+        let fade = fade_out_samples(duration_ms);
         let filter = format!(
             "aresample={SAMPLE_RATE},aformat=sample_fmts=s16:channel_layouts=stereo,\
              atrim=end_sample={samples},apad=whole_len={samples},\
@@ -203,11 +203,13 @@ impl VerifiedEncoder {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn encode(
         &self,
         runner: &Runner<'_>,
         work: &Directory,
         preset: Preset,
+        input_framerate: &str,
         frames: u32,
         soundtrack: bool,
         control: &Control,
@@ -233,7 +235,7 @@ impl VerifiedEncoder {
             "-f",
             "image2",
             "-framerate",
-            "1",
+            input_framerate,
             "-start_number",
             "1",
             "-i",
@@ -327,7 +329,7 @@ impl VerifiedEncoder {
         runner: &Runner<'_>,
         work: &Directory,
         preset: Preset,
-        slots: u32,
+        duration_ms: u32,
         soundtrack: bool,
         control: &Control,
     ) -> Result<(), Error> {
@@ -368,7 +370,7 @@ impl VerifiedEncoder {
             limit,
             || {},
         )?;
-        probe::verify(&bytes, preset, slots, soundtrack)?;
+        probe::verify(&bytes, preset, duration_ms, soundtrack)?;
 
         control.set(Phase::Decode, 0, 0);
         let streams: &[&str] = if soundtrack {

@@ -40,7 +40,8 @@
         "properties": {
           "project_id": {"type":"integer","minimum":1},
           "expected_revision": {"type":"integer","minimum":1},
-          "settings": {"$ref":"#/$defs/Settings"}
+          "settings": {"$ref":"#/$defs/Settings"},
+          "reselect": {"type":"boolean"}
         },
         "required": ["project_id","expected_revision","settings"],
         "additionalProperties": false
@@ -199,6 +200,17 @@
         "additionalProperties": false
       },
       "reply": {"$ref":"#/$defs/Job"}
+    },
+    "music_inspect": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "music_path": {"type":"string","minLength":1,"maxLength":32767}
+        },
+        "required": ["music_path"],
+        "additionalProperties": false
+      },
+      "reply": {"$ref":"#/$defs/MusicInfo"}
     },
     "job_get": {
       "args": {
@@ -380,6 +392,28 @@
       "additionalProperties": false
     },
     "Layout": {"enum":["Landscape1080p","Portrait1080p"]},
+    "TransitionKind": {"enum":["None","Crossfade","FadeBlack","SlideLeft"]},
+    "SlideTheme": {"enum":["Dark","Warm","Forest"]},
+    "TitleSlide": {
+      "type": "object",
+      "properties": {
+        "title": {"type":"string","minLength":1,"maxLength":80},
+        "subtitle": {"type":"string","maxLength":120},
+        "duration_ms": {"type":"integer","minimum":1000,"maximum":10000},
+        "theme": {"$ref":"#/$defs/SlideTheme"}
+      },
+      "required": ["title"],
+      "additionalProperties": false
+    },
+    "MusicInfo": {
+      "type": "object",
+      "properties": {
+        "format": {"enum":["mp3","mp4","flac","wav"]},
+        "duration_ms": {"type":"integer","minimum":1}
+      },
+      "required": ["format","duration_ms"],
+      "additionalProperties": false
+    },
     "Settings": {
       "type": "object",
       "properties": {
@@ -391,7 +425,13 @@
         "per_day": {"type":"integer","minimum":0},
         "per_event": {"type":"integer","minimum":0},
         "group_bursts": {"type":"boolean"},
-        "output": {"$ref":"#/$defs/Layout"}
+        "output": {"$ref":"#/$defs/Layout"},
+        "photo_duration_ms": {"type":"integer","minimum":500,"maximum":10000},
+        "transition": {"$ref":"#/$defs/TransitionKind"},
+        "transition_duration_ms": {"type":"integer","minimum":200,"maximum":1500},
+        "show_capture_date": {"type":"boolean"},
+        "opening_slide": {"anyOf":[{"$ref":"#/$defs/TitleSlide"},{"type":"null"}]},
+        "ending_slide": {"anyOf":[{"$ref":"#/$defs/TitleSlide"},{"type":"null"}]}
       },
       "required": ["name","first","last","target","per_month","per_day","per_event","group_bursts","output"],
       "additionalProperties": false
@@ -499,7 +539,8 @@
         "order": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
         "capture_overridden": {"type":"boolean"},
         "event_overridden": {"type":"boolean"},
-        "burst_separated": {"type":"boolean"}
+        "burst_separated": {"type":"boolean"},
+        "caption_overridden": {"type":"boolean"}
       },
       "required": ["decision","order","capture_overridden","event_overridden"],
       "additionalProperties": false
@@ -532,7 +573,8 @@
         "capture": {"anyOf":[{"$ref":"#/$defs/Capture"},{"type":"null"}]},
         "event": {"anyOf":[{"$ref":"#/$defs/Event"},{"type":"null"}]},
         "burst_anchor": {"anyOf":[{"$ref":"#/$defs/AssetKey"},{"type":"null"}]},
-        "quality": {"$ref":"#/$defs/Quality"}
+        "quality": {"$ref":"#/$defs/Quality"},
+        "caption": {"anyOf":[{"type":"string","minLength":1,"maxLength":80},{"type":"null"}]}
       },
       "required": ["slot","selected","source","content","reason","manual","capture","event","burst_anchor","quality"],
       "additionalProperties": false
@@ -633,6 +675,12 @@
           "type": "object",
           "properties": {"Event":{"anyOf":[{"type":"integer"},{"type":"null"}]}},
           "required": ["Event"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"Caption":{"anyOf":[{"type":"string","minLength":1,"maxLength":80},{"type":"null"}]}},
+          "required": ["Caption"],
           "additionalProperties": false
         },
         {"const":"Clear"}
@@ -890,6 +938,7 @@
             "encoder_get",
             "encoder_configure",
             "export_start",
+            "music_inspect",
             "job_get",
             "job_cancel",
             "job_retry",
@@ -983,6 +1032,10 @@
         {
           "if": {"properties":{"op":{"const":"export_start"}}},
           "then": {"properties":{"args":{"$ref":"#/x-operations/export_start/args"}}}
+        },
+        {
+          "if": {"properties":{"op":{"const":"music_inspect"}}},
+          "then": {"properties":{"args":{"$ref":"#/x-operations/music_inspect/args"}}}
         },
         {
           "if": {"properties":{"op":{"const":"job_get"}}},

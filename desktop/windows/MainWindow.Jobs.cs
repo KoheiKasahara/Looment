@@ -138,20 +138,21 @@ public partial class MainWindow
             RestoreDirectory = true,
             DereferenceLinks = false
         };
-        await RunAsync(() =>
+        await RunAsync(async () =>
         {
             if (RunNativeDialog(() => dialog.ShowDialog(this)) == true)
             {
-                _music = dialog.FileName;
-                ShowStatus($"BGM に「{Path.GetFileName(_music)}」を選びました。書き出し時に動画へ入れます。");
+                await InspectSelectedMusicAsync(dialog.FileName);
             }
-            return Task.CompletedTask;
         });
     }
 
     private void ClearMusic(object sender, RoutedEventArgs args)
     {
         _music = null;
+        _musicInfo = null;
+        UpdateBgmMatchHint();
+        UpdateDurationPreview();
         UpdateControls();
     }
 
@@ -159,13 +160,45 @@ public partial class MainWindow
     {
         bool soundtrack = _encoder is { State: "verified", Soundtrack: true };
         bool idle = !(_job?.Running ?? false);
-        MusicText.Text = _music is null ? "BGM なし（無音）" : $"♪ {Path.GetFileName(_music)}";
-        MusicButton.IsEnabled = project && soundtrack && idle;
+        string durationTag = _musicInfo is { } info ? $"（{DurationFormatting.Span(info.DurationMs)}）" : "";
+        MusicText.Text = _music is null ? "BGM なし（無音）" : $"♪ {Path.GetFileName(_music)}{durationTag}";
+        MusicButton.IsEnabled = project && idle;
         ClearMusicButton.IsEnabled = project && _music is not null && idle;
         ClearMusicButton.Visibility = _music is not null ? Visibility.Visible : Visibility.Collapsed;
-        MusicExplanation.Text = soundtrack
-            ? "MP3・M4A・FLAC・WAV に対応。動画の長さに合わせて最後の2秒をフェードアウトします。"
-            : "音楽を付けるには、下の「動画作成ツール」で BGM 対応の FFmpeg を指定してください。";
+        SettingsMusicButton.IsEnabled = project && idle;
+        SettingsClearMusicButton.IsEnabled = project && _music is not null && idle;
+        SettingsClearMusicButton.Visibility = _music is not null ? Visibility.Visible : Visibility.Collapsed;
+        SettingsMusicInfoText.Text = _music is null
+            ? "音楽ファイルを選ぶと、曲の長さと1枚の表示秒数からちょうどよい枚数を自動で計算します。"
+            : $"選択中：♪ {Path.GetFileName(_music)}{durationTag}";
+
+        if (soundtrack)
+        {
+            MusicExplanation.Text = "MP3・M4A・FLAC・WAV に対応。動画の長さに合わせて最後の2秒をフェードアウトします。";
+        }
+        else if (_music is not null)
+        {
+            MusicExplanation.Text = "枚数計算に使用中です。音声も動画に入れるには BGM 対応の FFmpeg を指定してください（今のまま書き出すと無音になります）。";
+        }
+        else
+        {
+            MusicExplanation.Text = "BGM の長さに合わせて枚数を決められます。音声付きで書き出すには BGM 対応の FFmpeg を指定してください。";
+        }
+
+        bool showFit = false;
+        if (project && idle && _musicInfo is not null && _view?.Project.Settings is { } settings)
+        {
+            BgmCountPlan bgmPlan = BgmPlanner.Calculate(
+                _musicInfo.DurationMs, settings.PhotoDurationMs, settings.OpeningMs, settings.EndingMs, ExportSlotLimit);
+            int currentCount = _view.Plan?.SlotCount ?? (int)settings.Target;
+            if (bgmPlan.RecommendedCount != currentCount)
+            {
+                FitBgmCountButton.Content = $"BGMに合わせて {bgmPlan.RecommendedCount} 枚に調整";
+                showFit = true;
+            }
+        }
+        FitBgmCountButton.Visibility = showFit ? Visibility.Visible : Visibility.Collapsed;
+        FitBgmCountButton.IsEnabled = showFit;
     }
 
     private async void ConfigureEncoder(object sender, RoutedEventArgs args)
@@ -201,6 +234,7 @@ public partial class MainWindow
     private async void StartExport(object sender, RoutedEventArgs args)
     {
         if (_view?.Plan is not { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } plan ||
+            _view.Project.Settings.TotalDurationMs(plan.SlotCount) > BgmPlanner.MaxExportDurationMs ||
             !_canExport || _encoder?.State != "verified")
         {
             return;
@@ -212,10 +246,11 @@ public partial class MainWindow
             {
                 return;
             }
+            string? exportMusic = _encoder.Soundtrack ? _music : null;
             JobInfo job = await CallAsync<JobInfo>("export_start", new
             {
                 project_id = plan.Project, expected_revision = plan.Revision, output_path = destination,
-                music_path = _music
+                music_path = exportMusic
             });
             _chosenExport = (job.JobId, destination);
             SetJob(job, "export");
@@ -252,7 +287,15 @@ public partial class MainWindow
         string sync = knownOneDrive
             ? "※ OneDrive 内のフォルダーです。保存後、OneDrive によってクラウドへ自動アップロードされる場合があります。"
             : "※ 同期フォルダーに保存した場合、クラウドサービスによって自動転送される場合があります。";
-        string music = _music is null ? "BGM なし（無音）" : $"BGM：{Path.GetFileName(_music)}";
+        string music = _encoder?.Soundtrack == true && _music is not null
+            ? $"BGM：{Path.GetFileName(_music)}"
+            : "BGM なし（無音）";
+        if (_view is { Project.Settings: { } settings, Plan: { } plan })
+        {
+            string total = DurationFormatting.Span(settings.TotalDurationMs(plan.SlotCount));
+            string edit = $"長さ：{total}（写真 {plan.SlotCount}枚 × {DurationFormatting.Seconds(settings.PhotoDurationMs)}・切替：{Labels.Transition(settings.Transition)}）";
+            music = $"{edit}\n{music}";
+        }
         return ConfirmExportDialog(destination, music, OutputVolumeSpace(destination), sync) ? destination : null;
     }
 

@@ -4,7 +4,7 @@ use serde::de::DeserializeOwned;
 use crate::{
     AssetKey, BurstMember, Error, MANIFEST_SEED_VERSION, ManifestAsset, ManifestSeed, PAGE_LIMIT,
     PagedNotice, PlanHeader, PlanNotice, ProjectId, ProjectSettings, ProjectState, Revision,
-    RevisionKind, SavedSlot,
+    RevisionKind, SavedSlot, VIDEO_FPS, duration_ms_to_frames,
 };
 
 const SCHEMA_VERSION: i64 = 3;
@@ -485,6 +485,8 @@ pub fn manifest_seed(
     if current != expected {
         return Err(Error::ProjectChanged { current });
     }
+    let version = read_version(tx, project, current)?;
+    let settings = version.state.settings;
     let plan = plan_header(tx, project, current)?;
     if plan.blocking_notices > 0 {
         return Err(Error::NeedsReview);
@@ -510,9 +512,23 @@ pub fn manifest_seed(
                 content: slot.content,
                 reason: slot.reason,
                 manual: slot.manual,
+                capture: slot.capture,
+                caption: slot.caption,
             });
         }
     }
+    let frames_per_asset = u16::try_from(duration_ms_to_frames(settings.photo_duration_ms))
+        .map_err(|_| Error::CorruptData)?;
+    let opening_frames = settings
+        .opening_slide
+        .as_ref()
+        .map_or(0, |slide| duration_ms_to_frames(slide.duration_ms));
+    let ending_frames = settings
+        .ending_slide
+        .as_ref()
+        .map_or(0, |slide| duration_ms_to_frames(slide.duration_ms));
+    let frame_count =
+        opening_frames + u64::from(plan.slot_count) * u64::from(frames_per_asset) + ending_frames;
     Ok(ManifestSeed {
         schema_version: MANIFEST_SEED_VERSION,
         project,
@@ -523,9 +539,15 @@ pub fn manifest_seed(
         versions: plan.versions,
         hash_gate: plan.hash_gate,
         output: plan.output,
-        fps: 30,
-        frames_per_asset: 30,
-        frame_count: u64::from(plan.slot_count) * 30,
+        fps: VIDEO_FPS,
+        frames_per_asset,
+        frame_count,
+        photo_duration_ms: settings.photo_duration_ms,
+        transition: settings.transition,
+        transition_duration_ms: settings.transition_duration_ms,
+        show_capture_date: settings.show_capture_date,
+        opening_slide: settings.opening_slide,
+        ending_slide: settings.ending_slide,
         assets,
     })
 }

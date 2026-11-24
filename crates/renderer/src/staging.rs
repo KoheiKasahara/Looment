@@ -15,8 +15,10 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     AssetKey, Error, Manifest, Slot, SourceLocation, VerifiedEncoder, overlaps,
-    soundtrack::{SAMPLE_RATE, SOUNDTRACK_PROCESSING, Soundtrack, SoundtrackReceipt, pcm_bytes},
-    transfer,
+    soundtrack::{
+        SOUNDTRACK_PROCESSING, Soundtrack, SoundtrackReceipt, pcm_bytes, samples_for_duration_ms,
+    },
+    text, transfer,
     winfs::Directory,
     winjob::Runner,
     write_atomic,
@@ -39,15 +41,22 @@ impl Stage<'_> {
     pub(crate) fn process(
         &self,
         slot: &Slot,
+        ppm_stem: &str,
         locate: &mut impl FnMut(AssetKey) -> Option<SourceLocation>,
     ) -> Result<bool, Error> {
         let (width, height) = self.manifest.dimensions;
-        let stem = format!("{:06}", slot.position + 1);
-        let png_name = format!("{stem}.png");
-        let receipt_name = format!("{stem}.json");
+        let cache_stem = format!("{:06}", slot.position + 1);
+        let png_name = format!("{cache_stem}.png");
+        let receipt_name = format!("{cache_stem}.json");
 
-        if let Some(pixels) = self.cache(&png_name, &receipt_name, slot) {
-            self.write_ppm(&stem, &pixels, (width, height))?;
+        if let Some(mut pixels) = self.cache(&png_name, &receipt_name, slot) {
+            text::overlay_photo_text(
+                &mut pixels,
+                (width, height),
+                slot.caption.as_deref(),
+                slot.capture_label.as_deref(),
+            )?;
+            self.write_ppm(ppm_stem, &pixels, (width, height))?;
             return Ok(true);
         }
 
@@ -83,7 +92,14 @@ impl Stage<'_> {
         // PNG, which cannot be used at restart.
         write_atomic(self.job, &png_name, &png, true)?;
         write_atomic(self.job, &receipt_name, &receipt, true)?;
-        self.write_ppm(&stem, pixels.as_rgb8(), (width, height))?;
+        let mut frame = pixels.as_rgb8().to_vec();
+        text::overlay_photo_text(
+            &mut frame,
+            (width, height),
+            slot.caption.as_deref(),
+            slot.capture_label.as_deref(),
+        )?;
+        self.write_ppm(ppm_stem, &frame, (width, height))?;
         Ok(false)
     }
 
@@ -95,15 +111,15 @@ impl Stage<'_> {
         path: Option<&Path>,
         encoder: &VerifiedEncoder,
     ) -> Result<bool, Error> {
-        let seconds = self.manifest.plan.slots.len() as u32;
-        let expected = pcm_bytes(seconds);
+        let duration_ms = self.manifest.plan.total_duration_ms();
+        let expected = pcm_bytes(duration_ms);
         let receipt = |pcm_sha256, pcm_bytes| SoundtrackReceipt {
             original_sha256: track.sha256,
             original_bytes: track.byte_length,
             format: track.format,
             processing: SOUNDTRACK_PROCESSING.into(),
             encoder_suite_sha256: encoder.provenance(),
-            samples: seconds * SAMPLE_RATE,
+            samples: samples_for_duration_ms(duration_ms),
             pcm_sha256,
             pcm_bytes,
         };
@@ -115,7 +131,7 @@ impl Stage<'_> {
 
         self.snapshot_soundtrack(track, path.ok_or(Error::SoundtrackUnavailable)?)?;
         encoder
-            .prepare_soundtrack(self.runner, self.attempt, track.format, seconds)
+            .prepare_soundtrack(self.runner, self.attempt, track.format, duration_ms)
             .map_err(|error| match error {
                 Error::EncoderExit { .. } => Error::SoundtrackUnsupported,
                 other => other,

@@ -1,8 +1,10 @@
+mod compose;
 mod encoder;
 mod guard;
 mod probe;
 mod soundtrack;
 mod staging;
+mod text;
 mod winfs;
 mod winjob;
 
@@ -26,9 +28,10 @@ use momentia_image_poc::{MAX_ENCODED_BYTES, RENDER_NORMALIZATION_VERSION, Worker
 use momentia_windows_privacy::{Image, check_local_dumps};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-pub use soundtrack::{MAX_SOUNDTRACK_BYTES, Soundtrack, SoundtrackFormat};
+pub use soundtrack::{MAX_SOUNDTRACK_BYTES, Soundtrack, SoundtrackFormat, SoundtrackInfo};
 
 use crate::{
+    compose::{TimelineSegment, assemble_sequence, write_ppm_file},
     winfs::{Directory, check_name, move_same_volume, publish_handle},
     winjob::Runner,
 };
@@ -36,6 +39,75 @@ use crate::{
 const FPS: u32 = 30;
 const MAX_SLOTS: usize = 120;
 const MANIFEST_BYTES: u64 = 256 * 1024;
+pub const DEFAULT_PHOTO_DURATION_MS: u32 = 1000;
+pub const MIN_PHOTO_DURATION_MS: u32 = 500;
+pub const MAX_PHOTO_DURATION_MS: u32 = 10_000;
+pub const MIN_SLIDE_DURATION_MS: u32 = 1000;
+pub const MAX_SLIDE_DURATION_MS: u32 = 10_000;
+pub const DEFAULT_TRANSITION_DURATION_MS: u32 = 500;
+pub const MIN_TRANSITION_DURATION_MS: u32 = 200;
+pub const MAX_TRANSITION_DURATION_MS: u32 = 1500;
+pub const DURATION_STEP_MS: u32 = 100;
+pub const MAX_DURATION_MS: u32 = 600_000;
+
+fn default_photo_duration_ms() -> u32 {
+    DEFAULT_PHOTO_DURATION_MS
+}
+
+fn is_default_photo_duration_ms(value: &u32) -> bool {
+    *value == DEFAULT_PHOTO_DURATION_MS
+}
+
+fn default_transition_duration_ms() -> u32 {
+    DEFAULT_TRANSITION_DURATION_MS
+}
+
+fn is_default_transition_duration_ms(value: &u32) -> bool {
+    *value == DEFAULT_TRANSITION_DURATION_MS
+}
+
+fn is_default_transition(value: &Transition) -> bool {
+    *value == Transition::None
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Transition {
+    #[default]
+    None,
+    Crossfade,
+    FadeBlack,
+    SlideLeft,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SlideTheme {
+    #[default]
+    Dark,
+    Warm,
+    Forest,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TitleSlide {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub subtitle: String,
+    pub duration_ms: u32,
+    #[serde(default)]
+    pub theme: SlideTheme,
+}
+
+impl TitleSlide {
+    fn valid(&self) -> bool {
+        !self.title.trim().is_empty()
+            && !self.title.contains('\0')
+            && self.title.chars().count() <= 80
+            && !self.subtitle.contains('\0')
+            && self.subtitle.chars().count() <= 120
+            && (MIN_SLIDE_DURATION_MS..=MAX_SLIDE_DURATION_MS).contains(&self.duration_ms)
+            && self.duration_ms.is_multiple_of(DURATION_STEP_MS)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AssetKey {
@@ -52,6 +124,10 @@ pub struct Slot {
     pub sha256: [u8; 32],
     pub byte_variant: u32,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_label: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -90,11 +166,54 @@ pub struct RenderPlan {
     /// Absent in silent plans, so their stored form and manifests stay unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub soundtrack: Option<Soundtrack>,
+    #[serde(
+        default = "default_photo_duration_ms",
+        skip_serializing_if = "is_default_photo_duration_ms"
+    )]
+    pub photo_duration_ms: u32,
+    #[serde(default, skip_serializing_if = "is_default_transition")]
+    pub transition: Transition,
+    #[serde(
+        default = "default_transition_duration_ms",
+        skip_serializing_if = "is_default_transition_duration_ms"
+    )]
+    pub transition_duration_ms: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_slide: Option<TitleSlide>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ending_slide: Option<TitleSlide>,
 }
 
 impl RenderPlan {
+    pub fn total_duration_ms(&self) -> u32 {
+        let opening = self.opening_slide.as_ref().map_or(0, |s| s.duration_ms);
+        let ending = self.ending_slide.as_ref().map_or(0, |s| s.duration_ms);
+        let photos = (self.slots.len() as u32).saturating_mul(self.photo_duration_ms);
+        opening.saturating_add(photos).saturating_add(ending)
+    }
+
+    pub fn total_frames(&self) -> u32 {
+        (self.total_duration_ms() / DURATION_STEP_MS) * 3
+    }
+
+    fn is_simple_one_second_cuts(&self) -> bool {
+        self.photo_duration_ms == DEFAULT_PHOTO_DURATION_MS
+            && self.transition == Transition::None
+            && self.opening_slide.is_none()
+            && self.ending_slide.is_none()
+    }
+
     fn validate(&self) -> Result<(), Error> {
         if !(1..=MAX_SLOTS).contains(&self.slots.len())
+            || !(MIN_PHOTO_DURATION_MS..=MAX_PHOTO_DURATION_MS).contains(&self.photo_duration_ms)
+            || !self.photo_duration_ms.is_multiple_of(DURATION_STEP_MS)
+            || !(MIN_TRANSITION_DURATION_MS..=MAX_TRANSITION_DURATION_MS)
+                .contains(&self.transition_duration_ms)
+            || !self.transition_duration_ms.is_multiple_of(DURATION_STEP_MS)
+            || self.opening_slide.as_ref().is_some_and(|s| !s.valid())
+            || self.ending_slide.as_ref().is_some_and(|s| !s.valid())
+            || self.total_duration_ms() == 0
+            || self.total_duration_ms() > MAX_DURATION_MS
             || self
                 .soundtrack
                 .as_ref()
@@ -103,6 +222,12 @@ impl RenderPlan {
                 slot.position as usize != index
                     || slot.reason.len() > 512
                     || !(1..=MAX_ENCODED_BYTES).contains(&slot.byte_length)
+                    || slot.caption.as_ref().is_some_and(|text| {
+                        text.trim().is_empty() || text.contains('\0') || text.chars().count() > 80
+                    })
+                    || slot.capture_label.as_ref().is_some_and(|text| {
+                        text.trim().is_empty() || text.contains('\0') || text.chars().count() > 40
+                    })
             })
             || [
                 &self.versions.normalization,
@@ -364,6 +489,8 @@ impl Renderer {
 
         let _renderer_lock = work.lock()?;
         let slots = plan.slots.len() as u32;
+        let total_duration_ms = plan.total_duration_ms();
+        let total_frames = plan.total_frames();
         let mut destination = Sha256::new();
         for code in output.as_os_str().encode_wide() {
             destination.update(code.to_le_bytes());
@@ -373,14 +500,13 @@ impl Renderer {
             encoder_build: self.encoder.suite().build().into(),
             encoder_suite_sha256: self.encoder.provenance(),
             renderer_normalization: RENDER_NORMALIZATION_VERSION.into(),
-            frame_count: slots * FPS,
+            frame_count: total_frames,
             fps: FPS,
             dimensions: plan.preset.dimensions(),
             destination_id: destination.finalize().into(),
-            soundtrack: plan
-                .soundtrack
-                .as_ref()
-                .map(|_| soundtrack::SoundtrackOutput::new(slots, encoder::SOUNDTRACK_BITRATE)),
+            soundtrack: plan.soundtrack.as_ref().map(|_| {
+                soundtrack::SoundtrackOutput::new(total_duration_ms, encoder::SOUNDTRACK_BITRATE)
+            }),
             plan,
         };
         let job_name = format!("job-{:016x}", manifest.plan.job_id);
@@ -415,12 +541,61 @@ impl Renderer {
             encoder_root: self.encoder.directory(),
         };
         let mut reused_frames = 0;
-        for slot in &manifest.plan.slots {
-            runner.check()?;
-            control.set(Phase::Stage, slot.position, slots);
-            let reused = stage.process(slot, &mut locate)?;
-            reused_frames += usize::from(reused);
-        }
+        let input_framerate = if manifest.plan.is_simple_one_second_cuts() {
+            for slot in &manifest.plan.slots {
+                runner.check()?;
+                control.set(Phase::Stage, slot.position, slots);
+                let stem = format!("{:06}", slot.position + 1);
+                let reused = stage.process(slot, &stem, &mut locate)?;
+                reused_frames += usize::from(reused);
+            }
+            "1".to_owned()
+        } else {
+            let mut segments = Vec::with_capacity(manifest.plan.slots.len() + 2);
+            if let Some(opening) = &manifest.plan.opening_slide {
+                runner.check()?;
+                let pixels = text::render_title_slide(opening, manifest.dimensions)?;
+                let path = attempt.path().join("seg-opening.ppm");
+                write_ppm_file(&path, &pixels, manifest.dimensions)?;
+                segments.push(TimelineSegment {
+                    base_ppm: path,
+                    duration_frames: (opening.duration_ms / DURATION_STEP_MS) * 3,
+                });
+            }
+            let photo_frames = (manifest.plan.photo_duration_ms / DURATION_STEP_MS) * 3;
+            for slot in &manifest.plan.slots {
+                runner.check()?;
+                control.set(Phase::Stage, slot.position, slots);
+                let stem = format!("seg-{:06}", slot.position + 1);
+                let reused = stage.process(slot, &stem, &mut locate)?;
+                reused_frames += usize::from(reused);
+                segments.push(TimelineSegment {
+                    base_ppm: attempt.path().join(format!("{stem}.ppm")),
+                    duration_frames: photo_frames,
+                });
+            }
+            if let Some(ending) = &manifest.plan.ending_slide {
+                runner.check()?;
+                let pixels = text::render_title_slide(ending, manifest.dimensions)?;
+                let path = attempt.path().join("seg-ending.ppm");
+                write_ppm_file(&path, &pixels, manifest.dimensions)?;
+                segments.push(TimelineSegment {
+                    base_ppm: path,
+                    duration_frames: (ending.duration_ms / DURATION_STEP_MS) * 3,
+                });
+            }
+            assemble_sequence(
+                &attempt,
+                &segments,
+                manifest.dimensions,
+                manifest.plan.transition,
+                manifest.plan.transition_duration_ms,
+                manifest.plan.opening_slide.is_some(),
+                manifest.plan.ending_slide.is_some(),
+                &runner,
+                control,
+            )?
+        };
         let mut reused_soundtrack = false;
         if let Some(track) = &manifest.plan.soundtrack {
             runner.check()?;
@@ -433,6 +608,7 @@ impl Renderer {
             &runner,
             &attempt,
             manifest.plan.preset,
+            &input_framerate,
             manifest.frame_count,
             with_soundtrack,
             control,
@@ -447,7 +623,7 @@ impl Renderer {
         let pending_file = pending_directory.path().join("partial.mp4");
         let finished = attempt.read(OsStr::new("partial.mp4"))?;
         let bytes = finished.metadata()?.len();
-        let max_output = maximum_output_bytes(slots);
+        let max_output = maximum_output_bytes(total_duration_ms);
         if bytes == 0 || bytes > max_output {
             return Err(Error::InvalidVideo);
         }
@@ -465,7 +641,7 @@ impl Renderer {
             &runner,
             &attempt,
             manifest.plan.preset,
-            slots,
+            total_duration_ms,
             with_soundtrack,
             control,
         )?;
@@ -494,7 +670,7 @@ impl Renderer {
         control.set(Phase::Completed, manifest.frame_count, manifest.frame_count);
         Ok(Rendered {
             frame_count: manifest.frame_count,
-            duration_seconds: slots,
+            duration_seconds: total_duration_ms.div_ceil(1000),
             sha256,
             reused_frames,
             reused_soundtrack,
@@ -539,6 +715,32 @@ impl Soundtrack {
             format,
         })
     }
+
+    /// Safely open a local music file and parse its format and playback
+    /// duration in milliseconds without invoking external binaries.
+    pub fn inspect_duration(path: &Path) -> Result<SoundtrackInfo, Error> {
+        let unavailable = |error| match error {
+            Error::Io(_) => Error::SoundtrackUnavailable,
+            Error::UnsafePath => Error::SoundtrackUnsafePath,
+            other => other,
+        };
+        let name = path.file_name().ok_or(Error::SoundtrackUnsafePath)?;
+        let parent = Directory::open(path.parent().ok_or(Error::SoundtrackUnsafePath)?, true)
+            .map_err(unavailable)?;
+        let mut file = parent.read(name).map_err(unavailable)?;
+        let byte_length = file.metadata()?.len();
+        if !(12..=MAX_SOUNDTRACK_BYTES).contains(&byte_length) {
+            return Err(Error::SoundtrackUnsupported);
+        }
+        let mut head = [0; 12];
+        file.read_exact(&mut head)?;
+        let format = SoundtrackFormat::sniff(&head).ok_or(Error::SoundtrackUnsupported)?;
+        let duration_ms = soundtrack::parse_duration_ms(&mut file, byte_length, format)?;
+        Ok(SoundtrackInfo {
+            format,
+            duration_ms,
+        })
+    }
 }
 
 fn recover_publication(
@@ -565,9 +767,9 @@ fn recover_publication(
         Error::UnsafePath => Error::OutputExists,
         _ => error,
     })?;
+    let total_duration_ms = manifest.plan.total_duration_ms();
     if output.metadata()?.len() != saved.byte_length
-        || !(1..=maximum_output_bytes(manifest.plan.slots.len() as u32))
-            .contains(&saved.byte_length)
+        || !(1..=maximum_output_bytes(total_duration_ms)).contains(&saved.byte_length)
         || transfer(&mut output, &mut io::sink(), saved.byte_length, || {
             runner.check()
         })? != saved.sha256
@@ -576,7 +778,7 @@ fn recover_publication(
     }
     Ok(Rendered {
         frame_count: manifest.frame_count,
-        duration_seconds: manifest.plan.slots.len() as u32,
+        duration_seconds: total_duration_ms.div_ceil(1000),
         sha256: saved.sha256,
         reused_frames: 0,
         reused_soundtrack: false,
@@ -588,8 +790,8 @@ fn overlaps(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
 
-fn maximum_output_bytes(slots: u32) -> u64 {
-    u64::from(slots) * 4 * 1024 * 1024 + 16 * 1024 * 1024
+fn maximum_output_bytes(duration_ms: u32) -> u64 {
+    u64::from(duration_ms.div_ceil(1000)) * 4 * 1024 * 1024 + 16 * 1024 * 1024
 }
 
 fn freeze(job: &Directory, manifest: &Manifest) -> Result<(), Error> {
