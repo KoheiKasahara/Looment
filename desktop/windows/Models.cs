@@ -189,7 +189,7 @@ internal sealed record SelectionSlot(
 {
     internal bool IsVideo => Format == "video";
     public string Number => (Slot + 1).ToString("00", CultureInfo.InvariantCulture);
-    public string Label => $"{Number}　{Capture?.ShortLabel ?? Selected.Label}";
+    public string Label => $"{Number}　{(IsVideo ? "🎬 動画　" : "")}{Capture?.ShortLabel ?? Selected.Label}";
     public string Description => $"{Labels.Reason(Reason)} ・ {Capture?.ShortLabel ?? "撮影日時不明"}";
 }
 

@@ -605,7 +605,8 @@
         "event": {"anyOf":[{"$ref":"#/$defs/Event"},{"type":"null"}]},
         "burst_anchor": {"anyOf":[{"$ref":"#/$defs/AssetKey"},{"type":"null"}]},
         "quality": {"$ref":"#/$defs/Quality"},
-        "caption": {"anyOf":[{"type":"string","minLength":1,"maxLength":80},{"type":"null"}]}
+        "caption": {"anyOf":[{"type":"string","minLength":1,"maxLength":80},{"type":"null"}]},
+        "format": {"enum":["video"]}
       },
       "required": ["slot","selected","source","content","reason","manual","capture","event","burst_anchor","quality"],
       "additionalProperties": false

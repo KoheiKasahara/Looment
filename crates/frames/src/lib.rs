@@ -46,6 +46,25 @@ pub fn slide_left_rgb(a: &[u8], b: &[u8], (width, height): (u32, u32), shift: u3
     }
 }
 
+/// Decode size for a video clip of `source` size so that fitting it into
+/// `frame` afterwards only pads (`cover == false`) or crops (`cover == true`).
+/// Sizes are even, which keeps the scaler exact for 4:2:0 video.
+pub fn clip_size((width, height): (u32, u32), (fw, fh): (u32, u32), cover: bool) -> (u32, u32) {
+    let (w, h) = (f64::from(width.max(1)), f64::from(height.max(1)));
+    let contain = (f64::from(fw) / w).min(f64::from(fh) / h);
+    let fill = (f64::from(fw) / w).max(f64::from(fh) / h);
+    let scale = if cover { fill } else { contain };
+    let even = |value: f64, limit: u32| -> u32 {
+        let value = ((value / 2.0).round() as u32 * 2).max(2);
+        if cover {
+            value.max(limit)
+        } else {
+            value.min(limit)
+        }
+    };
+    (even(w * scale, fw), even(h * scale, fh))
+}
+
 pub fn smoothstep(t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -125,6 +144,17 @@ mod tests {
             &mut out,
         );
         assert!(out.iter().all(|&v| v == 0));
+    }
+
+    #[test]
+    fn clip_sizes_fit_or_cover_the_frame() {
+        // A portrait phone clip in a landscape movie.
+        assert_eq!(clip_size((1080, 1920), (1920, 1080), false), (608, 1080));
+        assert_eq!(clip_size((1080, 1920), (1920, 1080), true), (1920, 3414));
+        // 4K landscape into 1080p keeps the frame size exactly.
+        assert_eq!(clip_size((3840, 2160), (1920, 1080), false), (1920, 1080));
+        // A square clip in a square frame.
+        assert_eq!(clip_size((720, 720), (1080, 1080), true), (1080, 1080));
     }
 
     #[test]

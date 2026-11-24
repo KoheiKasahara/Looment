@@ -800,29 +800,45 @@ impl Core {
                 let args: PreviewArgs = request.decode()?;
                 self.preview(worker, args)
             }
-            "plan_page" | "notices_page" => {
+            "plan_page" => {
+                let args: PlanPageArgs = request.decode()?;
+                self.require_project(args.project_id)?;
+                let mut reply = self.catalog.project_transaction(|tx| -> Result<Value> {
+                    let rows = projects::saved_slots(
+                        tx,
+                        args.project_id,
+                        args.selection_revision,
+                        args.after,
+                        args.limit + 1,
+                    )?;
+                    Ok(page(rows, args.limit, |row| row.slot))
+                })?;
+                // Tell the UI which slots are video clips.
+                if let Some(items) = reply["items"].as_array_mut() {
+                    for item in items {
+                        let revision = item["source"]["revision_id"].as_i64();
+                        if let Some(revision) = revision
+                            && self.catalog.revision_format(RevisionId(revision))?
+                                == Some(momentia_catalog::MediaFormat::Video)
+                        {
+                            item["format"] = json!("video");
+                        }
+                    }
+                }
+                Ok(reply)
+            }
+            "notices_page" => {
                 let args: PlanPageArgs = request.decode()?;
                 self.require_project(args.project_id)?;
                 self.catalog.project_transaction(|tx| {
-                    if request.op == "plan_page" {
-                        let rows = projects::saved_slots(
-                            tx,
-                            args.project_id,
-                            args.selection_revision,
-                            args.after,
-                            args.limit + 1,
-                        )?;
-                        Ok(page(rows, args.limit, |row| row.slot))
-                    } else {
-                        let rows = projects::review_page(
-                            tx,
-                            args.project_id,
-                            args.selection_revision,
-                            args.after,
-                            args.limit + 1,
-                        )?;
-                        Ok(page(rows, args.limit, |row| row.index))
-                    }
+                    let rows = projects::review_page(
+                        tx,
+                        args.project_id,
+                        args.selection_revision,
+                        args.after,
+                        args.limit + 1,
+                    )?;
+                    Ok(page(rows, args.limit, |row| row.index))
                 })
             }
             "burst_members_page" => {

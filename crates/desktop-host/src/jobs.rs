@@ -22,8 +22,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const SCAN_TIME: Duration = Duration::from_secs(90);
-// Listing a large personal folder (thousands of files) on a slow disk.
-const FOLDER_SCAN_TIME: Duration = Duration::from_secs(15 * 60);
+// Listing a large personal folder (thousands of files) on a slow disk. One
+// listing is one worker request, which the worker caps at five minutes.
+const FOLDER_SCAN_TIME: Duration = Duration::from_secs(5 * 60);
+const WORKER_REQUEST_TIME: Duration = Duration::from_secs(300);
 // Upper bound per photo or video for one approved analysis run.
 const ANALYSIS_TIME_PER_ITEM: Duration = Duration::from_secs(3);
 const EXPORT_TIME: Duration = Duration::from_secs(360);
@@ -498,6 +500,16 @@ impl Host {
                 if plan.total_duration_ms() > renderer::MAX_DURATION_MS {
                     return Err(Fault::new("export_duration_limit"));
                 }
+                for slot in &mut plan.slots {
+                    if self
+                        .core()?
+                        .catalog
+                        .revision_format(RevisionId(slot.source.revision_id))?
+                        == Some(momentia_catalog::MediaFormat::Video)
+                    {
+                        slot.kind = renderer::SlotKind::Video;
+                    }
+                }
                 let mut music = Vec::new();
                 if let Some(first) = &arg.music_path {
                     if arg.extra_music_paths.len() + 1 > renderer::MAX_SOUNDTRACK_TRACKS {
@@ -907,9 +919,11 @@ fn run_catalog_job(
             "scan_timed_out"
         }));
     }
+    // The media worker accepts at most five minutes per request; longer runs
+    // are made of several requests (batches) under the same overall deadline.
     let row = core
         .catalog
-        .run_next(worker, remaining, || {
+        .run_next(worker, remaining.min(WORKER_REQUEST_TIME), || {
             signal.cancelled() || Instant::now() >= deadline
         })?
         .filter(|row| row.id == id)

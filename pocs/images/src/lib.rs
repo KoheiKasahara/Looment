@@ -4,8 +4,11 @@ mod header;
 mod heif;
 mod inventory;
 mod metadata;
+#[cfg(windows)]
+mod mf;
 mod normalize;
 mod source;
+mod video;
 #[cfg(windows)]
 mod wic;
 
@@ -26,9 +29,12 @@ pub use normalize::{
     Fit, HASH_VERSION, NORMALIZATION_VERSION, RENDER_NORMALIZATION_VERSION, fit_rgb,
 };
 pub use source::write_new_thumbnail;
+pub use video::extension as video_extension;
 
 pub const MIB: u64 = 1024 * 1024;
 pub const MAX_ENCODED_BYTES: u64 = 100 * MIB;
+/// Largest video file analyzed or rendered (copied, never held in memory).
+pub const MAX_VIDEO_BYTES: u64 = 4 * 1024 * MIB;
 pub const MAX_PIXELS: u64 = 60_000_000;
 pub const WORKER_BUDGET_BYTES: u64 = 512 * MIB;
 
@@ -81,6 +87,8 @@ pub enum Format {
     Jpeg,
     Png,
     Heic,
+    /// An MP4/MOV clip, analyzed from one representative frame.
+    Video,
 }
 
 impl Format {
@@ -89,6 +97,7 @@ impl Format {
             Self::Jpeg => "jpeg",
             Self::Png => "png",
             Self::Heic => "heic",
+            Self::Video => "video",
         }
     }
 }
@@ -190,6 +199,7 @@ fn estimate_bytes(size: u64, header: &Header) -> u64 {
         Format::Png => size + 8 * pixels,
         // The OS decoder's own buffers, the RGB copy and the colour transform.
         Format::Heic => 2 * size + 10 * pixels,
+        Format::Video => 10 * pixels,
     };
     variable + 16 * MIB
 }
@@ -227,6 +237,132 @@ pub fn analyze<'a>(path: &Path, budget: &'a WorkerBudget) -> Result<Analysis<'a>
         thumbnail: normalize::encode(thumbnail)?,
         reservation,
     })
+}
+
+/// Analyze a copied MP4/MOV clip: its container metadata and one frame from
+/// the middle, so it can be selected like a photo. `sha256` is the digest the
+/// caller computed while copying; the clip is never read into memory.
+pub fn analyze_video<'a>(
+    path: &Path,
+    sha256: [u8; 32],
+    budget: &'a WorkerBudget,
+) -> Result<Analysis<'a>, Skip> {
+    let file = source::open_source(path)?;
+    let size = file.metadata().map_err(|_| Skip::ReadFailed)?.len();
+    if size > MAX_VIDEO_BYTES {
+        return Err(Skip::EncodedLimit);
+    }
+    let info = video::parse(&mut BufReader::new(file), size)?;
+    let pixels = u64::from(info.width) * u64::from(info.height);
+    if pixels == 0 || pixels > MAX_PIXELS {
+        return Err(Skip::PixelLimit);
+    }
+    let reservation = budget.reserve(10 * pixels + 48 * MIB)?;
+    let middle_100ns = i64::try_from(info.duration_ms / 2 * 10_000).unwrap_or(0);
+    let (width, height, rgb) = os_decode_video_frame(path, middle_100ns)?;
+    let frame = catch_unwind(AssertUnwindSafe(|| {
+        image::RgbImage::from_raw(width, height, rgb).map(DynamicImage::ImageRgb8)
+    }))
+    .map_err(|_| Skip::DecoderPanic)?
+    .ok_or(Skip::Malformed)?;
+    // Media Foundation returns the stored frame; rotate it for display unless
+    // it already comes rotated (its size is then swapped).
+    let orientation = if info.width != info.height && (width, height) == (info.height, info.width) {
+        1
+    } else {
+        info.orientation()
+    };
+    let encoded_dimensions = (width, height);
+    let oriented_dimensions = normalize::oriented_dimensions(encoded_dimensions, orientation);
+    let thumbnail = normalize::thumbnail(&frame, orientation, oriented_dimensions);
+    drop(frame);
+    let thumbnail_dimensions = thumbnail.dimensions();
+    let (dhash, phash) = normalize::hashes(&thumbnail);
+    Ok(Analysis {
+        format: Format::Video,
+        encoded_dimensions,
+        oriented_dimensions,
+        thumbnail_dimensions,
+        orientation,
+        color: Color::AssumedSrgb,
+        exif: ExifStatus::Missing,
+        capture: video_capture(info.filmed),
+        sha256,
+        dhash,
+        phash,
+        thumbnail: normalize::encode(thumbnail)?,
+        reservation,
+    })
+}
+
+/// When a clip was filmed, as the same trusted capture time photos use.
+fn video_capture(filmed: Option<video::Filmed>) -> CaptureTime {
+    let (year, month, day, hour, minute, second, offset) = match filmed {
+        Some(video::Filmed::Local {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            offset_minutes,
+        }) => (year, month, day, hour, minute, second, offset_minutes),
+        Some(video::Filmed::Utc(unix)) => {
+            // Only UTC is stored; show it in this PC's time zone.
+            let offset = local_offset_minutes();
+            let (year, month, day, hour, minute, second) = video::civil(unix, offset);
+            (year, month, day, hour, minute, second, offset)
+        }
+        None => return CaptureTime::Unknown,
+    };
+    CaptureTime::Exif {
+        source: ExifSource::Original,
+        wall_time: exif::DateTime {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            nanosecond: None,
+            offset: Some(offset),
+        },
+        offset_status: OffsetStatus::Valid,
+    }
+}
+
+#[cfg(windows)]
+fn local_offset_minutes() -> i16 {
+    use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+    let mut zone = TIME_ZONE_INFORMATION::default();
+    // 2 = TIME_ZONE_ID_DAYLIGHT; 0xFFFFFFFF = failure.
+    let state = unsafe { GetTimeZoneInformation(&mut zone) };
+    if state == u32::MAX {
+        return 0;
+    }
+    let bias = zone.Bias
+        + if state == 2 {
+            zone.DaylightBias
+        } else {
+            zone.StandardBias
+        };
+    (-bias).clamp(-1439, 1439) as i16
+}
+
+#[cfg(not(windows))]
+fn local_offset_minutes() -> i16 {
+    0
+}
+
+#[cfg(windows)]
+fn os_decode_video_frame(path: &Path, position_100ns: i64) -> Result<(u32, u32, Vec<u8>), Skip> {
+    mf::decode_frame(path, position_100ns)
+}
+
+/// Only Windows provides a video decoder to this crate.
+#[cfg(not(windows))]
+fn os_decode_video_frame(_path: &Path, _position_100ns: i64) -> Result<(u32, u32, Vec<u8>), Skip> {
+    Err(Skip::CodecUnavailable)
 }
 
 /// A checked decode holding its memory reservation until the fitted output is consumed.
@@ -429,6 +565,7 @@ fn decode(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Skip> {
             decode_checked(decoder, header)
         }
         Format::Heic => decode_heif(snapshot, header),
+        Format::Video => Err(Skip::UnsupportedFormat),
     }
 }
 

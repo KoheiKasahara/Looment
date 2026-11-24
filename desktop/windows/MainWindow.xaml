@@ -1021,6 +1021,8 @@
                                                               Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
                                                     <TextBlock x:Name="KenBurnsHint" Style="{StaticResource Caption}" FontSize="11.5" Margin="24,2,0,0"
                                                                Text="止まった写真に動きがついて、ムービーらしくなります。書き出しには拡張版の動画作成ツールが必要です。"/>
+                                                    <TextBlock Style="{StaticResource Caption}" FontSize="11.5" Margin="0,8,0,0" TextWrapping="Wrap"
+                                                               Text="🎬 動画（MP4・MOV）が選ばれたときは、1枚の表示秒数と同じ長さだけ、動画の真ん中あたりを切り出して流します（動画の音は入りません）。動画を書き出すときも拡張版の動画作成ツールが必要です。"/>
                                                 </StackPanel>
                                             </Border>
 

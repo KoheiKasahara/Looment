@@ -14,4 +14,4 @@ moxcms = { version = "=0.8.1", default-features = false }
 sha2 = { version = "=0.11.1", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_System_Com"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_System_Com", "Win32_System_Time"] }

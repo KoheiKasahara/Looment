@@ -273,22 +273,8 @@ impl Composer<'_> {
     }
 }
 
-/// Decode size for a clip: inside the frame, or covering it for `Fill`, so
-/// the later fit only crops or pads. Even sizes keep the scaler exact.
-fn clip_size((width, height): (u32, u32), (fw, fh): (u32, u32), fit: PhotoFit) -> (u32, u32) {
-    let (w, h) = (f64::from(width), f64::from(height));
-    let contain = (f64::from(fw) / w).min(f64::from(fh) / h);
-    let cover = (f64::from(fw) / w).max(f64::from(fh) / h);
-    let scale = if fit == PhotoFit::Fill { cover } else { contain };
-    let even = |value: f64, limit: u32| -> u32 {
-        let value = ((value / 2.0).round() as u32 * 2).max(2);
-        if fit == PhotoFit::Fill {
-            value.max(limit)
-        } else {
-            value.min(limit)
-        }
-    };
-    (even(w * scale, fw), even(h * scale, fh))
+fn clip_size(source: (u32, u32), frame: (u32, u32), fit: PhotoFit) -> (u32, u32) {
+    momentia_frames::clip_size(source, frame, fit == PhotoFit::Fill)
 }
 
 /// The caption and date drawn once and kept as a layer over moving frames.

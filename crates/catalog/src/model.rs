@@ -169,7 +169,17 @@ impl MediaFormat {
     }
 
     pub fn supports_analysis(self) -> bool {
-        matches!(self, Self::Jpeg | Self::Png | Self::Heic)
+        matches!(self, Self::Jpeg | Self::Png | Self::Heic | Self::Video)
+    }
+
+    /// Largest file of this format that is copied and analyzed.
+    #[cfg(feature = "runtime")]
+    pub fn byte_limit(self) -> u64 {
+        if self == Self::Video {
+            momentia_image_poc::MAX_VIDEO_BYTES
+        } else {
+            momentia_image_poc::MAX_ENCODED_BYTES
+        }
     }
 
     #[cfg(feature = "runtime")]

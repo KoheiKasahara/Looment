@@ -5,7 +5,7 @@ use crate::storage;
 use crate::synthetic::{SyntheticFile, SyntheticWorkspace, validate_files};
 use crate::windows::{self, Identity, Root, path_bytes};
 use crate::worker::{self, Analysis, MediaWorker, Observation, Request, Response, SourceRef};
-use momentia_image_poc::{HASH_VERSION, MAX_ENCODED_BYTES, NORMALIZATION_VERSION};
+use momentia_image_poc::{HASH_VERSION, NORMALIZATION_VERSION};
 use momentia_selection_poc::FEATURE_VERSION;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use std::fs::File;
@@ -15,7 +15,7 @@ use std::time::Duration;
 const APPLICATION_ID: i64 = 1_297_040_201;
 const VERSION: i64 = 4;
 /// Formats the media worker analyzes (SQL list).
-const ANALYZED_FORMATS: &str = "'jpeg','png','heic'";
+const ANALYZED_FORMATS: &str = "'jpeg','png','heic','video'";
 /// Personal folders the user can register at once.
 pub const MAX_PERSONAL_SOURCES: usize = 8;
 /// Photos and videos one personal folder may contribute to analysis.
@@ -1067,7 +1067,7 @@ impl Catalog {
             let Some(item) = self.next_pending(id)? else {
                 break;
             };
-            if item.observation.bytes as u64 > MAX_ENCODED_BYTES {
+            if item.observation.bytes as u64 > item.observation.format.byte_limit() {
                 let transaction = self.db.transaction()?;
                 transaction.execute(
                     "UPDATE locations SET pending=0,verified=0,issue=?2 WHERE id=?1",
@@ -1650,6 +1650,21 @@ impl Catalog {
             mtime_100ns,
             evidence,
         })
+    }
+
+    /// The format a revision was analyzed as (photos and videos differ in
+    /// how they are rendered).
+    pub fn revision_format(&self, revision: RevisionId) -> Result<Option<MediaFormat>> {
+        let code = self
+            .db
+            .query_row(
+                "SELECT decoded_format FROM revisions WHERE id=?1",
+                [revision.0],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        code.map(|code| MediaFormat::from_code(&code)).transpose()
     }
 
     /// The last folder name of a source, as shown when it was registered.
