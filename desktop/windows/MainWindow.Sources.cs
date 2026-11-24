@@ -1,7 +1,7 @@
 using System.IO;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Microsoft.Win32;
 
 namespace Momentia.Desktop;
@@ -46,16 +46,75 @@ public partial class MainWindow
         AddLocalSourceButton.IsEnabled = choosing && _localSources?.SourceId is null;
         ReconnectLocalSourceButton.IsEnabled = choosing && selected is { MetadataOnly: true } &&
             selected.SourceId == _localSources?.SourceId;
-        ScanButton.Content = selected is { MetadataOnly: true } ? "メタデータを走査" : "索引を更新";
+        ScanButton.Content = selected is { MetadataOnly: true }
+            ? (selected.Observed == 0 ? "写真一覧を読み取る" : "写真一覧を再確認")
+            : "写真一覧を更新";
         LocalSourceGuidance.Text = _localSources switch
         {
-            null => "ホストに接続すると登録の可否を確認できます。",
-            { State: "privacy_gate_pending" } => "個人フォルダーの登録は無効です。合成デモの索引を利用できます。",
-            { State: "personal_local" } when _view is null => "フォルダーを登録するにはプロジェクトを開いてください。",
-            { State: "personal_local" } => "同期対象外でPCに保存したフォルダーを指定してください。ネットワーク共有とオンライン専用素材は対象外です。",
-            _ when _view is null => "試験用フォルダーを登録するには、合成プロジェクトを開いてください。",
-            _ => "許可された合成フォルダーのメタデータを登録・再接続できます。"
+            null => "接続の確認が終わるとフォルダーを選べます。",
+            { State: "privacy_gate_pending" } => "個人フォルダーの登録は無効です。サンプル写真フォルダーをお試しいただけます。",
+            { State: "personal_local" } when _view is null => "まずは「① はじめに」からプロジェクトを開いてください。",
+            { State: "personal_local" } when _localSources.SourceId is null => "OneDrive等の同期フォルダー以外（PC本体に保存された写真フォルダー）を1つ選べます。",
+            { State: "personal_local" } => "写真フォルダーを登録済みです。フォルダーを移動したときは「フォルダーを再指定」を使えます。",
+            _ when _view is null => "試験用フォルダーを登録するには、プロジェクトを開いてください。",
+            _ => "許可されたフォルダーを登録・再指定できます。"
         };
+    }
+
+    private void UpdateSourceSteps()
+    {
+        var selected = SourcesList.SelectedItem as SourceRow;
+        bool stepADone = _localSources?.State is "personal_local" or "synthetic_test"
+            ? _localSources.SourceId is not null
+            : SourcesList.Items.Count > 0;
+        bool stepBDone = stepADone && selected is { Available: true, Observed: > 0 };
+        bool stepCDone = stepBDone && selected is { Pending: 0 };
+
+        StyleStepCard(SourceStepA, SourceStepATitle, SourceStepADesc,
+            done: stepADone, active: !stepADone,
+            doneTitle: "✓ A：フォルダー登録済み", activeTitle: "手順 A：フォルダーを選ぶ");
+        StyleStepCard(SourceStepB, SourceStepBTitle, SourceStepBDesc,
+            done: stepBDone, active: stepADone && !stepBDone,
+            doneTitle: $"✓ B：{selected?.Observed ?? 0:N0}件を確認済み", activeTitle: "手順 B：一覧を確認");
+        StyleStepCard(SourceStepC, SourceStepCTitle, SourceStepCDesc,
+            done: stepCDone, active: stepBDone && !stepCDone,
+            doneTitle: "✓ C：読み込み完了！", activeTitle: "手順 C：写真を読み込む");
+
+        var primaryStyle = (Style)FindResource("Primary");
+        var defaultStyle = (Style)FindResource(typeof(Button));
+        AddLocalSourceButton.Style = !stepADone && AddLocalSourceButton.IsEnabled ? primaryStyle : defaultStyle;
+        ScanButton.Style = stepADone && !stepBDone ? primaryStyle : defaultStyle;
+        AnalyzeSourceButton.Style = stepBDone && !stepCDone ? primaryStyle : defaultStyle;
+        GoToSettingsFromSourcesButton.Visibility = stepCDone && _view is not null ? Visibility.Visible : Visibility.Collapsed;
+        GoToSettingsFromSourcesButton.Style = stepCDone ? primaryStyle : (Style)FindResource("SoftButton");
+    }
+
+    private void StyleStepCard(Border card, TextBlock title, TextBlock desc, bool done, bool active, string doneTitle, string activeTitle)
+    {
+        if (done)
+        {
+            card.Background = (Brush)FindResource("SoftMoss");
+            card.BorderBrush = (Brush)FindResource("SoftMossBorder");
+            title.Foreground = (Brush)FindResource("Moss");
+            title.Text = doneTitle;
+            desc.Foreground = (Brush)FindResource("InkSecondary");
+        }
+        else if (active)
+        {
+            card.Background = (Brush)FindResource("Paper");
+            card.BorderBrush = (Brush)FindResource("Moss");
+            title.Foreground = (Brush)FindResource("Moss");
+            title.Text = activeTitle;
+            desc.Foreground = (Brush)FindResource("Ink");
+        }
+        else
+        {
+            card.Background = (Brush)FindResource("SurfaceSubtle");
+            card.BorderBrush = (Brush)FindResource("Line");
+            title.Foreground = (Brush)FindResource("Muted");
+            title.Text = activeTitle;
+            desc.Foreground = (Brush)FindResource("Muted");
+        }
     }
 
     private async void AddLocalSource(object sender, RoutedEventArgs args) => await ChooseLocalSourceAsync(null);
@@ -78,12 +137,10 @@ public partial class MainWindow
         bool reconnecting = sourceId is not null;
         await RunAsync(async () =>
         {
-            string? directory = state.State == "personal_local"
-                ? EnterPersonalSource(reconnecting)
-                : ChooseSyntheticSource(reconnecting);
+            string? directory = ChooseFolderDialog(reconnecting, synthetic: state.State == "synthetic_test");
             if (directory is null)
             {
-                ShowStatus("フォルダー選択を取り消しました。");
+                ShowStatus("フォルダーの選択を取り消しました。");
                 return;
             }
             LocalSourceProposal proposal = await CallAsync<LocalSourceProposal>("local_source_prepare",
@@ -95,15 +152,9 @@ public partial class MainWindow
             {
                 throw new HostFault("protocol_error");
             }
-            string kind = state.State == "synthetic_test" ? "合成フォルダー" : "フォルダー";
-            string title = reconnecting ? $"{kind}の再接続" : $"{kind}の登録";
-            string message = $"「{proposal.DisplayName}」を保存元に{(reconnecting ? "再接続" : "登録")}します。\n"
-                + "索引にファイル名、形式、属性を記録します。メタデータの走査は保存元画面から開始できます。"
-                + (_personalLocal ? "\n画像本文の読み込みとサムネイル作成には別の確認が必要です。" : "");
-            if (RunNativeDialog(() => MessageBox.Show(this, message, title, MessageBoxButton.OKCancel,
-                    MessageBoxImage.Information, MessageBoxResult.Cancel)) != MessageBoxResult.OK || _closing)
+            if (!ConfirmLocalSourceDialog(proposal.DisplayName, reconnecting) || _closing)
             {
-                ShowStatus("保存元の操作を取り消しました。");
+                ShowStatus("フォルダーの登録を取り消しました。");
                 return;
             }
 
@@ -118,53 +169,88 @@ public partial class MainWindow
             {
                 throw new HostFault("protocol_error");
             }
-            ShowStatus(reconnecting ? "保存元を再接続しました。メタデータを走査できます。"
-                : "保存元を登録しました。メタデータを走査できます。");
+            ShowStatus(reconnecting
+                ? "フォルダーを再指定しました！右側の「写真一覧を再確認」を押してください。"
+                : "写真フォルダーを登録しました！次は右側の「写真一覧を読み取る」を押しましょう。");
         });
     }
 
-    private string? ChooseSyntheticSource(bool reconnecting)
+    private string? ChooseFolderDialog(bool reconnecting, bool synthetic)
     {
         var dialog = new OpenFolderDialog
         {
-            Title = reconnecting ? "再接続する合成フォルダーを選択" : "登録する合成フォルダーを選択",
+            Title = synthetic
+                ? (reconnecting ? "再接続する合成フォルダーを選択" : "登録する合成フォルダーを選択")
+                : (reconnecting ? "移動後の写真フォルダーを選択" : "写真が入っているフォルダーを選択"),
             InitialDirectory = SourceDialogDirectory ?? "",
             Multiselect = false
         };
         return RunNativeDialog(() => dialog.ShowDialog(this)) == true ? dialog.FolderName : null;
     }
 
-    private string? EnterPersonalSource(bool reconnecting)
+    private bool ConfirmLocalSourceDialog(string displayName, bool reconnecting)
     {
         var dialog = new Window
         {
-            Owner = this, Title = reconnecting ? "写真フォルダーの再接続" : "写真フォルダーを追加",
-            Width = 520, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
-            FontFamily = FontFamily, FontSize = FontSize, Language = Language
+            Owner = this,
+            Title = reconnecting ? "写真フォルダーの再指定" : "写真フォルダーの登録確認",
+            Width = 470,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false,
+            Background = (Brush)FindResource("Paper"),
+            FontFamily = FontFamily,
+            FontSize = FontSize,
+            Language = Language,
+            UseLayoutRounding = true
         };
-        var path = new TextBox { Margin = new Thickness(0, 8, 0, 12), MaxLength = 32767 };
-        AutomationProperties.SetName(path, "写真フォルダーのパス");
-        var cancel = new Button { Content = "取り消す", IsCancel = true };
-        var next = new Button { Content = "確認へ", IsDefault = true, IsEnabled = false };
-        path.TextChanged += (_, _) => next.IsEnabled = PersonalFolderPath(path.Text) is not null;
-        next.Click += (_, _) => dialog.DialogResult = true;
-        dialog.Loaded += (_, _) => path.Focus();
+        var heading = new TextBlock
+        {
+            Text = $"「{displayName}」を{(reconnecting ? "再指定" : "登録")}しますか？",
+            FontSize = 16.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("Ink"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        var body = new TextBlock
+        {
+            Style = (Style)FindResource("Body"),
+            Text = "このフォルダーの写真は読み取り専用で扱います。元の写真が変更・削除されることはありません。\n登録後、「写真一覧を読み取る」から中身を確認できます。"
+                + (_personalLocal ? "\n（画像の読み込みとサムネイル作成の前にもう一度確認画面が出ます）" : "")
+        };
+        var cancel = new Button
+        {
+            Content = "取り消す",
+            IsCancel = true,
+            IsDefault = true,
+            Style = (Style)FindResource(typeof(Button))
+        };
+        var confirm = new Button
+        {
+            Content = reconnecting ? "このフォルダーに再指定" : "このフォルダーを登録",
+            Style = (Style)FindResource("Primary")
+        };
+        cancel.Click += (_, _) => dialog.DialogResult = false;
+        confirm.Click += (_, _) => dialog.DialogResult = true;
+        dialog.Loaded += (_, _) => cancel.Focus();
         dialog.Content = new StackPanel
         {
-            Margin = new Thickness(20),
+            Margin = new Thickness(24, 20, 24, 20),
             Children =
             {
-                new TextBlock
+                heading,
+                body,
+                new WrapPanel
                 {
-                    Text = "同期対象外でPCに保存した写真フォルダーのフルパスを入力してください。",
-                    TextWrapping = TextWrapping.Wrap
-                },
-                path,
-                new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, next } }
+                    Margin = new Thickness(0, 18, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Children = { cancel, confirm }
+                }
             }
         };
-        return RunNativeDialog(dialog.ShowDialog) == true ? PersonalFolderPath(path.Text) : null;
+        return RunNativeDialog(dialog.ShowDialog) == true;
     }
 
     internal static string? PersonalFolderPath(string input)

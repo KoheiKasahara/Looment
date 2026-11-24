@@ -144,7 +144,7 @@ internal static partial class Program
         await ActOnAnalysisDialogAsync(window, approve: true, expectedCount: null);
         await UntilAsync(() => nav.SelectedIndex == 5 && title.Text.StartsWith("画像解析", StringComparison.Ordinal) &&
             title.Text.EndsWith("完了", StringComparison.Ordinal));
-        Check(returnButton.Content as string == "候補レビューへ", "analysis completion links to review");
+        Check(returnButton.Content as string == "写真を確認する →", "analysis completion links to review");
 
         Click(window, "OpenJobSourcesButton");
         await UntilAsync(() => nav.SelectedIndex == 3 && Element<Button>(window, "SelectAgainButton").IsEnabled);

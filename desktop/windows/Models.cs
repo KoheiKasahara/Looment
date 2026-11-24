@@ -11,7 +11,7 @@ namespace Momentia.Desktop;
 
 internal sealed record AssetKey(long MediaId, long RevisionId)
 {
-    internal string Label => $"写真 {MediaId}";
+    internal string Label => $"写真 #{MediaId}";
 }
 
 // "day" is a wire field and an invalid date never enters an outbound edit.
@@ -24,6 +24,9 @@ internal sealed record WireDay(int Year, int Month, int Day)
 
 internal sealed record Capture(WireDay Day, int Millis, int? OffsetMinutes)
 {
+    internal string ShortLabel =>
+        $"{Day} {TimeSpan.FromMilliseconds(Millis).ToString(@"hh\:mm", CultureInfo.InvariantCulture)}";
+
     internal string Label =>
         $"{Day}  {TimeSpan.FromMilliseconds(Millis).ToString(@"hh\:mm", CultureInfo.InvariantCulture)}"
         + (OffsetMinutes is int offset
@@ -39,7 +42,7 @@ internal sealed record ProjectInfo(long Project, long Revision, string Kind, Pro
     bool CanUndo, bool CanRedo)
 {
     public string Name => Settings.Name;
-    public string Range => $"{Settings.First} — {Settings.Last}";
+    public string Range => $"{Settings.First} 〜 {Settings.Last}　（目標 {Settings.Target} 枚・約 {Settings.Target} 秒）";
 }
 
 internal sealed record PlanInfo(long Project, long Revision, string Output, int SlotCount, int NoticeCount,
@@ -52,7 +55,7 @@ internal sealed record Page<T>(List<T> Items, long? NextAfter);
 internal sealed record SourcePage(List<SourceRow> Items, string? NextAfter);
 internal sealed record Quality(int Sharpness, int Exposure, int Resolution, int HighFrequency)
 {
-    public string Label => $"鮮明さ {Sharpness / 10}%　露出 {Exposure / 10}%　解像度 {Resolution / 10}%";
+    public string Label => $"画質：鮮明さ {Sharpness / 10}% ・ 明るさ {Exposure / 10}% ・ 解像度 {Resolution / 10}%";
 }
 
 internal sealed record ManualProvenance(
@@ -63,8 +66,8 @@ internal sealed record SelectionSlot(
     JsonElement Event, AssetKey? BurstAnchor, Quality Quality)
 {
     public string Number => (Slot + 1).ToString("00", CultureInfo.InvariantCulture);
-    public string Label => $"{Number}　{Selected.Label}";
-    public string Description => $"{Labels.Reason(Reason)}　{Capture?.Label ?? "撮影日時不明"}";
+    public string Label => $"{Number}（{Slot + 1}秒目） {Capture?.ShortLabel ?? Selected.Label}";
+    public string Description => $"{Labels.Reason(Reason)} ・ {Capture?.ShortLabel ?? "撮影日時不明"}";
 }
 
 internal sealed record BurstMember(int Index, AssetKey Asset, AssetKey Source, bool Selected, Quality Quality);
@@ -75,15 +78,20 @@ internal sealed record CatalogRow(
     bool? Selected = null, int? Slot = null)
 {
     internal AssetKey? Asset => RevisionId is long revision && revision > 0 ? new(MediaId, revision) : null;
-    internal string Status => Available && ThumbnailReady ? "表示可能" : PendingAnalysis ? "解析待ち" : "利用できません";
+    internal string Status => Available && ThumbnailReady ? "準備OK" : PendingAnalysis ? "読み込み待ち" : "利用できません";
 }
 
 internal sealed record SourceRow(string SourceId, string Kind, bool Available, string Guidance, ulong Observed,
     ulong Pending, ulong? Unsupported, ulong? Skipped, bool MetadataOnly = false)
 {
-    public string Label => MetadataOnly ? "登録したフォルダー" : Labels.Source(Kind);
-    public string Status => $"{(Available ? "利用可能" : "接続待ち")}　{Observed} 件　{(MetadataOnly ? "本文未解析" : "未取得")} {Pending}";
-    public string Counts => $"未対応 {Labels.Count(Unsupported)}　スキップ {Labels.Count(Skipped)}";
+    public string Label => MetadataOnly ? "登録した写真フォルダー" : Labels.Source(Kind);
+    public string Status =>
+        $"{(Available ? "利用OK" : "接続待ち")} ・ {Observed:N0} 件" +
+        (Pending > 0 ? $"（読み込み待ち {Pending:N0} 件）" : Observed > 0 ? "（準備完了）" : "（未読み込み）");
+    public string Counts =>
+        (Unsupported is > 0 || Skipped is > 0)
+            ? $"非対応 {Labels.Count(Unsupported)} ・ 対象外 {Labels.Count(Skipped)}"
+            : "JPEG・PNG の写真を読み取れます";
 }
 
 internal sealed record LocalSourcesState(string State, string? SourceId);
@@ -98,9 +106,9 @@ internal sealed record CaptureMetadata(
 internal sealed record SourceEntry(long LocationId, string SourceId, long? MediaId, long? RevisionId,
     string Format, string Status, string? Reason, CaptureMetadata Capture)
 {
-    public string Label => $"{Labels.Format(Format)}　{Labels.Entry(Status)}";
-    public string Detail => $"{Labels.TimeSource(Capture.Provenance)}　{Capture.WallTime?.Label ?? "日時不明"}"
-        + (Reason is null ? "" : $"　{Labels.Error(Reason)}");
+    public string Label => $"{Labels.Format(Format)} ・ {Labels.Entry(Status)}";
+    public string Detail => $"{Capture.WallTime?.ShortLabel ?? "撮影日時不明"}（{Labels.TimeSource(Capture.Provenance)}）"
+        + (Reason is null ? "" : $" ・ {Labels.Error(Reason)}");
 }
 
 internal sealed record NoticeEntry(int Index, Notice Notice)
@@ -130,7 +138,7 @@ internal sealed record JobInfo(string Kind, long JobId, string State, ulong Comp
         (Total is null || Completed <= Total);
     internal bool Running => State is "queued" or "running" or "cancelling";
     internal bool Retryable => Action is null && State is "blocked" or "cancelled" or "failed" or "interrupted";
-    internal string Label => $"{(Action == "image_analysis" ? "画像解析" : Kind == "scan" ? "索引更新" : "MP4 書き出し")} #{JobId}";
+    internal string Label => $"{(Action == "image_analysis" ? "画像解析" : Kind == "scan" ? "写真一覧の読み込み" : "MP4 書き出し")} #{JobId}";
     public string HistoryLabel => $"{Label}　{Labels.Job(State)}";
 }
 
@@ -173,7 +181,8 @@ internal sealed record ThumbnailReply(AssetKey Asset, string Mime, int Width, in
 
 internal sealed class PhotoCard(
     AssetKey? asset, AssetKey? thumbnailKey, string label, string description,
-    bool selected = false, Quality? quality = null, int? selectionSlot = null) : INotifyPropertyChanged
+    bool selected = false, Quality? quality = null, int? selectionSlot = null,
+    string? cardTitle = null, string? cardSubtitle = null, string? badgeText = null) : INotifyPropertyChanged
 {
     private BitmapSource? _thumbnail;
     internal AssetKey? Asset { get; } = asset;
@@ -183,6 +192,11 @@ internal sealed class PhotoCard(
     internal int? SelectionSlot { get; } = selectionSlot;
     public string Label { get; } = label;
     public string Description { get; } = description;
+    public string CardTitle { get; } = cardTitle ?? label;
+    public string CardSubtitle { get; } = cardSubtitle ?? description;
+    public string BadgeText { get; } = badgeText ?? "";
+    public bool HasBadge => !string.IsNullOrEmpty(BadgeText);
+    public bool IsSelectedBadge => Selected;
     public BitmapSource? Thumbnail
     {
         get => _thumbnail;

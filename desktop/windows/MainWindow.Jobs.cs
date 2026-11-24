@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -53,12 +54,21 @@ public partial class MainWindow
         }
         if (SourcesList.SelectedItem is not SourceRow source)
         {
-            SourceGuidance.Text = _personalLocal ? "登録済みの写真フォルダーがありません。"
-                : "登録済みの保存元がありません。合成デモを作成してください。";
+            SourceGuidance.Text = _personalLocal
+                ? "左の「写真フォルダーを選ぶ」ボタンから、写真が入ったPC内のフォルダーを選んでください。"
+                : "登録済みのフォルダーがありません。「① はじめに」からサンプルを作成してください。";
             return;
         }
-        SourceGuidance.Text = Labels.Guidance(source.Guidance) +
-            (source.MetadataOnly ? "\n索引にはファイルの形式と属性を記録します。画像の解析には別の確認が必要です。" : "");
+        SourceGuidance.Text = source switch
+        {
+            { Available: false, Observed: 0 } when source.MetadataOnly =>
+                "フォルダーを登録しました！下の「写真一覧を読み取る」を押して、中の写真を調べましょう。",
+            { Available: false } => Labels.Guidance(source.Guidance),
+            { Observed: 0 } => "まだ写真一覧が読み込まれていません。下の「写真一覧を更新」を押してください。",
+            { MetadataOnly: true, Pending: > 0 } =>
+                $"写真が見つかりました！下の「写真を読み込む（{source.Pending:N0}件）」を押すとサムネイルが作られ、自動選別できるようになります。",
+            _ => "写真の準備が完了しています！下の「次へ：期間と枚数を決める →」へ進みましょう。（元の写真は読み取り専用で安全に扱われます）"
+        };
         Page<SourceEntry> page = await CallAsync<Page<SourceEntry>>("source_entries_page", new
         {
             source_id = source.SourceId, after, limit = PageSize
@@ -97,21 +107,22 @@ public partial class MainWindow
     private async Task LoadEncoderAsync()
     {
         _encoder = await CallAsync<EncoderInfo>("encoder_get", new { });
+        bool verified = _encoder.State == "verified";
         EncoderText.Text = _encoder.State switch
         {
-            "verified" => "検証済みエンコーダ",
-            "unconfigured" => "エンコーダ未設定",
-            "unavailable" => "エンコーダを利用できません",
+            "verified" => _encoder.Soundtrack ? "準備OK（BGM対応）" : "準備OK（無音MP4対応）",
+            "unconfigured" => "未設定（初回のみ FFmpeg フォルダーを指定してください）",
+            "unavailable" => "見つかりません（FFmpeg フォルダーを再指定してください）",
             _ => throw new HostFault("protocol_error")
         };
-        if (_encoder is { State: "verified", Soundtrack: true })
-        {
-            EncoderText.Text += "（BGM 対応）";
-        }
         if (_encoder.Code is not null)
         {
-            EncoderText.Text += $"　{Labels.Error(_encoder.Code)}";
+            EncoderText.Text += $" ・ {Labels.Error(_encoder.Code)}";
         }
+        EncoderButton.Content = verified ? "変更" : "フォルダー指定";
+        EncoderCard.Background = (Brush)FindResource(verified ? "SurfaceSubtle" : "Warning");
+        EncoderCard.BorderBrush = (Brush)FindResource(verified ? "Line" : "WarningBorder");
+        RenderPlanSummary();
     }
 
     private async void ChooseMusic(object sender, RoutedEventArgs args)
@@ -132,7 +143,7 @@ public partial class MainWindow
             if (RunNativeDialog(() => dialog.ShowDialog(this)) == true)
             {
                 _music = dialog.FileName;
-                ShowStatus($"BGM に {Path.GetFileName(_music)} を選びました。書き出し時に読み込みます。");
+                ShowStatus($"BGM に「{Path.GetFileName(_music)}」を選びました。書き出し時に動画へ入れます。");
             }
             return Task.CompletedTask;
         });
@@ -148,19 +159,20 @@ public partial class MainWindow
     {
         bool soundtrack = _encoder is { State: "verified", Soundtrack: true };
         bool idle = !(_job?.Running ?? false);
-        MusicText.Text = _music is null ? "BGM なし（無音）" : $"BGM: {Path.GetFileName(_music)}";
+        MusicText.Text = _music is null ? "BGM なし（無音）" : $"♪ {Path.GetFileName(_music)}";
         MusicButton.IsEnabled = project && soundtrack && idle;
         ClearMusicButton.IsEnabled = project && _music is not null && idle;
+        ClearMusicButton.Visibility = _music is not null ? Visibility.Visible : Visibility.Collapsed;
         MusicExplanation.Text = soundtrack
-            ? "MP3・M4A・FLAC・WAV を選べます。曲は動画の長さで切り、最後の2秒をフェードアウトします。曲が短い場合、残りは無音です。"
-            : "BGM を付けるには、BGM 対応の FFmpeg 一式をエンコーダに設定してください。";
+            ? "MP3・M4A・FLAC・WAV に対応。動画の長さに合わせて最後の2秒をフェードアウトします。"
+            : "音楽を付けるには、下の「動画作成ツール」で BGM 対応の FFmpeg を指定してください。";
     }
 
     private async void ConfigureEncoder(object sender, RoutedEventArgs args)
     {
         OpenFolderDialog dialog = new()
         {
-            Title = "検証対象の FFmpeg / ffprobe があるフォルダーを選択",
+            Title = "動画作成ツール（FFmpeg / ffprobe）があるフォルダーを選択",
             InitialDirectory = EncoderDialogDirectory ?? "",
             Multiselect = false
         };
@@ -181,7 +193,7 @@ public partial class MainWindow
             await LoadEncoderAsync();
             if (_encoder?.State == "verified")
             {
-                ShowStatus("エンコーダの検証結果を確認しました。");
+                ShowStatus("動画作成ツール（FFmpeg）の設定が完了しました！動画を書き出せます。");
             }
         });
     }
@@ -215,7 +227,7 @@ public partial class MainWindow
     {
         SaveFileDialog dialog = new()
         {
-            Title = "書き出す MP4 の保存先を選択",
+            Title = "完成した動画（MP4）の保存先を選択",
             InitialDirectory = ExportDialogDirectory ?? "",
             AddExtension = true,
             DefaultExt = ".mp4",
@@ -238,12 +250,89 @@ public partial class MainWindow
             Environment.GetEnvironmentVariable("OneDriveCommercial")
         ]);
         string sync = knownOneDrive
-            ? "OneDrive の設定先に含まれます。保存後に OneDrive が MP4 を転送する場合があります。"
-            : "この保存先の同期設定は確認できません。同期フォルダーに保存すると、同期サービスが MP4 を転送する場合があります。";
-        string music = _music is null ? "BGM なし（無音）" : $"BGM: {Path.GetFileName(_music)}";
-        string summary = $"{destination}\n{music}\n\n{OutputVolumeSpace(destination)}\n{sync}";
-        return RunNativeDialog(() => MessageBox.Show(this, summary, "書き出し先の確認", MessageBoxButton.OKCancel,
-            MessageBoxImage.Information, MessageBoxResult.Cancel)) == MessageBoxResult.OK ? destination : null;
+            ? "※ OneDrive 内のフォルダーです。保存後、OneDrive によってクラウドへ自動アップロードされる場合があります。"
+            : "※ 同期フォルダーに保存した場合、クラウドサービスによって自動転送される場合があります。";
+        string music = _music is null ? "BGM なし（無音）" : $"BGM：{Path.GetFileName(_music)}";
+        return ConfirmExportDialog(destination, music, OutputVolumeSpace(destination), sync) ? destination : null;
+    }
+
+    private bool ConfirmExportDialog(string destination, string music, string space, string sync)
+    {
+        var dialog = new Window
+        {
+            Owner = this,
+            Title = "動画書き出しの最終確認",
+            Width = 500,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false,
+            Background = (Brush)FindResource("Paper"),
+            FontFamily = FontFamily,
+            FontSize = FontSize,
+            Language = Language,
+            UseLayoutRounding = true
+        };
+        var heading = new TextBlock
+        {
+            Text = "この内容で動画（MP4）を作成しますか？",
+            FontSize = 16.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("Ink"),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        var infoCard = new Border
+        {
+            Style = (Style)FindResource("InsetCard"),
+            Margin = new Thickness(0, 0, 0, 10),
+            Child = new StackPanel
+            {
+                Children =
+                {
+                    new TextBlock { Text = "保存先", Style = (Style)FindResource("Caption"), FontWeight = FontWeights.SemiBold },
+                    new TextBlock { Text = destination, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 8), FontSize = 13 },
+                    new TextBlock { Text = $"{music}　／　{space}", Style = (Style)FindResource("Caption"), TextWrapping = TextWrapping.Wrap }
+                }
+            }
+        };
+        var syncNote = new TextBlock
+        {
+            Text = sync,
+            Style = (Style)FindResource("Caption"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        var cancel = new Button
+        {
+            Content = "取り消す",
+            IsCancel = true,
+            IsDefault = true,
+            Style = (Style)FindResource(typeof(Button))
+        };
+        var confirm = new Button
+        {
+            Content = "動画の作成を開始",
+            Style = (Style)FindResource("Primary")
+        };
+        cancel.Click += (_, _) => dialog.DialogResult = false;
+        confirm.Click += (_, _) => dialog.DialogResult = true;
+        dialog.Loaded += (_, _) => cancel.Focus();
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(24, 20, 24, 20),
+            Children =
+            {
+                heading,
+                infoCard,
+                syncNote,
+                new WrapPanel
+                {
+                    Margin = new Thickness(0, 18, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Children = { cancel, confirm }
+                }
+            }
+        };
+        return RunNativeDialog(dialog.ShowDialog) == true;
     }
 
     internal static bool IsUnderKnownOneDrive(string destination, IEnumerable<string?> roots)
@@ -274,14 +363,14 @@ public partial class MainWindow
 
     private static string OutputVolumeSpace(string destination)
     {
-        const string unknown = "固定ドライブの空き容量を表示できません。空き容量を確認してください。";
+        const string unknown = "空き容量を確認してください";
         try
         {
             if (Path.GetPathRoot(destination) is { Length: 3 } root && root[1] == ':' &&
                 new DriveInfo(root) is { DriveType: DriveType.Fixed } drive)
             {
                 double gib = drive.AvailableFreeSpace / (1024.0 * 1024 * 1024);
-                return $"{root} の空き容量 {gib:N1} GiB（ドライブ全体）";
+                return $"{root} の空き容量 {gib:N1} GiB";
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
@@ -291,6 +380,22 @@ public partial class MainWindow
         return unknown;
     }
 
+    private void CopyOutputPath(object sender, RoutedEventArgs args)
+    {
+        if (!string.IsNullOrWhiteSpace(JobOutputLocation.Text))
+        {
+            try
+            {
+                Clipboard.SetText(JobOutputLocation.Text);
+                ShowStatus("保存先のパスをクリップボードにコピーしました。");
+            }
+            catch (System.Runtime.InteropServices.ExternalException)
+            {
+                ShowStatus("クリップボードへコピーできませんでした。テキストボックスから選択してコピーしてください。", warning: true);
+            }
+        }
+    }
+
     private void SetJob(JobInfo job, string kind)
     {
         if (job.Kind != kind || !job.Valid)
@@ -298,6 +403,10 @@ public partial class MainWindow
             throw new HostFault("protocol_error");
         }
         bool becameReady = _job?.Running == true && job.State == "succeeded";
+        if (job.Kind == "export" && job.State == "succeeded")
+        {
+            _exportedOnce = true;
+        }
         _job = job;
         string? published = job.Kind == "export" && job.State == "succeeded" &&
             _chosenExport is { } chosen && chosen.JobId == job.JobId ? chosen.Location : null;
@@ -305,18 +414,25 @@ public partial class MainWindow
         JobOutputPanel.Visibility = published is null ? Visibility.Collapsed : Visibility.Visible;
         JobTitle.Text = job.HistoryLabel;
         JobDetail.Text = job.Total is ulong count
-            ? $"{job.Completed.ToString("N0", CultureInfo.CurrentCulture)} / {count.ToString("N0", CultureInfo.CurrentCulture)}"
-            : $"処理済み {job.Completed.ToString("N0", CultureInfo.CurrentCulture)}";
+            ? $"進み具合：{job.Completed.ToString("N0", CultureInfo.CurrentCulture)} / {count.ToString("N0", CultureInfo.CurrentCulture)} 件"
+            : $"処理済み：{job.Completed.ToString("N0", CultureInfo.CurrentCulture)} 件";
         if (job.Code is not null)
         {
             JobDetail.Text += $"　{Labels.Error(job.Code)}";
         }
         bool analysis = job.Action == "image_analysis";
-        OpenJobSourcesButton.Content = analysis && job.State == "succeeded" ? "候補レビューへ" : "保存元・索引を開く";
+        OpenJobSourcesButton.Content = analysis && job.State == "succeeded"
+            ? "写真を確認する →"
+            : _personalLocal && job is { Kind: "scan", State: "succeeded" }
+                ? "次へ：写真の読み込みへ進む →"
+                : "写真フォルダーを開く";
         OpenJobSourcesButton.Visibility = analysis && !job.Running ||
             _personalLocal && job is { Kind: "scan", State: "succeeded" } ||
             job.Retryable && job.Code is "source_unavailable" or "source_eligibility_unverified"
             ? Visibility.Visible : Visibility.Collapsed;
+        GoToSettingsFromJobButton.Visibility = analysis && job.State == "succeeded"
+            ? Visibility.Visible : Visibility.Collapsed;
+
         JobProgress.IsIndeterminate = job.Running && job.Total is null;
         JobProgress.Value = job.Total is > 0
             ? 100.0 * job.Completed / job.Total.Value
@@ -333,15 +449,15 @@ public partial class MainWindow
         {
             ShowStatus(job switch
             {
-                { Action: "image_analysis" } => "画像解析の処理が完了しました。候補レビューを開けます。",
-                { Kind: "scan" } when _personalLocal => "メタデータの走査が完了しました。保存元・索引から画像解析を確認できます。",
-                { Kind: "scan" } => "索引の更新が完了しました。期間を設定して選別できます。",
-                _ => "MP4の書き出しが完了しました。選択した保存先で確認できます。"
+                { Action: "image_analysis" } => "写真の読み込みが完了しました！「期間と枚数を決める」または「写真を確認する」へ進みましょう。",
+                { Kind: "scan" } when _personalLocal => "写真一覧の確認が完了しました！次は「次へ：写真の読み込みへ進む →」を押して写真を解析しましょう。",
+                { Kind: "scan" } => "写真一覧の読み込みが完了しました！次は「③ 期間と枚数」を設定しましょう。",
+                _ => "動画（MP4）が完成しました！下の保存先から再生してご確認ください。"
             });
         }
         if (analysis && !job.Running && job.State != "succeeded")
         {
-            ShowStatus("画像解析を再試行するには、保存元で対象を確認して解析を承認してください。", warning: true);
+            ShowStatus("写真の解析をやり直すには、「写真フォルダーを開く」からもう一度開始してください。", warning: true);
         }
         UpdateControls();
     }
@@ -457,13 +573,14 @@ public partial class MainWindow
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or FormatException)
         {
-            ShowStatus("処理状態を確認できません。完了・回復で進捗を更新してください。", warning: true);
+            ShowStatus("処理状況を確認できませんでした。「状態を更新」を押してお試しください。", warning: true);
         }
         finally
         {
             _polling = false;
         }
     }
+
     private async void RefreshJob(object sender, RoutedEventArgs args) =>
         await RunAsync(RefreshJobCoreAsync);
 
@@ -489,16 +606,5 @@ public partial class MainWindow
                 SetJob(retried, job.Kind);
             });
         }
-    }
-
-    private async void OpenJob(object sender, RoutedEventArgs args)
-    {
-        if (!long.TryParse(JobIdField.Text, out long id) || id <= 0)
-        {
-            ShowStatus("ジョブ番号は正の整数で指定してください。", warning: true);
-            return;
-        }
-        string kind = JobKindPicker.SelectedIndex == 1 ? "scan" : "export";
-        await RunAsync(async () => SetJob(await CallAsync<JobInfo>("job_get", new { kind, job_id = id }), kind));
     }
 }

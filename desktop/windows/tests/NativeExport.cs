@@ -109,7 +109,7 @@ internal static partial class Program
         await GoToConnectedScreenAsync(window, 4, "ExportButton");
         Click(window, "ExportButton");
         await UntilAsync(() => nav.SelectedIndex == 5 && title.Text.EndsWith("失敗", StringComparison.Ordinal) && retry.IsEnabled);
-        Check(detail.Text.Contains("同名の出力があります。別のファイル名を選んでください。", StringComparison.Ordinal),
+        Check(detail.Text.Contains("同じ名前のファイルがすでにあります。別のファイル名を選んでください。", StringComparison.Ordinal),
             "renderer's output conflict should name a concrete recovery");
         Check(originalHash.AsSpan().SequenceEqual(CheckMp4(output)), "existing MP4 changed during collision");
         Check(!outputLocation.IsVisible, "collision does not display a completed output");
