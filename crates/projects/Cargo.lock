@@ -234,8 +234,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "looment-image-poc"
-version = "0.1.0"
+name = "looment-images"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "image",
@@ -248,9 +248,9 @@ dependencies = [
 
 [[package]]
 name = "looment-projects"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
- "looment-selection-poc",
+ "looment-selection",
  "rusqlite",
  "serde",
  "serde_json",
@@ -258,11 +258,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "looment-selection-poc"
-version = "0.1.0"
+name = "looment-selection"
+version = "1.0.0"
 dependencies = [
  "image",
- "looment-image-poc",
+ "looment-images",
  "sha2",
 ]
 

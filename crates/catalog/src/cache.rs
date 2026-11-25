@@ -286,7 +286,7 @@ mod tests {
     fn lru_respects_pins_and_recovers_evicted_entries() -> Result<()> {
         let local = storage::app_directory(&format!("LoomentLruTest-{}", windows::new_id()?))?;
         let work_root = storage::subdirectory(&local, "work")?;
-        let png = include_bytes!("../../../pocs/webview/src-tauri/fixtures/synthetic.png");
+        let png = include_bytes!("../tests/fixtures/synthetic.png");
         let cache = Cache::new(
             storage::subdirectory(&local, "cache")?,
             2 * png.len() as u64,

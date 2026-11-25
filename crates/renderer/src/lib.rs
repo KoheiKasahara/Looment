@@ -25,7 +25,7 @@ use std::{
 
 pub use encoder::{EncoderSuite, VerifiedEncoder};
 pub use guard::{ProtectedRoot, RootKind};
-use looment_image_poc::{MAX_ENCODED_BYTES, RENDER_NORMALIZATION_VERSION, WorkerBudget};
+use looment_images::{MAX_ENCODED_BYTES, RENDER_NORMALIZATION_VERSION, WorkerBudget};
 use looment_windows_privacy::{Image, check_local_dumps};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -122,11 +122,11 @@ pub enum PhotoFit {
 }
 
 impl PhotoFit {
-    pub(crate) fn image(self) -> looment_image_poc::Fit {
+    pub(crate) fn image(self) -> looment_images::Fit {
         match self {
-            Self::Letterbox => looment_image_poc::Fit::Letterbox,
-            Self::BlurredBackground => looment_image_poc::Fit::BlurredBackground,
-            Self::Fill => looment_image_poc::Fit::Fill,
+            Self::Letterbox => looment_images::Fit::Letterbox,
+            Self::BlurredBackground => looment_images::Fit::BlurredBackground,
+            Self::Fill => looment_images::Fit::Fill,
         }
     }
 }
@@ -414,7 +414,7 @@ pub enum Error {
     },
     Image {
         position: u32,
-        reason: looment_image_poc::Skip,
+        reason: looment_images::Skip,
     },
     InvalidVideo,
     /// The plan has music but the configured suite is the silent P0-B build.
@@ -941,7 +941,7 @@ pub fn preview_frame(
         staging::snapshot_source(location, 0, byte_length, sha256, &scratch, &[], &[work.path()], &runner)?;
     let budget = WorkerBudget::default();
     let dimensions = preset.dimensions();
-    let image = looment_image_poc::decode_verified(snapshot.as_ref(), sha256, &budget)
+    let image = looment_images::decode_verified(snapshot.as_ref(), sha256, &budget)
         .and_then(|image| image.into_frame(dimensions, fit.image()))
         .map_err(|reason| Error::Image {
             position: 0,

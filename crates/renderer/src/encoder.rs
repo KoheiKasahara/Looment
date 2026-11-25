@@ -19,10 +19,10 @@ use crate::{
 pub(crate) const VERIFIED_BUILD: &str = "ffmpeg-9.1-74e4393595cf2b5857f0da925c4e0dd74ea306e5-p0-b";
 pub(crate) const VERIFIED_SOUNDTRACK_BUILD: &str =
     "ffmpeg-9.1-74e4393595cf2b5857f0da925c4e0dd74ea306e5-bgm-2";
-const ENCODER_HASHES: &str = include_str!("../../../pocs/encoder/binary-sha256.json");
+const ENCODER_HASHES: &str = include_str!("../../../tools/encoder/binary-sha256.json");
 // Empty until a reproduced Windows build of build-bgm.sh is registered.
 const SOUNDTRACK_ENCODER_HASHES: &str =
-    include_str!("../../../pocs/encoder/binary-sha256-bgm.json");
+    include_str!("../../../tools/encoder/binary-sha256-bgm.json");
 const STDOUT_LIMIT: usize = 2 * 1024 * 1024;
 const SOUNDTRACK_STDOUT_LIMIT: usize = 6 * 1024 * 1024;
 pub(crate) const SOUNDTRACK_BITRATE: &str = "192k";

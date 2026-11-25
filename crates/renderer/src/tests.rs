@@ -675,7 +675,7 @@ fn silent_plans_keep_their_stored_form() {
 #[test]
 fn an_empty_ledger_registers_no_suite() {
     assert!(encoder::registered(EncoderSuite::VideoOnly).is_some());
-    let bgm = include_str!("../../../pocs/encoder/binary-sha256-bgm.json");
+    let bgm = include_str!("../../../tools/encoder/binary-sha256-bgm.json");
     assert_eq!(
         encoder::registered(EncoderSuite::Soundtrack).is_none(),
         bgm.trim() == "{}"

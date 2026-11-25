@@ -1,6 +1,6 @@
 [package]
 name = "looment-catalog"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
@@ -8,11 +8,11 @@ publish = false
 [features]
 default = ["runtime"]
 probe = []
-runtime = ["dep:looment-image-poc", "dep:looment-selection-poc", "dep:looment-windows-privacy", "dep:serde", "dep:serde_json", "windows-sys/Win32_System_JobObjects", "windows-sys/Win32_System_Threading"]
+runtime = ["dep:looment-images", "dep:looment-selection", "dep:looment-windows-privacy", "dep:serde", "dep:serde_json", "windows-sys/Win32_System_JobObjects", "windows-sys/Win32_System_Threading"]
 
 [dependencies]
-looment-image-poc = { path = "../../pocs/images", optional = true }
-looment-selection-poc = { path = "../../pocs/selection", optional = true }
+looment-images = { path = "../images", optional = true }
+looment-selection = { path = "../selection", optional = true }
 looment-windows-privacy = { path = "../windows-privacy", optional = true }
 rusqlite = { version = "=0.43.0", default-features = false, features = ["backup", "bundled", "cache"] }
 sha2 = "=0.11.1"

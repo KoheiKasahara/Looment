@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use looment_projects::*;
-use looment_selection_poc::{FEATURE_VERSION, IMAGE_HASH_VERSION, IMAGE_NORMALIZATION_VERSION};
+use looment_selection::{FEATURE_VERSION, IMAGE_HASH_VERSION, IMAGE_NORMALIZATION_VERSION};
 use rusqlite::{Connection, Transaction};
 
 static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);

@@ -1,7 +1,0 @@
-{
-  "identifier": "preview",
-  "description": "Allow only the synthetic preview command from the local PoC window.",
-  "local": true,
-  "windows": ["preview"],
-  "permissions": ["allow-preview"]
-}

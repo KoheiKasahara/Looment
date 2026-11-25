@@ -1,4 +1,4 @@
-use looment_selection_poc as engine;
+use looment_selection as engine;
 use serde::{Deserialize, Serialize};
 
 use crate::Error;

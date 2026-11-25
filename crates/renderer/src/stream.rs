@@ -192,7 +192,7 @@ impl Composer<'_> {
                 let fitted = if *size == dimensions {
                     frame
                 } else {
-                    looment_image_poc::fit_rgb(&frame, dimensions, fit.image())
+                    looment_images::fit_rgb(&frame, dimensions, fit.image())
                 };
                 out.copy_from_slice(fitted.as_raw());
                 if let Some(overlay) = overlay {

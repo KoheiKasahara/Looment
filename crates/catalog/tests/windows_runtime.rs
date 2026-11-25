@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 type Test<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
-const JPEG: &[u8] = include_bytes!("../../../pocs/images/tests/fixtures/progressive-420.jpg");
+const JPEG: &[u8] = include_bytes!("../../images/tests/fixtures/progressive-420.jpg");
 const TWENTY: Duration = Duration::from_secs(20);
 static SERIAL: AtomicUsize = AtomicUsize::new(0);
 

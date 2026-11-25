@@ -9,6 +9,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\..\pocs\native-preview\ProcessPrivacy.cs" Link="ProcessPrivacy.cs" />
+    <Compile Include="..\..\..\desktop\windows\ProcessPrivacy.cs" Link="ProcessPrivacy.cs" />
   </ItemGroup>
 </Project>
