@@ -20,6 +20,9 @@ public partial class MainWindow
             : "写真を読み込む（解析）";
     }
 
+    // One folder may contribute this many photos and videos (host: MAX_PERSONAL_ITEMS).
+    private const uint MaxAnalysisItems = 10_000;
+
     private async void AnalyzeSource(object sender, RoutedEventArgs args)
     {
         if (!AnalyzeSourceButton.IsEnabled || _currentScreen != Screen.Sources || AnalysisSource() is not SourceRow source)
@@ -32,7 +35,7 @@ public partial class MainWindow
             LocalSourceAnalysisProposal proposal = await CallAsync<LocalSourceAnalysisProposal>(
                 "local_source_analysis_prepare", new { source.SourceId });
             if (proposal.SourceId != source.SourceId || !IsSourceUuid(proposal.ConfirmationId) ||
-                proposal.EligibleCount is < 1 or > 512)
+                proposal.EligibleCount is < 1 or > MaxAnalysisItems)
             {
                 throw new HostFault("protocol_error");
             }
@@ -85,7 +88,7 @@ public partial class MainWindow
             Name = "AnalysisSummary",
             Style = (Style)FindResource("Body"),
             Foreground = (Brush)FindResource("Ink"),
-            Text = $"JPEG・PNG {count:N0} 件の写真を読み込み、サムネイルと自動選別用の情報を作ります。\n原本は読み取り専用で扱うため、元の写真が変更・削除されることはありません。"
+            Text = $"写真・動画 {count:N0} 件（JPEG・PNG・HEIC・MP4・MOV）を読み込み、サムネイルと自動選別用の情報を作ります。\n原本は読み取り専用で扱うため、元の写真が変更・削除されることはありません。"
                 + (_personalLocal ? "\n作成したサムネイルや比較情報は、このPCの中だけに保存されます。" : "")
         };
         var cancel = new Button

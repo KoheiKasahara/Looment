@@ -43,7 +43,8 @@ internal sealed record ProjectSettings(
     string Name, WireDay First, WireDay Last, uint Target, uint? PerMonth, uint PerDay,
     uint PerEvent, bool GroupBursts, string Output,
     uint PhotoDurationMs = 1000, string Transition = "None", uint TransitionDurationMs = 500,
-    bool ShowCaptureDate = false, TitleSlide? OpeningSlide = null, TitleSlide? EndingSlide = null)
+    bool ShowCaptureDate = false, TitleSlide? OpeningSlide = null, TitleSlide? EndingSlide = null,
+    string PhotoFit = "Letterbox", string Motion = "None")
 {
     internal uint OpeningMs => OpeningSlide?.DurationMs ?? 0;
     internal uint EndingMs => EndingSlide?.DurationMs ?? 0;
@@ -184,10 +185,11 @@ internal sealed record ManualProvenance(
 
 internal sealed record SelectionSlot(
     int Slot, AssetKey Selected, AssetKey Source, string Reason, ManualProvenance? Manual, Capture? Capture,
-    JsonElement Event, AssetKey? BurstAnchor, Quality Quality, string? Caption = null)
+    JsonElement Event, AssetKey? BurstAnchor, Quality Quality, string? Caption = null, string? Format = null)
 {
+    internal bool IsVideo => Format == "video";
     public string Number => (Slot + 1).ToString("00", CultureInfo.InvariantCulture);
-    public string Label => $"{Number}　{Capture?.ShortLabel ?? Selected.Label}";
+    public string Label => $"{Number}　{(IsVideo ? "🎬 動画　" : "")}{Capture?.ShortLabel ?? Selected.Label}";
     public string Description => $"{Labels.Reason(Reason)} ・ {Capture?.ShortLabel ?? "撮影日時不明"}";
 }
 
@@ -203,21 +205,29 @@ internal sealed record CatalogRow(
 }
 
 internal sealed record SourceRow(string SourceId, string Kind, bool Available, string Guidance, ulong Observed,
-    ulong Pending, ulong? Unsupported, ulong? Skipped, bool MetadataOnly = false)
+    ulong Pending, ulong? Unsupported, ulong? Skipped, bool MetadataOnly = false, string? DisplayName = null)
 {
-    public string Label => MetadataOnly ? "登録した写真フォルダー" : Labels.Source(Kind);
+    public string Label => MetadataOnly
+        ? (string.IsNullOrWhiteSpace(DisplayName) ? "登録した写真フォルダー" : $"📁 {DisplayName}")
+        : Labels.Source(Kind);
     public string Status =>
         $"{(Available ? "利用OK" : "接続待ち")} ・ {Observed:N0} 件" +
         (Pending > 0 ? $"（読み込み待ち {Pending:N0} 件）" : Observed > 0 ? "（準備完了）" : "（未読み込み）");
     public string Counts =>
         (Unsupported is > 0 || Skipped is > 0)
             ? $"非対応 {Labels.Count(Unsupported)} ・ 対象外 {Labels.Count(Skipped)}"
-            : "JPEG・PNG の写真を読み取れます";
+            : "写真（JPEG・PNG・HEIC）と動画（MP4・MOV）を読み取れます";
 }
 
-internal sealed record LocalSourcesState(string State, string? SourceId);
+internal sealed record LocalSourcesState(string State, string? SourceId, List<string>? SourceIds = null, int MaxSources = 1)
+{
+    /// Every registered folder; older hosts only report one.
+    internal IReadOnlyList<string> All => SourceIds ?? (SourceId is null ? [] : [SourceId]);
+    internal bool CanAddMore => All.Count < Math.Max(1, MaxSources);
+}
 internal sealed record LocalSourceProposal(string ConfirmationId, string DisplayName, string Intent);
 internal sealed record LocalSourceResult(string SourceId);
+internal sealed record LocalSourceRemoved(bool Removed);
 internal sealed record LocalSourceAnalysisProposal(string ConfirmationId, string SourceId, uint EligibleCount);
 
 internal sealed record CaptureMetadata(
@@ -248,7 +258,10 @@ internal sealed record Notice(AssetKey Target, JsonElement Kind, bool BlocksExpo
     internal string Label => Labels.Notice(Name);
 }
 
-internal sealed record EncoderInfo(string State, string? Code, bool Soundtrack);
+internal sealed record EncoderInfo(string State, string? Code, bool Soundtrack, bool Extended = false);
+
+// Start, volume and repeat of the BGM, sent with export_start.
+internal sealed record MusicOptions(uint StartMs, ushort VolumePercent, bool LoopMusic);
 internal sealed record JobPage(List<JobInfo> Items, long? NextBefore);
 internal sealed record JobInfo(string Kind, long JobId, string State, ulong Completed, ulong? Total, string? Code,
     string? Action = null)
@@ -261,6 +274,39 @@ internal sealed record JobInfo(string Kind, long JobId, string State, ulong Comp
     internal bool Retryable => Action is null && State is "blocked" or "cancelled" or "failed" or "interrupted";
     internal string Label => $"{(Action == "image_analysis" ? "画像解析" : Kind == "scan" ? "写真一覧の読み込み" : "MP4 書き出し")} #{JobId}";
     public string HistoryLabel => $"{Label}　{Labels.Job(State)}";
+}
+
+internal sealed record PreviewFrameReply(AssetKey Asset, string Mime, int Width, int Height, string Bytes)
+{
+    internal BitmapSource Decode(AssetKey expected)
+    {
+        if (Asset != expected || Mime != "image/jpeg" || Width is < 1 or > 960 || Height is < 1 or > 960 ||
+            Bytes.Length > 1_000_000)
+        {
+            throw new HostFault("preview_invalid");
+        }
+        try
+        {
+            byte[] jpeg = Convert.FromBase64String(Bytes);
+            if (jpeg.Length < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8)
+            {
+                throw new HostFault("preview_invalid");
+            }
+            using var stream = new MemoryStream(jpeg, writable: false);
+            var decoder = new JpegBitmapDecoder(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
+            BitmapSource image = decoder.Frames[0];
+            if (image.PixelWidth != Width || image.PixelHeight != Height)
+            {
+                throw new HostFault("preview_invalid");
+            }
+            image.Freeze();
+            return image;
+        }
+        catch (Exception error) when (error is FormatException or FileFormatException or NotSupportedException or ArgumentException)
+        {
+            throw new HostFault("preview_invalid");
+        }
+    }
 }
 
 internal sealed record ThumbnailReply(AssetKey Asset, string Mime, int Width, int Height, string Bytes)

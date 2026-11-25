@@ -21,7 +21,7 @@ mod worker;
 pub use synthetic::{SyntheticFile, SyntheticLease, SyntheticWorkspace};
 
 #[cfg(feature = "runtime")]
-pub use catalog::{Catalog, ProgressReader};
+pub use catalog::{Catalog, MAX_PERSONAL_ITEMS, MAX_PERSONAL_SOURCES, ProgressReader};
 #[cfg(feature = "runtime")]
 pub use local_source::{
     GeneratedLocalProof, LocalAnalysisApproval, LocalAnalysisPrompt, LocalSourceEnrollment,

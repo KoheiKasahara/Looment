@@ -38,7 +38,8 @@ def run(args):
     host = Host(args.host)
     try:
         assert host.call("hello") == {"mode": "synthetic_only", "can_export": False}
-        assert host.call("local_sources_get") == {"state": "privacy_gate_pending", "source_id": None}
+        assert host.call("local_sources_get") == {"state": "privacy_gate_pending", "source_id": None,
+                                                  "source_ids": [], "max_sources": 1}
         project, = host.call("projects_page", after=None, limit=100)["items"]
         assert project["settings"]["name"] == "合成索引 50,000 件"
         project_id = project["project"]

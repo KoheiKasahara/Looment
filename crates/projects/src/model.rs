@@ -196,6 +196,7 @@ impl From<engine::CivilTime> for LocalCapture {
 pub enum OutputLayout {
     Landscape1080p,
     Portrait1080p,
+    Square1080p,
 }
 
 impl OutputLayout {
@@ -203,8 +204,30 @@ impl OutputLayout {
         match self {
             Self::Landscape1080p => (1920, 1080),
             Self::Portrait1080p => (1080, 1920),
+            Self::Square1080p => (1080, 1080),
         }
     }
+}
+
+/// How a photo whose shape differs from the video frame is placed.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum PhotoFit {
+    #[default]
+    Letterbox,
+    BlurredBackground,
+    Fill,
+}
+
+/// Optional slow zoom and pan over each photo.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Motion {
+    #[default]
+    None,
+    KenBurns,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -236,6 +259,10 @@ pub struct ProjectSettings {
     pub opening_slide: Option<TitleSlide>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ending_slide: Option<TitleSlide>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub photo_fit: PhotoFit,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub motion: Motion,
 }
 
 impl ProjectSettings {
@@ -256,6 +283,8 @@ impl ProjectSettings {
             show_capture_date: false,
             opening_slide: None,
             ending_slide: None,
+            photo_fit: PhotoFit::Letterbox,
+            motion: Motion::None,
         }
     }
 
@@ -611,5 +640,9 @@ pub struct ManifestSeed {
     pub opening_slide: Option<TitleSlide>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ending_slide: Option<TitleSlide>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub photo_fit: PhotoFit,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub motion: Motion,
     pub assets: Vec<ManifestAsset>,
 }

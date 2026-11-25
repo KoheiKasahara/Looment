@@ -114,6 +114,69 @@ impl Runner<'_> {
         })
     }
 
+    /// As `run`, but the child reads its standard input from `feed`, which
+    /// runs on its own thread. A failed feed stops the child; a child that
+    /// stops early makes the feed's next write fail.
+    pub(crate) fn run_with_input(
+        &self,
+        exe: &Path,
+        work: &Path,
+        args: &[&str],
+        phase: Phase,
+        mut tick: impl FnMut(),
+        feed: impl FnOnce(&mut File) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        self.check()?;
+        let job = job_object()?;
+        let (stdin_read, stdin_write) = input_pipe()?;
+        let (stdout, stdout_write) = pipe()?;
+        let (stderr, stderr_write) = pipe()?;
+        let process = spawn(
+            exe,
+            work,
+            args,
+            job.as_raw_handle(),
+            [
+                stdin_read.as_raw_handle(),
+                stdout_write.as_raw_handle(),
+                stderr_write.as_raw_handle(),
+            ],
+        )?;
+        drop((stdin_read, stdout_write, stderr_write));
+        // The job handle outlives the feeder: it is joined before `job` drops.
+        let job_handle = job.as_raw_handle() as usize;
+        thread::scope(|scope| {
+            let output = scope.spawn(move || drain(File::from(stdout), 0));
+            let errors = scope.spawn(move || drain(File::from(stderr), 0));
+            let feeder = scope.spawn(move || {
+                let mut input = File::from(stdin_write);
+                let fed = feed(&mut input);
+                if fed.is_err() {
+                    unsafe { TerminateJobObject(job_handle as HANDLE, 1) };
+                }
+                drop(input);
+                fed
+            });
+            tick();
+            let status = self.wait(&process, &mut tick);
+            if status.is_err() {
+                unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
+            }
+            let fed = feeder.join().map_err(|_| Error::Runner)?;
+            drop(job);
+            output.join().map_err(|_| Error::Runner)??;
+            errors.join().map_err(|_| Error::Runner)??;
+            let status = status?;
+            match fed {
+                // The feed's own failure explains a child stopped on purpose.
+                Err(error) if !matches!(error, Error::Io(_)) => Err(error),
+                _ if status != 0 => Err(Error::EncoderExit { phase, status }),
+                Err(error) => Err(error),
+                Ok(()) => Ok(()),
+            }
+        })
+    }
+
     fn wait(&self, process: &OwnedHandle, tick: &mut impl FnMut()) -> Result<u32, Error> {
         loop {
             self.check()?;
@@ -180,6 +243,25 @@ fn pipe() -> Result<(OwnedHandle, OwnedHandle), Error> {
         )
     };
     succeeded(unsafe { SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0) })?;
+    Ok((reader, writer))
+}
+
+/// A pipe whose read end the child inherits as standard input.
+fn input_pipe() -> Result<(OwnedHandle, OwnedHandle), Error> {
+    let security = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: null_mut(),
+        bInheritHandle: 1,
+    };
+    let (mut read, mut write) = (null_mut(), null_mut());
+    succeeded(unsafe { CreatePipe(&mut read, &mut write, &security, 1 << 20) })?;
+    let (reader, writer) = unsafe {
+        (
+            OwnedHandle::from_raw_handle(read),
+            OwnedHandle::from_raw_handle(write),
+        )
+    };
+    succeeded(unsafe { SetHandleInformation(write, HANDLE_FLAG_INHERIT, 0) })?;
     Ok((reader, writer))
 }
 

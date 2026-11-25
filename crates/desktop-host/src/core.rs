@@ -9,7 +9,7 @@ use momentia_catalog::{
 };
 use momentia_catalog::{
     Catalog, GeneratedLocalProof, LocalAnalysisApproval, LocalSourceEnrollment, LocalSourceIntent,
-    MediaWorker, SourceGuidance, SourceKind, SyntheticWorkspace,
+    MAX_PERSONAL_ITEMS, MediaWorker, SourceGuidance, SourceKind, SyntheticWorkspace,
 };
 use momentia_projects as projects;
 use projects::{
@@ -22,6 +22,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// Photos and videos the selection may consider across every folder.
+const MAX_SCOPE_ITEMS: usize = 20_000;
 
 pub struct Core {
     pub catalog: Catalog,
@@ -144,6 +147,14 @@ struct ThumbnailArgs {
 }
 
 #[derive(Deserialize)]
+struct PreviewArgs {
+    asset: AssetKey,
+    output: projects::OutputLayout,
+    #[serde(default)]
+    photo_fit: projects::PhotoFit,
+}
+
+#[derive(Deserialize)]
 struct SettingsArgs {
     project_id: ProjectId,
     expected_revision: Revision,
@@ -251,8 +262,9 @@ impl Core {
         self.scope.is_some()
             && self
                 .enrollment
-                .source()
-                .is_some_and(|source| source.0 == id)
+                .sources()
+                .iter()
+                .any(|source| source.0 == id)
     }
 
     pub fn require_scan_source(&self, id: &str) -> Result<()> {
@@ -347,17 +359,23 @@ impl Core {
                 Some((entry.media_id?, (entry.revision_id?, entry.source_id)))
             }));
         }
-        if let Some(source) = self.enrollment.source() {
-            let keys = self
-                .catalog
-                .source_revision_keys(source, 513, !self.personal_local())?;
-            if keys.len() > 512 {
+        for source in self.enrollment.sources() {
+            let keys = self.catalog.source_revision_keys(
+                source,
+                MAX_PERSONAL_ITEMS + 1,
+                !self.personal_local(),
+            )?;
+            if keys.len() > MAX_PERSONAL_ITEMS as usize {
                 return Err(Fault::new("catalog_integrity_error"));
             }
             for (media, revision) in keys {
+                // The same file can only be in one folder: folders never overlap.
                 if members.insert(media, (revision, source.clone())).is_some() {
                     return Err(Fault::new("catalog_integrity_error"));
                 }
+            }
+            if members.len() > MAX_SCOPE_ITEMS {
+                return Err(Fault::new("catalog_scope_limit"));
             }
         }
         Ok(members)
@@ -365,7 +383,7 @@ impl Core {
 
     pub fn content_allowed(&self, source: Option<&SourceId>, evidence: ExactContent) -> bool {
         if self.personal_local() {
-            return self.enrollment.source().is_some_and(|registered| {
+            return self.enrollment.sources().iter().any(|registered| {
                 source.is_none_or(|source| source == registered)
                     && self
                         .catalog
@@ -394,7 +412,7 @@ impl Core {
             if !self.personal_local() {
                 sources.push(SourceId(scope.source.clone()));
             }
-            sources.extend(self.enrollment.source().cloned());
+            sources.extend(self.enrollment.sources().iter().cloned());
         }
         sources
     }
@@ -531,6 +549,92 @@ impl Core {
         )
     }
 
+    /// The exact approved bytes of `key` for reading by the renderer.
+    fn approved_location(
+        &self,
+        worker: &MediaWorker,
+        key: AssetKey,
+    ) -> Result<(ExactContent, momentia_catalog::ApprovedRenderSource)> {
+        let media = MediaId(key.media_id);
+        let mut member = None;
+        for source in self.read_sources() {
+            if let Some(revision) = self.catalog.source_revision(&source, media)? {
+                member = Some((revision, source));
+                break;
+            }
+        }
+        let Some((revision, source)) = member else {
+            return Err(Fault::new("selection_asset_missing"));
+        };
+        if revision.0 != key.revision_id {
+            return Err(projects::Error::AssetChanged {
+                current: AssetKey {
+                    media_id: key.media_id,
+                    revision_id: revision.0,
+                },
+            }
+            .into());
+        }
+        let evidence = self
+            .catalog
+            .selection_page(Some(MediaId(media.0 - 1)), 1)?
+            .into_iter()
+            .find(|row| row.media_id == media && row.revision_id == revision)
+            .and_then(|row| row.exact_content)
+            .filter(|evidence| self.content_allowed(Some(&source), *evidence))
+            .ok_or_else(|| Fault::new("preview_unavailable"))?;
+        let approved = self
+            .catalog
+            .approve_render_source(worker, media, revision, evidence)
+            .map_err(|_| Fault::new("preview_unavailable"))?;
+        if !self.content_allowed(Some(&approved.source_id), evidence) {
+            return Err(Fault::new("preview_unavailable"));
+        }
+        Ok((evidence, approved))
+    }
+
+    fn preview(&mut self, worker: &MediaWorker, args: PreviewArgs) -> Result<Value> {
+        let (evidence, approved) = self.approved_location(worker, args.asset)?;
+        let _lease = match &self.scope {
+            Some(scope) if approved.source_id.0 == scope.source => Some(
+                self.workspace
+                    .pin_source(&scope.directory, &scope.files)
+                    .map_err(|_| Fault::new("source_unavailable"))?,
+            ),
+            _ => None,
+        };
+        let location = momentia_renderer::SourceLocation {
+            approved_root: approved.root,
+            relative_file: approved.relative,
+            identity: Some(momentia_renderer::SourceIdentity {
+                root: approved.root_identity,
+                file: approved.identity,
+            }),
+        };
+        let preset = match args.output {
+            projects::OutputLayout::Landscape1080p => momentia_renderer::Preset::Landscape1080p,
+            projects::OutputLayout::Portrait1080p => momentia_renderer::Preset::Portrait1080p,
+            projects::OutputLayout::Square1080p => momentia_renderer::Preset::Square1080p,
+        };
+        let fit = match args.photo_fit {
+            projects::PhotoFit::Letterbox => momentia_renderer::PhotoFit::Letterbox,
+            projects::PhotoFit::BlurredBackground => momentia_renderer::PhotoFit::BlurredBackground,
+            projects::PhotoFit::Fill => momentia_renderer::PhotoFit::Fill,
+        };
+        let frame = momentia_renderer::preview_frame(
+            self.workspace.render_path(),
+            &location,
+            evidence.byte_length,
+            evidence.sha256,
+            preset,
+            fit,
+        )
+        .map_err(|_| Fault::new("preview_unavailable"))?;
+        Ok(json!({"asset": args.asset, "mime": "image/jpeg", "width": frame.width,
+            "height": frame.height,
+            "bytes": base64::engine::general_purpose::STANDARD.encode(frame.jpeg)}))
+    }
+
     pub fn dispatch(
         &mut self,
         request: &crate::protocol::Request,
@@ -544,7 +648,29 @@ impl Core {
                     .as_ref()
                     .and(self.enrollment.source())
                     .map(|id| &id.0);
-                Ok(json!({"state":self.enrollment.state(),"source_id":source_id}))
+                let source_ids: Vec<&str> = if self.scope.is_some() {
+                    self.enrollment.sources().iter().map(|id| id.0.as_str()).collect()
+                } else {
+                    Vec::new()
+                };
+                let max_sources = if self.personal_local() {
+                    momentia_catalog::MAX_PERSONAL_SOURCES
+                } else {
+                    1
+                };
+                Ok(json!({"state":self.enrollment.state(),"source_id":source_id,
+                    "source_ids":source_ids,"max_sources":max_sources}))
+            }
+            "local_source_remove" => {
+                #[derive(Deserialize)]
+                struct Args {
+                    source_id: String,
+                }
+                let args: Args = request.decode()?;
+                self.source()?;
+                self.enrollment
+                    .detach(&mut self.catalog, &SourceId(args.source_id))?;
+                Ok(json!({"removed":true}))
             }
             "local_source_prepare" => {
                 let args: LocalPrepareArgs = request.decode()?;
@@ -652,7 +778,13 @@ impl Core {
                         .is_none_or(|after| id.as_str() > after)
                 }) {
                     let row = self.source_row_by_id(&id)?;
+                    let display_name = if self.scans_metadata_only(&id) {
+                        self.catalog.source_display_name(&row.id)?
+                    } else {
+                        None
+                    };
                     rows.push(json!({"source_id":row.id.0,"kind":source_kind_code(row.kind),
+                        "display_name":display_name,
                         "guidance":guidance_code(row.guidance),"available":row.available,
                         "observed":row.observed,"pending":row.pending,"unsupported":row.unsupported,"skipped":row.skipped}));
                 }
@@ -664,29 +796,49 @@ impl Core {
                 let args: ThumbnailArgs = request.decode()?;
                 self.thumbnail(args.asset)
             }
-            "plan_page" | "notices_page" => {
+            "preview_frame" => {
+                let args: PreviewArgs = request.decode()?;
+                self.preview(worker, args)
+            }
+            "plan_page" => {
+                let args: PlanPageArgs = request.decode()?;
+                self.require_project(args.project_id)?;
+                let mut reply = self.catalog.project_transaction(|tx| -> Result<Value> {
+                    let rows = projects::saved_slots(
+                        tx,
+                        args.project_id,
+                        args.selection_revision,
+                        args.after,
+                        args.limit + 1,
+                    )?;
+                    Ok(page(rows, args.limit, |row| row.slot))
+                })?;
+                // Tell the UI which slots are video clips.
+                if let Some(items) = reply["items"].as_array_mut() {
+                    for item in items {
+                        let revision = item["source"]["revision_id"].as_i64();
+                        if let Some(revision) = revision
+                            && self.catalog.revision_format(RevisionId(revision))?
+                                == Some(momentia_catalog::MediaFormat::Video)
+                        {
+                            item["format"] = json!("video");
+                        }
+                    }
+                }
+                Ok(reply)
+            }
+            "notices_page" => {
                 let args: PlanPageArgs = request.decode()?;
                 self.require_project(args.project_id)?;
                 self.catalog.project_transaction(|tx| {
-                    if request.op == "plan_page" {
-                        let rows = projects::saved_slots(
-                            tx,
-                            args.project_id,
-                            args.selection_revision,
-                            args.after,
-                            args.limit + 1,
-                        )?;
-                        Ok(page(rows, args.limit, |row| row.slot))
-                    } else {
-                        let rows = projects::review_page(
-                            tx,
-                            args.project_id,
-                            args.selection_revision,
-                            args.after,
-                            args.limit + 1,
-                        )?;
-                        Ok(page(rows, args.limit, |row| row.index))
-                    }
+                    let rows = projects::review_page(
+                        tx,
+                        args.project_id,
+                        args.selection_revision,
+                        args.after,
+                        args.limit + 1,
+                    )?;
+                    Ok(page(rows, args.limit, |row| row.index))
                 })
             }
             "burst_members_page" => {

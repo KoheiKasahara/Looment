@@ -43,6 +43,27 @@ public partial class MainWindow
         _ => 0
     };
 
+    private static string PhotoFitCodeFromIndex(int index) => index switch
+    {
+        1 => "BlurredBackground",
+        2 => "Fill",
+        _ => "Letterbox"
+    };
+
+    private static int PhotoFitIndexFromCode(string code) => code switch
+    {
+        "BlurredBackground" => 1,
+        "Fill" => 2,
+        _ => 0
+    };
+
+    private static string PhotoFitHintFor(int index) => index switch
+    {
+        1 => "写真をぼかして広げたものを背景にします。写真は切れず、すき間も目立ちません。",
+        2 => "画面のすみずみまで写真で埋めます。写真の上下や左右が少し切れることがあります。",
+        _ => "写真のまわりのすき間を黒くします。写真は切れません。"
+    };
+
     private static string FormatSecondsInput(uint ms) =>
         (ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture);
 
@@ -70,6 +91,8 @@ public partial class MainWindow
             TransitionCombo.SelectedIndex = TransitionIndexFromCode(settings.Transition);
             TransitionDurationBox.Text = FormatSecondsInput(settings.TransitionDurationMs);
             ShowCaptureDateCheck.IsChecked = settings.ShowCaptureDate;
+            PhotoFitCombo.SelectedIndex = PhotoFitIndexFromCode(settings.PhotoFit);
+            KenBurnsCheck.IsChecked = settings.Motion == "KenBurns";
 
             OpeningSlideCheck.IsChecked = settings.OpeningSlide is not null;
             OpeningTitleBox.Text = settings.OpeningSlide?.Title ?? settings.Name;
@@ -114,6 +137,14 @@ public partial class MainWindow
         {
             parts.Add("撮影日表示ON");
         }
+        if (settings.PhotoFit != "Letterbox")
+        {
+            parts.Add($"収め方：{Labels.PhotoFit(settings.PhotoFit)}");
+        }
+        if (settings.Motion == "KenBurns")
+        {
+            parts.Add("ゆっくりズームON");
+        }
         if (parts.Count > 0)
         {
             SlideSummaryText.Text = string.Join("　／　", parts);
@@ -133,6 +164,18 @@ public partial class MainWindow
             return;
         }
         TransitionDurationPanel.Visibility = TransitionCombo.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (PhotoFitHint is not null && PhotoFitCombo is not null)
+        {
+            PhotoFitHint.Text = PhotoFitHintFor(PhotoFitCombo.SelectedIndex);
+        }
+        if (KenBurnsHint is not null && KenBurnsCheck is not null)
+        {
+            bool extended = _encoder is { State: "verified", Extended: true };
+            KenBurnsHint.Text = KenBurnsCheck.IsChecked == true && !extended
+                ? "※ いまの動画作成ツールでは書き出せません。拡張版の FFmpeg を「動画を作る」画面で指定してください（プレビューでは動きを確認できます）。"
+                : "止まった写真に動きがついて、ムービーらしくなります。書き出しには拡張版の動画作成ツールが必要です。";
+            KenBurnsHint.Foreground = (Brush)FindResource(KenBurnsCheck.IsChecked == true && !extended ? "WarningInk" : "Muted");
+        }
         OpeningSlideFields.Visibility = OpeningSlideCheck.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         EndingSlideFields.Visibility = EndingSlideCheck.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
 
@@ -416,7 +459,9 @@ public partial class MainWindow
     {
         MusicInfo info = await CallAsync<MusicInfo>("music_inspect", new { music_path = path });
         _music = path;
-        _musicInfo = info;
+        _firstMusicInfo = info;
+        _extraMusic.Clear();
+        RecomputeMusicInfo();
         if (AutoMatchBgmCheck.IsChecked == true)
         {
             ApplyBgmAutoCount();
@@ -563,7 +608,9 @@ public partial class MainWindow
             TransitionDurationMs = transitionMs,
             ShowCaptureDate = ShowCaptureDateCheck.IsChecked == true,
             OpeningSlide = opening,
-            EndingSlide = ending
+            EndingSlide = ending,
+            PhotoFit = PhotoFitCodeFromIndex(PhotoFitCombo.SelectedIndex),
+            Motion = KenBurnsCheck.IsChecked == true ? "KenBurns" : "None"
         };
         bool hadPlan = _view.Plan is not null;
         await RunAsync(async () =>
@@ -579,7 +626,7 @@ public partial class MainWindow
             {
                 await LoadSlotsAsync(null, resetPager: true);
             }
-            ShowStatus("動画の編集内容（表示秒数・アニメーション・タイトルスライド）を反映しました！");
+            ShowStatus("動画の編集内容（写真の見せ方・表示秒数・切替・タイトルスライド）を反映しました！");
         });
     }
 }

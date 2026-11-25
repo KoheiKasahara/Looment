@@ -1,10 +1,16 @@
 //! Local JPEG/PNG analysis with a shared admission budget. All source access is read-only.
 
 mod header;
+mod heif;
 mod inventory;
 mod metadata;
+#[cfg(windows)]
+mod mf;
 mod normalize;
 mod source;
+mod video;
+#[cfg(windows)]
+mod wic;
 
 use std::fmt;
 use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
@@ -19,11 +25,16 @@ use sha2::{Digest, Sha256};
 
 pub use inventory::{ExtensionCounts, count_extensions};
 pub use metadata::{CaptureTime, ExifSource, ExifStatus, OffsetStatus};
-pub use normalize::{HASH_VERSION, NORMALIZATION_VERSION, RENDER_NORMALIZATION_VERSION};
+pub use normalize::{
+    Fit, HASH_VERSION, NORMALIZATION_VERSION, RENDER_NORMALIZATION_VERSION, fit_rgb,
+};
 pub use source::write_new_thumbnail;
+pub use video::extension as video_extension;
 
 pub const MIB: u64 = 1024 * 1024;
 pub const MAX_ENCODED_BYTES: u64 = 100 * MIB;
+/// Largest video file analyzed or rendered (copied, never held in memory).
+pub const MAX_VIDEO_BYTES: u64 = 4 * 1024 * MIB;
 pub const MAX_PIXELS: u64 = 60_000_000;
 pub const WORKER_BUDGET_BYTES: u64 = 512 * MIB;
 
@@ -44,6 +55,8 @@ pub enum Skip {
     DecoderPanic,
     ThumbnailFailed,
     InventoryFailed,
+    /// Windows lacks the codec (for HEIC: the HEIF/HEVC extensions).
+    CodecUnavailable,
 }
 
 impl fmt::Display for Skip {
@@ -64,6 +77,7 @@ impl fmt::Display for Skip {
             Self::DecoderPanic => "decoder_panic",
             Self::ThumbnailFailed => "thumbnail_failed",
             Self::InventoryFailed => "inventory_failed",
+            Self::CodecUnavailable => "codec_unavailable",
         })
     }
 }
@@ -72,6 +86,9 @@ impl fmt::Display for Skip {
 pub enum Format {
     Jpeg,
     Png,
+    Heic,
+    /// An MP4/MOV clip, analyzed from one representative frame.
+    Video,
 }
 
 impl Format {
@@ -79,6 +96,8 @@ impl Format {
         match self {
             Self::Jpeg => "jpeg",
             Self::Png => "png",
+            Self::Heic => "heic",
+            Self::Video => "video",
         }
     }
 }
@@ -178,6 +197,9 @@ fn estimate_bytes(size: u64, header: &Header) -> u64 {
         Format::Jpeg => 2 * size + 4 * pixels + header.jpeg_coefficients,
         // 4/pixel for output and up to 4/pixel in the PNG decoder's own allocation allowance.
         Format::Png => size + 8 * pixels,
+        // The OS decoder's own buffers, the RGB copy and the colour transform.
+        Format::Heic => 2 * size + 10 * pixels,
+        Format::Video => 10 * pixels,
     };
     variable + 16 * MIB
 }
@@ -217,6 +239,132 @@ pub fn analyze<'a>(path: &Path, budget: &'a WorkerBudget) -> Result<Analysis<'a>
     })
 }
 
+/// Analyze a copied MP4/MOV clip: its container metadata and one frame from
+/// the middle, so it can be selected like a photo. `sha256` is the digest the
+/// caller computed while copying; the clip is never read into memory.
+pub fn analyze_video<'a>(
+    path: &Path,
+    sha256: [u8; 32],
+    budget: &'a WorkerBudget,
+) -> Result<Analysis<'a>, Skip> {
+    let file = source::open_source(path)?;
+    let size = file.metadata().map_err(|_| Skip::ReadFailed)?.len();
+    if size > MAX_VIDEO_BYTES {
+        return Err(Skip::EncodedLimit);
+    }
+    let info = video::parse(&mut BufReader::new(file), size)?;
+    let pixels = u64::from(info.width) * u64::from(info.height);
+    if pixels == 0 || pixels > MAX_PIXELS {
+        return Err(Skip::PixelLimit);
+    }
+    let reservation = budget.reserve(10 * pixels + 48 * MIB)?;
+    let middle_100ns = i64::try_from(info.duration_ms / 2 * 10_000).unwrap_or(0);
+    let (width, height, rgb) = os_decode_video_frame(path, middle_100ns)?;
+    let frame = catch_unwind(AssertUnwindSafe(|| {
+        image::RgbImage::from_raw(width, height, rgb).map(DynamicImage::ImageRgb8)
+    }))
+    .map_err(|_| Skip::DecoderPanic)?
+    .ok_or(Skip::Malformed)?;
+    // Media Foundation returns the stored frame; rotate it for display unless
+    // it already comes rotated (its size is then swapped).
+    let orientation = if info.width != info.height && (width, height) == (info.height, info.width) {
+        1
+    } else {
+        info.orientation()
+    };
+    let encoded_dimensions = (width, height);
+    let oriented_dimensions = normalize::oriented_dimensions(encoded_dimensions, orientation);
+    let thumbnail = normalize::thumbnail(&frame, orientation, oriented_dimensions);
+    drop(frame);
+    let thumbnail_dimensions = thumbnail.dimensions();
+    let (dhash, phash) = normalize::hashes(&thumbnail);
+    Ok(Analysis {
+        format: Format::Video,
+        encoded_dimensions,
+        oriented_dimensions,
+        thumbnail_dimensions,
+        orientation,
+        color: Color::AssumedSrgb,
+        exif: ExifStatus::Missing,
+        capture: video_capture(info.filmed),
+        sha256,
+        dhash,
+        phash,
+        thumbnail: normalize::encode(thumbnail)?,
+        reservation,
+    })
+}
+
+/// When a clip was filmed, as the same trusted capture time photos use.
+fn video_capture(filmed: Option<video::Filmed>) -> CaptureTime {
+    let (year, month, day, hour, minute, second, offset) = match filmed {
+        Some(video::Filmed::Local {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            offset_minutes,
+        }) => (year, month, day, hour, minute, second, offset_minutes),
+        Some(video::Filmed::Utc(unix)) => {
+            // Only UTC is stored; show it in this PC's time zone.
+            let offset = local_offset_minutes();
+            let (year, month, day, hour, minute, second) = video::civil(unix, offset);
+            (year, month, day, hour, minute, second, offset)
+        }
+        None => return CaptureTime::Unknown,
+    };
+    CaptureTime::Exif {
+        source: ExifSource::Original,
+        wall_time: exif::DateTime {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            nanosecond: None,
+            offset: Some(offset),
+        },
+        offset_status: OffsetStatus::Valid,
+    }
+}
+
+#[cfg(windows)]
+fn local_offset_minutes() -> i16 {
+    use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+    let mut zone = TIME_ZONE_INFORMATION::default();
+    // 2 = TIME_ZONE_ID_DAYLIGHT; 0xFFFFFFFF = failure.
+    let state = unsafe { GetTimeZoneInformation(&mut zone) };
+    if state == u32::MAX {
+        return 0;
+    }
+    let bias = zone.Bias
+        + if state == 2 {
+            zone.DaylightBias
+        } else {
+            zone.StandardBias
+        };
+    (-bias).clamp(-1439, 1439) as i16
+}
+
+#[cfg(not(windows))]
+fn local_offset_minutes() -> i16 {
+    0
+}
+
+#[cfg(windows)]
+fn os_decode_video_frame(path: &Path, position_100ns: i64) -> Result<(u32, u32, Vec<u8>), Skip> {
+    mf::decode_frame(path, position_100ns)
+}
+
+/// Only Windows provides a video decoder to this crate.
+#[cfg(not(windows))]
+fn os_decode_video_frame(_path: &Path, _position_100ns: i64) -> Result<(u32, u32, Vec<u8>), Skip> {
+    Err(Skip::CodecUnavailable)
+}
+
 /// A checked decode holding its memory reservation until the fitted output is consumed.
 pub struct VerifiedImage<'a> {
     decoded: DecodedFile<'a>,
@@ -231,22 +379,40 @@ impl RenderPixels<'_> {
     pub fn as_rgb8(&self) -> &[u8] {
         self.image.as_raw()
     }
+
+    /// Release the memory reservation and keep only the fitted frame.
+    pub fn into_image(self) -> image::RgbImage {
+        self.image
+    }
 }
 
 impl<'a> VerifiedImage<'a> {
     /// Normalize one fitted, opaque 1080p frame with black padding.
     pub fn into_letterbox(self, dimensions: (u32, u32)) -> Result<RenderPixels<'a>, Skip> {
-        if !matches!(dimensions, (1920, 1080) | (1080, 1920)) {
+        self.into_frame(dimensions, Fit::Letterbox)
+    }
+
+    /// Normalize one opaque 1080p frame using the requested fit.
+    pub fn into_frame(self, dimensions: (u32, u32), fit: Fit) -> Result<RenderPixels<'a>, Skip> {
+        if !RENDER_DIMENSIONS.contains(&dimensions) {
             return Err(Skip::PixelLimit);
         }
         let decoded = self.decoded;
-        let image = normalize::letterbox(&decoded.pixels, decoded.metadata.orientation, dimensions);
+        let image = normalize::fit_frame(
+            &decoded.pixels,
+            decoded.metadata.orientation,
+            dimensions,
+            fit,
+        );
         Ok(RenderPixels {
             image,
             _reservation: decoded.reservation,
         })
     }
 }
+
+/// Output frame sizes the renderer may request.
+pub const RENDER_DIMENSIONS: [(u32, u32); 3] = [(1920, 1080), (1080, 1920), (1080, 1080)];
 
 /// Read and hash one bounded owned snapshot. Pixel decoding runs only for the
 /// exact bytes approved by the caller. The caller owns source/root eligibility.
@@ -321,8 +487,9 @@ fn decode_file<'a>(
         return Err(Skip::SourceChanged);
     }
     let decoded = catch_unwind(AssertUnwindSafe(|| {
-        let metadata = metadata::read(&snapshot, &owned_header, modified)?;
+        let mut metadata = metadata::read(&snapshot, &owned_header, modified)?;
         let pixels = decode(&snapshot[..primary_end], &owned_header)?;
+        metadata.orientation = heif_orientation(&owned_header, &pixels, metadata.orientation);
         Ok::<_, Skip>((pixels, metadata))
     }))
     .map_err(|_| Skip::DecoderPanic)??;
@@ -337,6 +504,10 @@ fn decode_file<'a>(
 }
 
 fn validate_container(snapshot: &[u8], header: &Header) -> Result<usize, Skip> {
+    if header.heif.is_some() {
+        // The box structure was checked by the header probe.
+        return Ok(snapshot.len());
+    }
     if let Some(entropy) = header.jpeg_entropy {
         // MPF files may append auxiliary images after the primary JPEG.
         // Decode only the primary stream, but keep the full file for hashing.
@@ -393,14 +564,78 @@ fn decode(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Skip> {
             let decoder = PngDecoder::with_limits(cursor, limits).map_err(|_| Skip::Malformed)?;
             decode_checked(decoder, header)
         }
+        Format::Heic => decode_heif(snapshot, header),
+        Format::Video => Err(Skip::UnsupportedFormat),
+    }
+}
+
+/// Decode HEIC with the operating system and bring it to sRGB. Windows hands
+/// back the stored (unrotated) image; if a decoder ever returns it already
+/// rotated, the swapped size shows that and the rotation is not applied twice.
+fn decode_heif(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Skip> {
+    let info = header.heif.as_ref().ok_or(Skip::Malformed)?;
+    let (width, height, rgb) = os_decode_heif(snapshot)?;
+    if (width, height) != (info.width, info.height) && (height, width) != (info.width, info.height)
+    {
+        return Err(Skip::Malformed);
+    }
+    let mut pixels = DynamicImage::ImageRgb8(
+        image::RgbImage::from_raw(width, height, rgb).ok_or(Skip::Malformed)?,
+    );
+    match &info.color {
+        heif::HeifColor::Unspecified | heif::HeifColor::Primaries(1 | 2) => {}
+        heif::HeifColor::Primaries(12) => {
+            normalize_profile(&mut pixels, &moxcms::ColorProfile::new_display_p3())?
+        }
+        heif::HeifColor::Primaries(9) => {
+            normalize_profile(&mut pixels, &moxcms::ColorProfile::new_bt2020())?
+        }
+        heif::HeifColor::Primaries(_) => return Err(Skip::UnsupportedColor),
+        heif::HeifColor::Icc(range) => {
+            let profile = snapshot.get(range.clone()).ok_or(Skip::Malformed)?;
+            normalize_jpeg_color(&mut pixels, profile)?;
+        }
+    }
+    Ok(pixels)
+}
+
+#[cfg(windows)]
+fn os_decode_heif(snapshot: &[u8]) -> Result<(u32, u32, Vec<u8>), Skip> {
+    wic::decode_rgb(snapshot)
+}
+
+/// Only Windows provides a HEIC decoder to this crate.
+#[cfg(not(windows))]
+fn os_decode_heif(_snapshot: &[u8]) -> Result<(u32, u32, Vec<u8>), Skip> {
+    Err(Skip::CodecUnavailable)
+}
+
+/// The orientation to apply after decoding (see `decode_heif`).
+fn heif_orientation(header: &Header, pixels: &DynamicImage, metadata_orientation: u8) -> u8 {
+    match &header.heif {
+        Some(info)
+            if info.width != info.height
+                && (pixels.width(), pixels.height()) == (info.height, info.width) =>
+        {
+            1
+        }
+        _ => metadata_orientation,
     }
 }
 
 fn normalize_jpeg_color(pixels: &mut DynamicImage, profile: &[u8]) -> Result<(), Skip> {
+    let profile =
+        moxcms::ColorProfile::new_from_slice(profile).map_err(|_| Skip::UnsupportedColor)?;
+    normalize_profile(pixels, &profile)
+}
+
+fn normalize_profile(
+    pixels: &mut DynamicImage,
+    profile: &moxcms::ColorProfile,
+) -> Result<(), Skip> {
     use moxcms::{ColorProfile, Layout, TransformOptions};
 
     let rgb = pixels.as_mut_rgb8().ok_or(Skip::UnsupportedColor)?;
-    let profile = ColorProfile::new_from_slice(profile).map_err(|_| Skip::UnsupportedColor)?;
     let transform = profile
         .create_transform_8bit(
             Layout::Rgb,
@@ -432,6 +667,27 @@ fn decode_checked(decoder: impl ImageDecoder, header: &Header) -> Result<Dynamic
 mod tests {
     use super::*;
     use std::sync::Barrier;
+
+    #[test]
+    fn heic_header_and_exif_are_read_before_any_decode() {
+        // A big-endian TIFF with one IFD entry: DateTimeOriginal is not
+        // needed here; an empty IFD is a valid Exif block.
+        let tiff = b"MM\0*\0\0\0\x08\0\0\0\0\0\0";
+        let file = heif::tests::synthetic(tiff, 3);
+        let header = header::probe(&mut Cursor::new(&file), file.len() as u64).unwrap();
+        assert_eq!(header.format, Format::Heic);
+        assert_eq!((header.width, header.height), (4032, 3024));
+        assert_eq!(header.color, Color::TaggedSrgb);
+        let metadata = metadata::read(&file, &header, None).unwrap();
+        assert_eq!(metadata.exif, metadata::ExifStatus::Valid);
+        // irot 3 (270 degrees anticlockwise) is displayed like Exif 6.
+        assert_eq!(metadata.orientation, 6);
+        #[cfg(not(windows))]
+        assert_eq!(
+            decode_heif(&file, &header).err(),
+            Some(Skip::CodecUnavailable)
+        );
+    }
 
     #[test]
     fn aggregate_reservation_is_atomic_and_recoverable() {

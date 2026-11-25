@@ -123,7 +123,7 @@ struct Pending {
 pub struct LocalSourceEnrollment {
     proof: Option<GeneratedLocalProof>,
     personal: bool,
-    source: Option<SourceId>,
+    sources: Vec<SourceId>,
     pending: Option<Pending>,
     analysis: Option<(String, Instant, LocalAnalysisApproval)>,
 }
@@ -155,7 +155,7 @@ impl LocalSourceEnrollment {
         Self {
             proof: None,
             personal: false,
-            source: None,
+            sources: Vec::new(),
             pending: None,
             analysis: None,
         }
@@ -170,7 +170,7 @@ impl LocalSourceEnrollment {
         Ok(Self {
             proof: Some(proof),
             personal: false,
-            source,
+            sources: source.into_iter().collect(),
             pending: None,
             analysis: None,
         })
@@ -179,7 +179,7 @@ impl LocalSourceEnrollment {
     pub fn personal_local(catalog: &mut Catalog) -> Result<Self> {
         Ok(Self {
             personal: true,
-            source: catalog.restore_personal_source()?,
+            sources: catalog.restore_personal_sources()?,
             ..Self::locked()
         })
     }
@@ -194,8 +194,18 @@ impl LocalSourceEnrollment {
         }
     }
 
+    /// The first registered folder (the only one outside personal mode).
     pub fn source(&self) -> Option<&SourceId> {
-        self.source.as_ref()
+        self.sources.first()
+    }
+
+    /// Every registered folder, in registration order.
+    pub fn sources(&self) -> &[SourceId] {
+        &self.sources
+    }
+
+    pub fn contains(&self, id: &SourceId) -> bool {
+        self.sources.contains(id)
     }
 
     pub fn contains_content(&self, id: &SourceId, evidence: ExactContent) -> bool {
@@ -224,7 +234,7 @@ impl LocalSourceEnrollment {
     ) -> Result<LocalAnalysisPrompt> {
         self.require_enabled()?;
         self.analysis = None;
-        if self.source() != Some(source) {
+        if !self.contains(source) {
             return Err(CatalogError::IneligibleSource);
         }
         let approval = catalog.prepare_external_analysis(source)?;
@@ -278,9 +288,14 @@ impl LocalSourceEnrollment {
         {
             return Err(CatalogError::IneligibleSource);
         }
-        let operation = match (&intent, &self.source) {
-            (LocalSourceIntent::Register, None) => LocalSourceOperation::Register,
-            (LocalSourceIntent::Reconnect(requested), Some(approved)) if requested == approved => {
+        let operation = match &intent {
+            LocalSourceIntent::Register
+                if self.sources.is_empty()
+                    || (self.personal && self.sources.len() < crate::MAX_PERSONAL_SOURCES) =>
+            {
+                LocalSourceOperation::Register
+            }
+            LocalSourceIntent::Reconnect(requested) if self.contains(requested) => {
                 LocalSourceOperation::Reconnect
             }
             _ => return Err(CatalogError::InvalidRequest),
@@ -331,8 +346,22 @@ impl LocalSourceEnrollment {
                 source
             }
         };
-        self.source = Some(source.clone());
+        if !self.contains(&source) {
+            self.sources.push(source.clone());
+        }
         Ok(source)
+    }
+
+    /// Remove a personal folder from Momentia. Files are never touched.
+    pub fn detach(&mut self, catalog: &mut Catalog, source: &SourceId) -> Result<()> {
+        if !self.personal || !self.contains(source) {
+            return Err(CatalogError::IneligibleSource);
+        }
+        self.pending = None;
+        self.analysis = None;
+        catalog.detach_personal_source(source)?;
+        self.sources.retain(|known| known != source);
+        Ok(())
     }
 }
 

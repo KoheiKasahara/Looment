@@ -23,6 +23,10 @@ public partial class MainWindow
     private (long JobId, string Location)? _chosenExport;
     // A local file chosen in the native dialog. The host hashes it at export_start.
     private string? _music;
+    // Tracks played after `_music`, in order (up to four).
+    private readonly List<(string Path, MusicInfo Info)> _extraMusic = [];
+    private MusicInfo? _firstMusicInfo;
+    private const int MaxMusicTracks = 5;
     internal string? EncoderDialogDirectory { private get; init; }
     internal string? ExportDialogDirectory { private get; init; }
     internal string? MusicDialogDirectory { private get; init; }
@@ -30,15 +34,15 @@ public partial class MainWindow
     private async Task LoadSourcesAsync(string? after, string? preferSource = null)
     {
         _localSources = await ReadLocalSourceStateAsync(_host ?? throw new HostFault("host_disconnected"));
-        string? metadataSource = _localSources.SourceId;
+        IReadOnlyList<string> metadataSources = _localSources.All;
         SourcePage page = await CallAsync<SourcePage>("sources_page", new { after, limit = PageSize });
-        if (page.Items.Count > PageSize || _personalLocal && (page.Items.Count > 1 || page.NextAfter is not null ||
-            page.Items.Any(row => row.SourceId != metadataSource || row.Kind != "NativeLocal")))
+        if (page.Items.Count > PageSize || _personalLocal && (page.Items.Count > metadataSources.Count || page.NextAfter is not null ||
+            page.Items.Any(row => !metadataSources.Contains(row.SourceId) || row.Kind != "NativeLocal")))
         {
             throw new HostFault("protocol_error");
         }
         string? previous = preferSource ?? (SourcesList.SelectedItem as SourceRow)?.SourceId;
-        var rows = page.Items.Select(row => row with { MetadataOnly = row.SourceId == metadataSource }).ToList();
+        var rows = page.Items.Select(row => row with { MetadataOnly = metadataSources.Contains(row.SourceId) }).ToList();
         SourcesList.ItemsSource = rows;
         _sourcesNext = page.NextAfter;
         SourcesList.SelectedItem = rows.FirstOrDefault(row => row.SourceId == previous) ?? rows.FirstOrDefault();
@@ -110,7 +114,9 @@ public partial class MainWindow
         bool verified = _encoder.State == "verified";
         EncoderText.Text = _encoder.State switch
         {
-            "verified" => _encoder.Soundtrack ? "準備OK（BGM対応）" : "準備OK（無音MP4対応）",
+            "verified" => _encoder.Extended
+                ? "準備OK（拡張版：BGM・ゆっくりズーム・動画素材に対応）"
+                : _encoder.Soundtrack ? "準備OK（BGM対応）" : "準備OK（無音MP4対応）",
             "unconfigured" => "未設定（初回のみ FFmpeg フォルダーを指定してください）",
             "unavailable" => "見つかりません（FFmpeg フォルダーを再指定してください）",
             _ => throw new HostFault("protocol_error")
@@ -123,6 +129,7 @@ public partial class MainWindow
         EncoderCard.Background = (Brush)FindResource(verified ? "SurfaceSubtle" : "Warning");
         EncoderCard.BorderBrush = (Brush)FindResource(verified ? "Line" : "WarningBorder");
         RenderPlanSummary();
+        UpdateVideoEditorUi();
     }
 
     private async void ChooseMusic(object sender, RoutedEventArgs args)
@@ -147,9 +154,127 @@ public partial class MainWindow
         });
     }
 
+    private async void AddMusic(object sender, RoutedEventArgs args)
+    {
+        if (_music is null || _extraMusic.Count + 1 >= MaxMusicTracks)
+        {
+            return;
+        }
+        OpenFileDialog dialog = new()
+        {
+            Title = "続けて流す音楽ファイルを選択",
+            InitialDirectory = MusicDialogDirectory ?? "",
+            Filter = "音楽ファイル (*.mp3;*.m4a;*.flac;*.wav)|*.mp3;*.m4a;*.flac;*.wav",
+            Multiselect = false,
+            CheckFileExists = true,
+            ValidateNames = true,
+            RestoreDirectory = true,
+            DereferenceLinks = false
+        };
+        await RunAsync(async () =>
+        {
+            if (RunNativeDialog(() => dialog.ShowDialog(this)) == true)
+            {
+                MusicInfo info = await CallAsync<MusicInfo>("music_inspect", new { music_path = dialog.FileName });
+                _extraMusic.Add((dialog.FileName, info));
+                RecomputeMusicInfo();
+                ShowStatus($"「{Path.GetFileName(dialog.FileName)}」を {_extraMusic.Count + 1} 曲目に追加しました。BGM は合計 {DurationFormatting.Span(_musicInfo?.DurationMs ?? 0)} です。");
+            }
+        });
+    }
+
+    private void RemoveLastMusic(object sender, RoutedEventArgs args)
+    {
+        if (_extraMusic.Count == 0)
+        {
+            return;
+        }
+        _extraMusic.RemoveAt(_extraMusic.Count - 1);
+        RecomputeMusicInfo();
+    }
+
+    private void MusicOptionsChanged(object sender, TextChangedEventArgs args)
+    {
+        if (_loaded)
+        {
+            RecomputeMusicInfo();
+        }
+    }
+
+    private void MusicOptionsToggled(object sender, RoutedEventArgs args)
+    {
+        if (_loaded)
+        {
+            RecomputeMusicInfo();
+        }
+    }
+
+    private void MusicVolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> args)
+    {
+        if (MusicVolumeLabel is not null)
+        {
+            MusicVolumeLabel.Content = $"音量：{(int)Math.Round(args.NewValue)}%";
+        }
+    }
+
+    /// The music as the video will hear it: every track joined, minus the
+    /// skipped start. This drives the photo-count suggestion.
+    private void RecomputeMusicInfo()
+    {
+        if (_firstMusicInfo is null)
+        {
+            _musicInfo = null;
+        }
+        else
+        {
+            ulong total = _firstMusicInfo.DurationMs + (ulong)_extraMusic.Sum(track => (long)track.Info.DurationMs);
+            ulong start = ReadMusicStartMs() ?? 0;
+            _musicInfo = new MusicInfo(_firstMusicInfo.Format, Math.Max(100, total > start ? total - start : 100));
+        }
+        if (AutoMatchBgmCheck?.IsChecked == true && _musicInfo is not null)
+        {
+            ApplyBgmAutoCount();
+        }
+        else
+        {
+            UpdateBgmMatchHint();
+        }
+        UpdateDurationPreview();
+        UpdateControls();
+    }
+
+    private uint? ReadMusicStartMs()
+    {
+        if (MusicStartBox is null || string.IsNullOrWhiteSpace(MusicStartBox.Text))
+        {
+            return 0;
+        }
+        return decimal.TryParse(MusicStartBox.Text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out decimal seconds)
+            && seconds >= 0 && seconds <= 3600
+            ? (uint)Math.Round(seconds * 1000m)
+            : null;
+    }
+
+    /// Null when every option is at its default, so plain exports stay unchanged.
+    private MusicOptions? CurrentMusicOptions(out string? problem)
+    {
+        problem = null;
+        uint? start = ReadMusicStartMs();
+        if (start is null)
+        {
+            problem = "BGM の開始位置は 0〜3600 秒の数字で入力してください。";
+            return null;
+        }
+        ushort volume = (ushort)Math.Clamp((int)Math.Round(MusicVolumeSlider?.Value ?? 100), 10, 200);
+        bool loop = MusicLoopCheck?.IsChecked == true;
+        return start == 0 && volume == 100 && !loop ? null : new MusicOptions(start.Value, volume, loop);
+    }
+
     private void ClearMusic(object sender, RoutedEventArgs args)
     {
         _music = null;
+        _firstMusicInfo = null;
+        _extraMusic.Clear();
         _musicInfo = null;
         UpdateBgmMatchHint();
         UpdateDurationPreview();
@@ -160,8 +285,29 @@ public partial class MainWindow
     {
         bool soundtrack = _encoder is { State: "verified", Soundtrack: true };
         bool idle = !(_job?.Running ?? false);
-        string durationTag = _musicInfo is { } info ? $"（{DurationFormatting.Span(info.DurationMs)}）" : "";
-        MusicText.Text = _music is null ? "BGM なし（無音）" : $"♪ {Path.GetFileName(_music)}{durationTag}";
+        string durationTag = _firstMusicInfo is { } info ? $"（{DurationFormatting.Span(info.DurationMs)}）" : "";
+        MusicText.Text = _music is null
+            ? "BGM なし（無音）"
+            : _extraMusic.Count == 0
+                ? $"♪ {Path.GetFileName(_music)}{durationTag}"
+                : $"♪ {_extraMusic.Count + 1} 曲（合計 {DurationFormatting.Span(_musicInfo?.DurationMs ?? 0)}）";
+        MusicDetailsPanel.Visibility = _music is not null ? Visibility.Visible : Visibility.Collapsed;
+        AddMusicButton.IsEnabled = project && idle && _music is not null && _extraMusic.Count + 1 < MaxMusicTracks;
+        RemoveLastMusicButton.Visibility = _extraMusic.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        RemoveLastMusicButton.IsEnabled = project && idle;
+        MusicOptionsExpander.IsEnabled = project && idle;
+        if (_music is not null && _extraMusic.Count > 0)
+        {
+            var names = new List<string> { $"1曲目：{Path.GetFileName(_music)}" };
+            names.AddRange(_extraMusic.Select((track, index) =>
+                $"{index + 2}曲目：{Path.GetFileName(track.Path)}（{DurationFormatting.Span(track.Info.DurationMs)}）"));
+            ExtraMusicText.Text = string.Join("\n", names);
+            ExtraMusicText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            ExtraMusicText.Visibility = Visibility.Collapsed;
+        }
         MusicButton.IsEnabled = project && idle;
         ClearMusicButton.IsEnabled = project && _music is not null && idle;
         ClearMusicButton.Visibility = _music is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -174,7 +320,7 @@ public partial class MainWindow
 
         if (soundtrack)
         {
-            MusicExplanation.Text = "MP3・M4A・FLAC・WAV に対応。動画の長さに合わせて最後の2秒をフェードアウトします。";
+            MusicExplanation.Text = "MP3・M4A・FLAC・WAV に対応。複数の曲を続けて流すこともできます。最後の2秒は自然に小さくなります。";
         }
         else if (_music is not null)
         {
@@ -247,10 +393,22 @@ public partial class MainWindow
                 return;
             }
             string? exportMusic = _encoder.Soundtrack ? _music : null;
+            MusicOptions? options = null;
+            if (exportMusic is not null)
+            {
+                options = CurrentMusicOptions(out string? problem);
+                if (problem is not null)
+                {
+                    ShowStatus(problem, warning: true);
+                    return;
+                }
+            }
             JobInfo job = await CallAsync<JobInfo>("export_start", new
             {
                 project_id = plan.Project, expected_revision = plan.Revision, output_path = destination,
-                music_path = exportMusic
+                music_path = exportMusic,
+                extra_music_paths = exportMusic is null ? Array.Empty<string>() : _extraMusic.Select(track => track.Path).ToArray(),
+                music_options = options
             });
             _chosenExport = (job.JobId, destination);
             SetJob(job, "export");
@@ -288,7 +446,9 @@ public partial class MainWindow
             ? "※ OneDrive 内のフォルダーです。保存後、OneDrive によってクラウドへ自動アップロードされる場合があります。"
             : "※ 同期フォルダーに保存した場合、クラウドサービスによって自動転送される場合があります。";
         string music = _encoder?.Soundtrack == true && _music is not null
-            ? $"BGM：{Path.GetFileName(_music)}"
+            ? _extraMusic.Count == 0
+                ? $"BGM：{Path.GetFileName(_music)}"
+                : $"BGM：{Path.GetFileName(_music)} ほか {_extraMusic.Count} 曲"
             : "BGM なし（無音）";
         if (_view is { Project.Settings: { } settings, Plan: { } plan })
         {

@@ -9,8 +9,7 @@ use momentia_projects as projects;
 use momentia_renderer as renderer;
 use projects::{ManifestSeed, OutputLayout};
 use renderer::{
-    Control, Phase, ProtectedRoot, RenderPlan, Renderer, RootKind, Soundtrack, VerifiedEncoder,
-};
+    Control, Phase, ProtectedRoot, RenderPlan, Renderer, RootKind, Soundtrack, VerifiedEncoder, SoundtrackOptions};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -23,6 +22,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const SCAN_TIME: Duration = Duration::from_secs(90);
+// Listing a large personal folder (thousands of files) on a slow disk. One
+// listing is one worker request, which the worker caps at five minutes.
+const FOLDER_SCAN_TIME: Duration = Duration::from_secs(5 * 60);
+const WORKER_REQUEST_TIME: Duration = Duration::from_secs(300);
+// Upper bound per photo or video for one approved analysis run.
+const ANALYSIS_TIME_PER_ITEM: Duration = Duration::from_secs(3);
 const EXPORT_TIME: Duration = Duration::from_secs(360);
 const MAX_SLOTS: u32 = 120;
 const JOBS_PAGE_LIMIT: u32 = 100;
@@ -120,6 +125,8 @@ struct Encoder {
     verified: bool,
     // The registered BGM suite can also decode music and encode AAC.
     soundtrack: bool,
+    // The same extended suite streams moving photos and decodes video clips.
+    extended: bool,
 }
 
 impl Encoder {
@@ -133,16 +140,38 @@ impl Encoder {
             soundtrack: suite
                 .as_ref()
                 .is_some_and(VerifiedEncoder::supports_soundtrack),
+            extended: suite
+                .as_ref()
+                .is_some_and(VerifiedEncoder::supports_extended),
         }
     }
 
     fn state(&self) -> Value {
         let soundtrack = self.verified && self.soundtrack;
+        let extended = self.verified && self.extended;
         match (&self.directory, self.verified) {
-            (None, _) => json!({"state":"unconfigured","code":null,"soundtrack":false}),
-            (Some(_), true) => json!({"state":"verified","code":null,"soundtrack":soundtrack}),
-            _ => json!({"state":"unavailable","code":"encoder_unverified","soundtrack":false}),
+            (None, _) => {
+                json!({"state":"unconfigured","code":null,"soundtrack":false,"extended":false})
+            }
+            (Some(_), true) => json!({"state":"verified","code":null,"soundtrack":soundtrack,
+                "extended":extended}),
+            _ => json!({"state":"unavailable","code":"encoder_unverified","soundtrack":false,
+                "extended":false}),
         }
+    }
+
+    /// Reject a plan this suite cannot render, before it is queued.
+    fn admit(&self, plan: &RenderPlan) -> Result<()> {
+        if !self.verified {
+            return Err(Fault::new("encoder_unverified"));
+        }
+        if plan.soundtrack.is_some() && !self.soundtrack {
+            return Err(Fault::new("encoder_soundtrack_required"));
+        }
+        if plan.needs_streaming() && !self.extended {
+            return Err(Fault::new("encoder_extended_required"));
+        }
+        Ok(())
     }
 }
 
@@ -162,6 +191,12 @@ struct ExportArg {
     // A local music file chosen in the native dialog. Absent or null is silent.
     #[serde(default)]
     music_path: Option<PathBuf>,
+    // Further tracks played after `music_path`, in order.
+    #[serde(default)]
+    extra_music_paths: Vec<PathBuf>,
+    // Start, volume and repeat of the music; absent keeps the defaults.
+    #[serde(default)]
+    music_options: Option<SoundtrackOptions>,
 }
 #[derive(Deserialize)]
 struct MusicInspectArg {
@@ -177,7 +212,8 @@ enum Work {
         output: PathBuf,
         plan: Box<RenderPlan>,
         // Kept out of the plan, which the renderer copies into its manifest.
-        music: Option<PathBuf>,
+        // The first entry is `plan.soundtrack`, then `plan.extra_soundtracks`.
+        music: Vec<PathBuf>,
     },
 }
 
@@ -464,20 +500,46 @@ impl Host {
                 if plan.total_duration_ms() > renderer::MAX_DURATION_MS {
                     return Err(Fault::new("export_duration_limit"));
                 }
-                if let Some(music) = &arg.music_path {
-                    validate_native_path(music)
-                        .map_err(|_| Fault::new("export_music_path_unsafe"))?;
+                for slot in &mut plan.slots {
+                    if self
+                        .core()?
+                        .catalog
+                        .revision_format(RevisionId(slot.source.revision_id))?
+                        == Some(momentia_catalog::MediaFormat::Video)
+                    {
+                        slot.kind = renderer::SlotKind::Video;
+                    }
+                }
+                let mut music = Vec::new();
+                if let Some(first) = &arg.music_path {
+                    if arg.extra_music_paths.len() + 1 > renderer::MAX_SOUNDTRACK_TRACKS {
+                        return Err(Fault::new("export_music_track_limit"));
+                    }
+                    for path in std::iter::once(first).chain(&arg.extra_music_paths) {
+                        validate_native_path(path)
+                            .map_err(|_| Fault::new("export_music_path_unsafe"))?;
+                    }
                     if !self.encoder.soundtrack {
                         return Err(Fault::new("encoder_soundtrack_required"));
                     }
                     // Freeze the exact bytes now; a retry must use the same music.
-                    plan.soundtrack = Some(Soundtrack::inspect(music).map_err(render_fault)?);
+                    plan.soundtrack = Some(Soundtrack::inspect(first).map_err(render_fault)?);
+                    for path in &arg.extra_music_paths {
+                        plan.extra_soundtracks
+                            .push(Soundtrack::inspect(path).map_err(render_fault)?);
+                    }
+                    plan.soundtrack_options = arg.music_options.unwrap_or_default();
+                    music.push(first.clone());
+                    music.extend(arg.extra_music_paths.iter().cloned());
+                } else if !arg.extra_music_paths.is_empty() || arg.music_options.is_some() {
+                    return Err(Fault::new("export_music_missing"));
                 }
+                self.encoder.admit(&plan)?;
                 self.queue(
                     Work::Export {
                         output: arg.output_path,
                         plan: Box::new(plan),
-                        music: arg.music_path,
+                        music,
                     },
                     None,
                 )
@@ -519,14 +581,7 @@ impl Host {
                     Work::Scan { source } => {
                         self.core()?.require_scan_source(&source.0)?;
                     }
-                    Work::Export { plan, .. } => {
-                        if !self.encoder.verified {
-                            return Err(Fault::new("encoder_unverified"));
-                        }
-                        if plan.soundtrack.is_some() && !self.encoder.soundtrack {
-                            return Err(Fault::new("encoder_soundtrack_required"));
-                        }
-                    }
+                    Work::Export { plan, .. } => self.encoder.admit(plan)?,
                     Work::Analyze(_) => unreachable!("image analysis needs a fresh confirmation"),
                 }
                 self.queue(work, Some(key.job_id))
@@ -580,16 +635,22 @@ impl Host {
                         "UPDATE desktop_jobs SET plan=?2 WHERE id=?1",
                         params![id, serde_json::to_vec(plan)?],
                     )?;
-                    if let Some(music) = music {
-                        tx.execute(
-                            "INSERT INTO desktop_job_music(job_id,path) VALUES (?1,?2)",
-                            params![
-                                id,
-                                music
-                                    .to_str()
-                                    .ok_or_else(|| Fault::new("export_music_path_unsafe"))?
-                            ],
-                        )?;
+                    for (position, music) in music.iter().enumerate() {
+                        let path = music
+                            .to_str()
+                            .ok_or_else(|| Fault::new("export_music_path_unsafe"))?;
+                        if position == 0 {
+                            tx.execute(
+                                "INSERT INTO desktop_job_music(job_id,path) VALUES (?1,?2)",
+                                params![id, path],
+                            )?;
+                        } else {
+                            tx.execute(
+                                "INSERT INTO desktop_job_music_extra(job_id,position,path)
+                                 VALUES (?1,?2,?3)",
+                                params![id, position as i64, path],
+                            )?;
+                        }
                     }
                 }
                 Ok(Job {
@@ -623,7 +684,7 @@ impl Host {
                     encoder.as_deref(),
                     protected,
                     &output,
-                    music.as_deref(),
+                    &music,
                     *plan,
                     &signal_worker,
                 ),
@@ -809,19 +870,28 @@ fn load_work(tx: &Transaction<'_>, key: &JobKey) -> Result<Work> {
             let output = PathBuf::from(path);
             validate_output(&output)?;
             let plan: RenderPlan = serde_json::from_slice(&plan)?;
-            let music = tx
+            let mut music: Vec<PathBuf> = tx
                 .query_row(
                     "SELECT path FROM desktop_job_music WHERE job_id=?1",
                     [key.job_id],
                     |row| row.get::<_, String>(0),
                 )
                 .optional()?
-                .map(PathBuf::from);
-            if let Some(music) = &music {
-                validate_native_path(music)?;
+                .map(PathBuf::from)
+                .into_iter()
+                .collect();
+            let mut extra = tx.prepare(
+                "SELECT path FROM desktop_job_music_extra WHERE job_id=?1 ORDER BY position",
+            )?;
+            for path in extra.query_map([key.job_id], |row| row.get::<_, String>(0))? {
+                music.push(PathBuf::from(path?));
+            }
+            for path in &music {
+                validate_native_path(path)?;
             }
             // Music evidence without its path, or a path without evidence, is not ours.
-            if plan.soundtrack.is_some() != music.is_some() {
+            let tracks = plan.soundtrack.iter().count() + plan.extra_soundtracks.len();
+            if tracks != music.len() {
                 return Err(Fault::new("host_data_invalid"));
             }
             Ok(Work::Export {
@@ -849,9 +919,11 @@ fn run_catalog_job(
             "scan_timed_out"
         }));
     }
+    // The media worker accepts at most five minutes per request; longer runs
+    // are made of several requests (batches) under the same overall deadline.
     let row = core
         .catalog
-        .run_next(worker, remaining, || {
+        .run_next(worker, remaining.min(WORKER_REQUEST_TIME), || {
             signal.cancelled() || Instant::now() >= deadline
         })?
         .filter(|row| row.id == id)
@@ -868,6 +940,7 @@ fn run_catalog_job(
 fn scan(core: &mut Core, worker: &MediaWorker, source: &SourceId, signal: &Signal) -> Result<()> {
     let deadline = Instant::now() + SCAN_TIME;
     if core.scans_metadata_only(&source.0) {
+        let deadline = Instant::now() + FOLDER_SCAN_TIME;
         let id = core.catalog.queue_scan(source, true)?;
         let report = run_catalog_job(core, worker, id, deadline, signal)?;
         let observed =
@@ -905,8 +978,8 @@ fn analyze(
     approval: &momentia_catalog::LocalAnalysisApproval,
     signal: &Signal,
 ) -> Result<()> {
-    let deadline = Instant::now() + SCAN_TIME;
     let total = approval.count();
+    let deadline = Instant::now() + SCAN_TIME.max(ANALYSIS_TIME_PER_ITEM * total);
     let mut completed = 0;
     signal.set_scan(0, Some(total));
     while completed < total {
@@ -953,6 +1026,7 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
         preset: match seed.output {
             OutputLayout::Landscape1080p => renderer::Preset::Landscape1080p,
             OutputLayout::Portrait1080p => renderer::Preset::Portrait1080p,
+            OutputLayout::Square1080p => renderer::Preset::Square1080p,
         },
         slots: seed
             .assets
@@ -975,6 +1049,7 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
                     reason: asset.reason.code().into(),
                     caption: asset.caption,
                     capture_label,
+                    kind: renderer::SlotKind::Photo,
                 }
             })
             .collect(),
@@ -989,6 +1064,17 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
         transition_duration_ms: seed.transition_duration_ms,
         opening_slide: seed.opening_slide.map(convert_slide),
         ending_slide: seed.ending_slide.map(convert_slide),
+        photo_fit: match seed.photo_fit {
+            projects::PhotoFit::Letterbox => renderer::PhotoFit::Letterbox,
+            projects::PhotoFit::BlurredBackground => renderer::PhotoFit::BlurredBackground,
+            projects::PhotoFit::Fill => renderer::PhotoFit::Fill,
+        },
+        motion: match seed.motion {
+            projects::Motion::None => renderer::Motion::None,
+            projects::Motion::KenBurns => renderer::Motion::KenBurns,
+        },
+        soundtrack_options: SoundtrackOptions::default(),
+        extra_soundtracks: Vec::new(),
     }
 }
 
@@ -999,7 +1085,7 @@ fn export(
     directory: Option<&Path>,
     mut protected: Vec<ProtectedRoot>,
     output: &Path,
-    music: Option<&Path>,
+    music: &[PathBuf],
     plan: RenderPlan,
     signal: &Signal,
 ) -> Result<()> {
@@ -1062,14 +1148,19 @@ fn export(
         })
         .collect();
     let mut lease = None;
+    let music: Vec<&Path> = music.iter().map(PathBuf::as_path).collect();
+    // Moving frames are composed one by one; allow time in step with length.
+    let timeout = EXPORT_TIME.max(Duration::from_secs(
+        120 + 8 * u64::from(plan.total_duration_ms().div_ceil(1000)),
+    ));
     // The renderer can recover a published receipt before requesting any source.
     renderer
         .render_with_soundtrack(
             plan,
             output,
-            music,
+            &music,
             &protected,
-            EXPORT_TIME,
+            timeout,
             &signal.render,
             |key| {
                 let evidence = sources.iter().find(|(source, _)| *source == key)?.1;
@@ -1125,6 +1216,8 @@ fn render_fault(error: renderer::Error) -> Fault {
         SoundtrackChanged => "export_music_changed",
         SoundtrackUnsafePath => "export_music_path_unsafe",
         SoundtrackUnsupported => "export_music_unsupported",
+        ExtendedEncoder => "encoder_extended_required",
+        VideoClip => "export_video_failed",
         Busy => "export_busy",
         EncoderExit { .. } | Runner => "export_encoder_failed",
         Io(_) => "export_storage_error",

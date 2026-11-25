@@ -48,6 +48,7 @@ fn plan(job_id: u64, preset: Preset, assets: &[Vec<u8>]) -> RenderPlan {
                     reason: "fixture".into(),
                     caption: None,
                     capture_label: None,
+                    kind: SlotKind::Photo,
                 }
             })
             .collect(),
@@ -57,6 +58,10 @@ fn plan(job_id: u64, preset: Preset, assets: &[Vec<u8>]) -> RenderPlan {
         transition_duration_ms: DEFAULT_TRANSITION_DURATION_MS,
         opening_slide: None,
         ending_slide: None,
+        photo_fit: PhotoFit::Letterbox,
+        motion: Motion::None,
+        soundtrack_options: SoundtrackOptions::default(),
+        extra_soundtracks: Vec::new(),
     }
 }
 
@@ -693,11 +698,11 @@ fn renders_music_and_reuses_the_decoded_soundtrack() {
     let mut plan = plan(97, Preset::Landscape1080p, &scratch.assets);
     plan.soundtrack = Some(Soundtrack::inspect(&music).unwrap());
     let output = scratch.output.join("music.mp4");
-    let render = |music: Option<&Path>| {
+    let render = |music: Vec<&Path>| {
         renderer.render_with_soundtrack(
             plan.clone(),
             &output,
-            music,
+            music.as_slice(),
             &scratch.protected(),
             Duration::from_secs(60),
             &Control::default(),
@@ -705,7 +710,7 @@ fn renders_music_and_reuses_the_decoded_soundtrack() {
         )
     };
 
-    let first = render(Some(&music)).unwrap();
+    let first = render(vec![music.as_path()]).unwrap();
     assert_eq!((first.frame_count, first.duration_seconds), (60, 2));
     assert!(!first.reused_soundtrack);
     let published = fs::read(&output).unwrap();
@@ -714,7 +719,7 @@ fn renders_music_and_reuses_the_decoded_soundtrack() {
     // Without the original file the verified PCM in the job is enough.
     fs::remove_file(&output).unwrap();
     fs::remove_file(&music).unwrap();
-    let again = render(None).unwrap();
+    let again = render(Vec::new()).unwrap();
     assert!(again.reused_soundtrack);
     assert_eq!(again.reused_frames, 2);
     assert_eq!(
@@ -730,7 +735,7 @@ fn renders_music_and_reuses_the_decoded_soundtrack() {
         renderer.render_with_soundtrack(
             plan.clone(),
             &changed,
-            Some(&music),
+            &[music.as_path()],
             &scratch.protected(),
             Duration::from_secs(60),
             &Control::default(),
@@ -759,7 +764,7 @@ fn stops_on_music_the_suite_cannot_decode() {
         renderer.render_with_soundtrack(
             plan,
             &output,
-            Some(&music),
+            &[music.as_path()],
             &scratch.protected(),
             Duration::from_secs(30),
             &Control::default(),

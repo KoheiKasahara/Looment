@@ -198,8 +198,9 @@ internal sealed class HostProcess : IHostSession
     }
 
     internal static TimeSpan TimeoutFor(string operation) => operation is
-        // export_start hashes the chosen music file; music_inspect scans local audio duration.
-        "encoder_configure" or "demo_create" or "project_settings" or "reselect" or "apply_edits" or "undo" or "redo" or "export_start" or "music_inspect"
+        // export_start hashes the chosen music file; music_inspect scans local audio duration;
+        // preview_frame decodes a full-size photo.
+        "encoder_configure" or "demo_create" or "project_settings" or "reselect" or "apply_edits" or "undo" or "redo" or "export_start" or "music_inspect" or "preview_frame"
         ? LongRequestTimeout : RequestTimeout;
 
     public async ValueTask DisposeAsync()

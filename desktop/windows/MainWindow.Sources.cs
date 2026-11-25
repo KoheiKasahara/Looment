@@ -35,7 +35,9 @@ public partial class MainWindow
         {
             ("synthetic_only", "privacy_gate_pending") => state.SourceId is null,
             ("synthetic_only", "synthetic_test") or ("personal_local", "personal_local") =>
-                state.SourceId is null || IsSourceUuid(state.SourceId),
+                (state.SourceId is null || IsSourceUuid(state.SourceId)) &&
+                state.All.All(IsSourceUuid) && state.All.Count <= Math.Max(1, state.MaxSources) &&
+                (state.SourceId is null ? state.All.Count == 0 : state.All.Count > 0 && state.All[0] == state.SourceId),
             _ => false
         };
 
@@ -43,9 +45,12 @@ public partial class MainWindow
     {
         bool choosing = active && CanEnroll(_localSources?.State) && _view is not null;
         var selected = SourcesList.SelectedItem as SourceRow;
-        AddLocalSourceButton.IsEnabled = choosing && _localSources?.SourceId is null;
+        AddLocalSourceButton.IsEnabled = choosing && _localSources?.CanAddMore == true;
+        AddLocalSourceButton.Content = _localSources?.All.Count > 0 ? "＋ 別のフォルダーも追加" : "写真フォルダーを選ぶ";
         ReconnectLocalSourceButton.IsEnabled = choosing && selected is { MetadataOnly: true } &&
-            selected.SourceId == _localSources?.SourceId;
+            _localSources?.All.Contains(selected.SourceId) == true;
+        RemoveLocalSourceButton.Visibility = _personalLocal && _localSources?.All.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        RemoveLocalSourceButton.IsEnabled = ReconnectLocalSourceButton.IsEnabled && _personalLocal;
         ScanButton.Content = selected is { MetadataOnly: true }
             ? (selected.Observed == 0 ? "写真一覧を読み取る" : "写真一覧を再確認")
             : "写真一覧を更新";
@@ -54,8 +59,12 @@ public partial class MainWindow
             null => "接続の確認が終わるとフォルダーを選べます。",
             { State: "privacy_gate_pending" } => "個人フォルダーの登録は無効です。サンプル写真フォルダーをお試しいただけます。",
             { State: "personal_local" } when _view is null => "まずは「① はじめに」からプロジェクトを開いてください。",
-            { State: "personal_local" } when _localSources.SourceId is null => "OneDrive等の同期フォルダー以外（PC本体に保存された写真フォルダー）を1つ選べます。",
-            { State: "personal_local" } => "写真フォルダーを登録済みです。フォルダーを移動したときは「フォルダーを再指定」を使えます。",
+            { State: "personal_local" } when _localSources.SourceId is null =>
+                "OneDrive等の同期フォルダー以外（PC本体や外付けHDDに保存された写真フォルダー）を選びます。あとから別のフォルダーも追加できます。",
+            { State: "personal_local" } when _localSources.CanAddMore =>
+                $"{_localSources.All.Count} 個のフォルダーを登録済みです（最大 {_localSources.MaxSources} 個）。「＋ 別のフォルダーも追加」で増やせます。",
+            { State: "personal_local" } =>
+                $"登録できるフォルダーは {_localSources.MaxSources} 個までです。使わないフォルダーは「このフォルダーを外す」で一覧から外せます。",
             _ when _view is null => "試験用フォルダーを登録するには、プロジェクトを開いてください。",
             _ => "許可されたフォルダーを登録・再指定できます。"
         };
@@ -65,7 +74,7 @@ public partial class MainWindow
     {
         var selected = SourcesList.SelectedItem as SourceRow;
         bool stepADone = _localSources?.State is "personal_local" or "synthetic_test"
-            ? _localSources.SourceId is not null
+            ? _localSources.All.Count > 0
             : SourcesList.Items.Count > 0;
         bool stepBDone = stepADone && selected is { Available: true, Observed: > 0 };
         bool stepCDone = stepBDone && selected is { Pending: 0 };
@@ -130,7 +139,8 @@ public partial class MainWindow
     private async Task ChooseLocalSourceAsync(string? sourceId)
     {
         if (!_ready || _busy || _closing || _view is null ||
-            _localSources is not { } state || !CanEnroll(state.State) || state.SourceId != sourceId)
+            _localSources is not { } state || !CanEnroll(state.State) ||
+            (sourceId is null ? !state.CanAddMore : !state.All.Contains(sourceId)))
         {
             return;
         }
@@ -165,13 +175,39 @@ public partial class MainWindow
                 throw new HostFault("protocol_error");
             }
             await LoadSourcesAsync(null, preferSource: result.SourceId);
-            if (_localSources?.SourceId != result.SourceId)
+            if (_localSources?.All.Contains(result.SourceId) != true)
             {
                 throw new HostFault("protocol_error");
             }
             ShowStatus(reconnecting
                 ? "フォルダーを再指定しました！右側の「写真一覧を再確認」を押してください。"
                 : "写真フォルダーを登録しました！次は右側の「写真一覧を読み取る」を押しましょう。");
+        });
+    }
+
+    private async void RemoveLocalSource(object sender, RoutedEventArgs args)
+    {
+        if (!_personalLocal || SourcesList.SelectedItem is not SourceRow { MetadataOnly: true } selected ||
+            _localSources?.All.Contains(selected.SourceId) != true)
+        {
+            return;
+        }
+        string name = string.IsNullOrWhiteSpace(selected.DisplayName) ? "このフォルダー" : $"「{selected.DisplayName}」";
+        MessageBoxResult answer = RunNativeDialog(() => MessageBox.Show(this,
+            $"{name}を Momentia の一覧から外しますか？\n\n" +
+            "・フォルダーの中の写真や動画は削除されません（元のファイルはそのままです）。\n" +
+            "・外したフォルダーの写真は、次に「写真を選ぶ」ときから使われなくなります。\n" +
+            "・同じフォルダーをもう一度追加すると、読み込み済みの情報を引き継げます。",
+            "フォルダーを一覧から外す", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No));
+        if (answer != MessageBoxResult.Yes)
+        {
+            return;
+        }
+        await RunAsync(async () =>
+        {
+            await CallAsync<LocalSourceRemoved>("local_source_remove", new { source_id = selected.SourceId });
+            await LoadSourcesAsync(null);
+            ShowStatus($"{name}を一覧から外しました。写真のファイルはそのまま残っています。");
         });
     }
 

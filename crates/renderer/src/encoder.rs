@@ -18,7 +18,7 @@ use crate::{
 
 pub(crate) const VERIFIED_BUILD: &str = "ffmpeg-9.1-74e4393595cf2b5857f0da925c4e0dd74ea306e5-p0-b";
 pub(crate) const VERIFIED_SOUNDTRACK_BUILD: &str =
-    "ffmpeg-9.1-74e4393595cf2b5857f0da925c4e0dd74ea306e5-bgm-1";
+    "ffmpeg-9.1-74e4393595cf2b5857f0da925c4e0dd74ea306e5-bgm-2";
 const ENCODER_HASHES: &str = include_str!("../../../pocs/encoder/binary-sha256.json");
 // Empty until a reproduced Windows build of build-bgm.sh is registered.
 const SOUNDTRACK_ENCODER_HASHES: &str =
@@ -32,7 +32,8 @@ pub(crate) const SOUNDTRACK_BITRATE: &str = "192k";
 pub enum EncoderSuite {
     /// The P0-B build: silent H.264 only.
     VideoOnly,
-    /// The BGM build: P0-B plus local audio decoding and `aac_mf`.
+    /// The extended build: P0-B plus local audio decoding, `aac_mf`, raw
+    /// frame input over a pipe and H.264/HEVC clip decoding.
     Soundtrack,
 }
 
@@ -142,64 +143,65 @@ impl VerifiedEncoder {
         self.suite == EncoderSuite::Soundtrack
     }
 
+    /// The extended suite also streams raw frames (zoom and pan) and decodes
+    /// H.264/HEVC clips from phone videos.
+    pub fn supports_extended(&self) -> bool {
+        self.suite == EncoderSuite::Soundtrack
+    }
+
     pub(crate) fn provenance(&self) -> [u8; 32] {
         self.provenance
     }
 
-    /// Decode the snapshot to exactly `duration_ms` of 48 kHz stereo PCM: trim a
-    /// longer track, pad a shorter one with silence and fade out the end.
+    /// Decode the snapshots to exactly `duration_ms` of 48 kHz stereo PCM:
+    /// join the tracks, skip to the start, loop or trim, set the volume, pad
+    /// with silence and fade out the end.
     pub(crate) fn prepare_soundtrack(
         &self,
         runner: &Runner<'_>,
         work: &Directory,
-        format: SoundtrackFormat,
+        inputs: &[(SoundtrackFormat, String)],
+        options: momentia_frames::audio::AudioOptions,
         duration_ms: u32,
     ) -> Result<(), Error> {
         let samples = samples_for_duration_ms(duration_ms);
         let fade = fade_out_samples(duration_ms);
-        let filter = format!(
-            "aresample={SAMPLE_RATE},aformat=sample_fmts=s16:channel_layouts=stereo,\
-             atrim=end_sample={samples},apad=whole_len={samples},\
-             afade=t=out:start_sample={}:nb_samples={fade}",
-            samples - fade
-        );
-        runner.run(
-            &self.ffmpeg,
-            work.path(),
-            &[
-                "-hide_banner",
-                "-v",
-                "error",
-                "-xerror",
-                "-nostdin",
-                "-n",
-                "-protocol_whitelist",
-                "file",
-                "-f",
-                format.demuxer(),
-                "-i",
-                "soundtrack.bin",
-                "-map",
-                "0:a:0",
-                "-map_metadata",
-                "-1",
-                "-map_chapters",
-                "-1",
-                "-vn",
-                "-sn",
-                "-dn",
-                "-af",
-                &filter,
-                "-c:a",
-                "pcm_s16le",
-                "-f",
-                "s16le",
-                "audio.pcm",
-            ],
-            Phase::Soundtrack,
-            0,
-            || {},
-        )?;
+        let (filter, complex) =
+            momentia_frames::audio::soundtrack_filter(inputs.len(), options, samples, fade)
+                .ok_or(Error::InvalidManifest)?;
+        let mut args: Vec<&str> = vec![
+            "-hide_banner",
+            "-v",
+            "error",
+            "-xerror",
+            "-nostdin",
+            "-n",
+            "-protocol_whitelist",
+            "file",
+        ];
+        for (format, name) in inputs {
+            args.extend(["-f", format.demuxer(), "-i", name.as_str()]);
+        }
+        if complex {
+            args.extend(["-filter_complex", filter.as_str(), "-map", "[out]"]);
+        } else {
+            args.extend(["-map", "0:a:0", "-af", filter.as_str()]);
+        }
+        args.extend([
+            "-map_metadata",
+            "-1",
+            "-map_chapters",
+            "-1",
+            "-vn",
+            "-sn",
+            "-dn",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "s16le",
+            "audio.pcm",
+        ]);
+        runner.run(&self.ffmpeg, work.path(), &args, Phase::Soundtrack, 0, || {})?;
         Ok(())
     }
 
@@ -214,15 +216,6 @@ impl VerifiedEncoder {
         soundtrack: bool,
         control: &Control,
     ) -> Result<(), Error> {
-        if soundtrack && !self.supports_soundtrack() {
-            return Err(Error::UnverifiedEncoder);
-        }
-        // The handle-based suite remains pinned throughout the child runs.
-        let (width, height) = preset.dimensions();
-        let aspect = format!("{width}:{height}");
-        let frames_arg = frames.to_string();
-        let sample_rate = SAMPLE_RATE.to_string();
-        let mut last_frame = 0;
         let inputs: &[&str] = &[
             "-hide_banner",
             "-v",
@@ -241,6 +234,74 @@ impl VerifiedEncoder {
             "-i",
             "%06d.ppm",
         ];
+        let args = self.output_args(inputs, preset, frames, soundtrack)?;
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut last_frame = 0;
+        runner.run(&self.ffmpeg, work.path(), &args, Phase::Encode, 0, || {
+            if let Some(frame) = progress_frame(work) {
+                last_frame = last_frame.max(frame.min(frames));
+            }
+            control.set(Phase::Encode, last_frame, frames);
+        })?;
+        Ok(())
+    }
+
+    /// Encode raw RGB24 frames at 30 fps written by `feed` to the encoder's
+    /// standard input. Only the extended suite reads pipes and raw video.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn encode_stream(
+        &self,
+        runner: &Runner<'_>,
+        work: &Directory,
+        preset: Preset,
+        frames: u32,
+        soundtrack: bool,
+        feed: impl FnOnce(&mut File) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        if !self.supports_extended() {
+            return Err(Error::ExtendedEncoder);
+        }
+        let (width, height) = preset.dimensions();
+        let size = format!("{width}x{height}");
+        let inputs: &[&str] = &[
+            "-hide_banner",
+            "-v",
+            "error",
+            "-xerror",
+            "-nostdin",
+            "-n",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-f",
+            "rawvideo",
+            "-pixel_format",
+            "rgb24",
+            "-video_size",
+            &size,
+            "-framerate",
+            "30",
+            "-i",
+            "pipe:0",
+        ];
+        let args = self.output_args(inputs, preset, frames, soundtrack)?;
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        runner.run_with_input(&self.ffmpeg, work.path(), &args, Phase::Encode, || {}, feed)
+    }
+
+    fn output_args(
+        &self,
+        inputs: &[&str],
+        preset: Preset,
+        frames: u32,
+        soundtrack: bool,
+    ) -> Result<Vec<String>, Error> {
+        if soundtrack && !self.supports_soundtrack() {
+            return Err(Error::UnverifiedEncoder);
+        }
+        let (width, height) = preset.dimensions();
+        let aspect = format!("{width}:{height}");
+        let frames_arg = frames.to_string();
+        let sample_rate = SAMPLE_RATE.to_string();
         let streams: &[&str] = if soundtrack {
             &[
                 "-f",
@@ -314,13 +375,111 @@ impl VerifiedEncoder {
             "mp4",
             "partial.mp4",
         ];
-        let args: Vec<&str> = [inputs, streams, video].concat();
-        runner.run(&self.ffmpeg, work.path(), &args, Phase::Encode, 0, || {
-            if let Some(frame) = progress_frame(work) {
-                last_frame = last_frame.max(frame.min(frames));
-            }
-            control.set(Phase::Encode, last_frame, frames);
-        })?;
+        Ok([inputs, streams, video]
+            .concat()
+            .into_iter()
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Read a copied video clip's displayed size (after rotation) and length.
+    pub(crate) fn probe_clip(
+        &self,
+        runner: &Runner<'_>,
+        work: &Directory,
+        input: &str,
+    ) -> Result<probe::ClipInfo, Error> {
+        if !self.supports_extended() {
+            return Err(Error::ExtendedEncoder);
+        }
+        let bytes = runner.run(
+            &self.ffprobe,
+            work.path(),
+            &[
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-f",
+                "mov",
+                "-select_streams",
+                "v:0",
+                "-show_streams",
+                "-show_format",
+                "-of",
+                "json",
+                input,
+            ],
+            Phase::Stage,
+            256 * 1024,
+            || {},
+        )?;
+        probe::clip_info(&bytes).ok_or(Error::VideoClip)
+    }
+
+    /// Decode `frames` frames of 30 fps RGB24 at exactly `size`, starting at
+    /// `start_ms`, into `output` (raw, no header). Fewer frames are written
+    /// when the clip ends early.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn decode_clip(
+        &self,
+        runner: &Runner<'_>,
+        work: &Directory,
+        input: &str,
+        start_ms: u32,
+        frames: u32,
+        (width, height): (u32, u32),
+        output: &str,
+    ) -> Result<(), Error> {
+        if !self.supports_extended() {
+            return Err(Error::ExtendedEncoder);
+        }
+        let start = format!("{}.{:03}", start_ms / 1000, start_ms % 1000);
+        let filter = format!("scale={width}:{height}:flags=area,fps=30,format=rgb24");
+        let frames = frames.to_string();
+        runner
+            .run(
+                &self.ffmpeg,
+                work.path(),
+                &[
+                    "-hide_banner",
+                    "-v",
+                    "error",
+                    "-nostdin",
+                    "-n",
+                    "-protocol_whitelist",
+                    "file",
+                    "-ss",
+                    &start,
+                    "-f",
+                    "mov",
+                    "-i",
+                    input,
+                    "-map",
+                    "0:v:0",
+                    "-map_metadata",
+                    "-1",
+                    "-an",
+                    "-sn",
+                    "-dn",
+                    "-vf",
+                    &filter,
+                    "-frames:v",
+                    &frames,
+                    "-c:v",
+                    "rawvideo",
+                    "-f",
+                    "rawvideo",
+                    output,
+                ],
+                Phase::Stage,
+                0,
+                || {},
+            )
+            .map_err(|error| match error {
+                Error::EncoderExit { .. } => Error::VideoClip,
+                other => other,
+            })?;
         Ok(())
     }
 

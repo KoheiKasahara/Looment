@@ -35,7 +35,8 @@ def run(args):
     host = Host(args.host, synchronized_fixture=synchronized)
     try:
         assert host.call("hello")["mode"] == "personal_local"
-        assert host.call("local_sources_get") == {"state": "personal_local", "source_id": None}
+        assert host.call("local_sources_get") == {"state": "personal_local", "source_id": None,
+                                                  "source_ids": [], "max_sources": 8}
         demo = host.call("demo_create")["project"]
         project = demo["project"]
         assert host.call("sources_page", after=None, limit=10)["items"] == []
@@ -58,7 +59,7 @@ def run(args):
         host.wait(host.call("scan_start", source_id=source))
         assert len(rows(host, source)) == 5 and digests(args.namespace) == []
         analysis(host, source)
-        unsupported = tuple(identity(root / "未対応.heic"))
+        unsupported = tuple(identity(root / "未対応.webp"))
         expected_digests = [file_hash for key, (file_hash, _) in before.items() if key != unsupported]
         assert sorted(digests(args.namespace)) == sorted(expected_digests)
         png_row = next(row for row in rows(host, source) if row["format"] == "png")
@@ -97,7 +98,8 @@ def run(args):
         assert snapshot(root) == before
         host.close()
         host = Host(args.host, synchronized_fixture=synchronized)
-        assert host.call("local_sources_get") == {"state": "personal_local", "source_id": source}
+        assert host.call("local_sources_get") == {"state": "personal_local", "source_id": source,
+                                                  "source_ids": [source], "max_sources": 8}
         print("personal consent, actual SHA-256 and thumbnail, verified 90-frame MP4, stale-file refusal and persistence passed")
     finally:
         host.close(kill=host.proc.poll() is not None)

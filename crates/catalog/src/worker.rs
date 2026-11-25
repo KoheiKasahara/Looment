@@ -6,7 +6,7 @@ use crate::model::{
 };
 use crate::windows::{self, Guard, Identity, Root, WalkItem, blocked, path_bytes, stored_path};
 use momentia_image_poc::{
-    CaptureTime, ExifSource, Format, HASH_VERSION, MAX_ENCODED_BYTES, NORMALIZATION_VERSION,
+    CaptureTime, ExifSource, Format, HASH_VERSION, NORMALIZATION_VERSION,
     OffsetStatus, Skip, WORKER_BUDGET_BYTES, WorkerBudget,
 };
 use momentia_selection_poc::{Capture, FEATURE_VERSION, Features};
@@ -494,7 +494,7 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
                 return Err(Error::IneligibleSource);
             }
             let byte_size = u64::try_from(item.bytes).map_err(|_| Error::Unavailable)?;
-            if byte_size > MAX_ENCODED_BYTES {
+            if byte_size > item.format.byte_limit() {
                 return Err(Error::IneligibleSource);
             }
             let _workspace = verify_work_directory()?;
@@ -532,7 +532,12 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
             if expected.is_some_and(|expected| expected != digest) {
                 return Err(Error::ContentChanged);
             }
-            send(&Response::Analyzed(analyze_snapshot(digest, item.mtime)?))?;
+            let analysis = if item.format == MediaFormat::Video {
+                analyze_video_snapshot(digest, item.mtime)?
+            } else {
+                analyze_snapshot(digest, item.mtime)?
+            };
+            send(&Response::Analyzed(analysis))?;
         }
         Request::Compare(source, item) => {
             let _workspace = verify_work_directory()?;
@@ -543,7 +548,7 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
                 let mut digest = Sha256::new();
                 let mut buffer = [0; 64 * 1024];
                 let mut remaining = u64::try_from(item.bytes).map_err(|_| Error::Unavailable)?;
-                if remaining > MAX_ENCODED_BYTES {
+                if remaining > item.format.byte_limit() {
                     return Err(Error::IneligibleSource);
                 }
                 while remaining != 0 {
@@ -626,6 +631,38 @@ fn observe(relative: Vec<u8>, format: MediaFormat, guard: &Guard) -> Result<Obse
     })
 }
 
+/// Videos are analyzed from a hard link with the extension Windows needs to
+/// pick its MP4/QuickTime reader. The link is removed before replying, so
+/// the snapshot keeps a single link for later comparisons.
+fn analyze_video_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
+    let mut head = [0_u8; 12];
+    File::open(SNAPSHOT)?.read_exact(&mut head)?;
+    let Some(extension) = momentia_image_poc::video_extension(&head) else {
+        return Ok(skipped(digest, source_mtime, MediaIssue::UnsupportedFormat));
+    };
+    let link = std::env::current_dir()?.join(format!("video.{extension}"));
+    fs::hard_link(SNAPSHOT, &link)?;
+    let budget = WorkerBudget::default();
+    let outcome = momentia_image_poc::analyze_video(&link, digest, &budget);
+    fs::remove_file(&link)?;
+    match outcome {
+        Ok(analysis) => finish_analysis(analysis, digest, source_mtime),
+        Err(reason) => Ok(skipped(digest, source_mtime, skip_reason(reason))),
+    }
+}
+
+fn skipped(digest: [u8; 32], source_mtime: i64, issue: MediaIssue) -> Analysis {
+    Analysis {
+        digest,
+        capture: None,
+        capture_details: CaptureMetadata::from_mtime(source_mtime),
+        format: None,
+        issue: Some(issue),
+        features: None,
+        thumbnail_bytes: 0,
+    }
+}
+
 fn analyze_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
     let budget = WorkerBudget::default();
     let analysis = match momentia_image_poc::analyze(Path::new(SNAPSHOT), &budget) {
@@ -642,6 +679,14 @@ fn analyze_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
             });
         }
     };
+    finish_analysis(analysis, digest, source_mtime)
+}
+
+fn finish_analysis(
+    analysis: momentia_image_poc::Analysis<'_>,
+    digest: [u8; 32],
+    source_mtime: i64,
+) -> Result<Analysis> {
     if analysis.sha256 != digest {
         return Err(Error::Corrupt);
     }
@@ -659,6 +704,8 @@ fn analyze_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
     let format = Some(match analysis.format {
         Format::Jpeg => MediaFormat::Jpeg,
         Format::Png => MediaFormat::Png,
+        Format::Heic => MediaFormat::Heic,
+        Format::Video => MediaFormat::Video,
     });
     let thumbnail_bytes = analysis.thumbnail_png().len() as u64;
     let selection = match Features::from_analysis(&analysis, false) {
@@ -761,6 +808,7 @@ fn skip_reason(reason: Skip) -> MediaIssue {
         Skip::DecoderPanic => MediaIssue::DecoderPanic,
         Skip::ThumbnailFailed => MediaIssue::ThumbnailFailed,
         Skip::InventoryFailed => MediaIssue::InventoryFailed,
+        Skip::CodecUnavailable => MediaIssue::CodecUnavailable,
     }
 }
 

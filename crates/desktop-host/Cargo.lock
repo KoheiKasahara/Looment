@@ -329,6 +329,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "momentia-frames"
+version = "0.1.0"
+
+[[package]]
 name = "momentia-image-poc"
 version = "0.1.0"
 dependencies = [
@@ -338,6 +342,7 @@ dependencies = [
  "kamadak-exif",
  "moxcms",
  "sha2",
+ "windows-sys",
 ]
 
 [[package]]
@@ -356,6 +361,7 @@ name = "momentia-renderer"
 version = "0.1.0"
 dependencies = [
  "image",
+ "momentia-frames",
  "momentia-image-poc",
  "momentia-windows-privacy",
  "serde",

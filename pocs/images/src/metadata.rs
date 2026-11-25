@@ -59,7 +59,8 @@ pub(crate) fn read(
     let mut capture = modified.map_or(CaptureTime::Unknown, CaptureTime::FileModified);
     if let Some(raw) = raw {
         if let Some(field) = raw.get_field(Tag::ColorSpace, In::PRIMARY) {
-            if field.value.get_uint(0) != Some(1) && !header.jpeg_icc {
+            // HEIF describes its colour in the container (checked when decoding).
+            if field.value.get_uint(0) != Some(1) && !header.jpeg_icc && header.heif.is_none() {
                 return Err(Skip::UnsupportedColor);
             }
             color = Color::TaggedSrgb;
@@ -73,6 +74,10 @@ pub(crate) fn read(
     }
     if header.jpeg_icc {
         color = Color::TaggedSrgb;
+    }
+    // HEIF's own `irot`/`imir` boxes decide the display orientation.
+    if let Some(info) = &header.heif {
+        orientation = info.orientation();
     }
     Ok(Metadata {
         orientation,

@@ -169,7 +169,17 @@ impl MediaFormat {
     }
 
     pub fn supports_analysis(self) -> bool {
-        matches!(self, Self::Jpeg | Self::Png)
+        matches!(self, Self::Jpeg | Self::Png | Self::Heic | Self::Video)
+    }
+
+    /// Largest file of this format that is copied and analyzed.
+    #[cfg(feature = "runtime")]
+    pub fn byte_limit(self) -> u64 {
+        if self == Self::Video {
+            momentia_image_poc::MAX_VIDEO_BYTES
+        } else {
+            momentia_image_poc::MAX_ENCODED_BYTES
+        }
     }
 
     #[cfg(feature = "runtime")]
@@ -212,6 +222,8 @@ pub enum MediaIssue {
     DecoderPanic,
     ThumbnailFailed,
     InventoryFailed,
+    /// Windows has no decoder for this file (HEIC needs Store extensions).
+    CodecUnavailable,
 }
 
 impl MediaIssue {
@@ -232,6 +244,7 @@ impl MediaIssue {
             Self::DecoderPanic => "decoder_panic",
             Self::ThumbnailFailed => "thumbnail_failed",
             Self::InventoryFailed => "inventory_failed",
+            Self::CodecUnavailable => "codec_unavailable",
         }
     }
 
@@ -253,6 +266,7 @@ impl MediaIssue {
             Self::DecoderPanic,
             Self::ThumbnailFailed,
             Self::InventoryFailed,
+            Self::CodecUnavailable,
         ]
         .into_iter()
         .find(|issue| issue.code() == code)

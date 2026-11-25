@@ -122,7 +122,11 @@ internal static class Labels
         "encoder_unavailable" or "encoder_unconfigured" or "encoder_unverified" =>
             "動画作成ツール（FFmpeg）が未設定です。「フォルダー指定」から指定してください。",
         "export_storage_error" => "保存先の空き容量と書き込み権限を確認してください。",
-        "unsupported_format" => "現在は JPEG・PNG の写真のみ対応しています。",
+        "unsupported_format" => "この形式には対応していません（対応：JPEG・PNG・HEIC の写真と、MP4・MOV の動画）。",
+        "codec_unavailable" =>
+            "この写真（HEIC）を開くには、Microsoft Store の「HEIF 画像拡張機能」と「HEVC ビデオ拡張機能」を Windows に入れてから、もう一度「写真を読み込む」を押してください。",
+        "catalog_scope_limit" => "写真と動画の合計が多すぎます（上限 20,000 件）。使わないフォルダーを外すか、フォルダーを分けてください。",
+        "preview_unavailable" => "この写真はプレビューできませんでした。フォルダーが接続されているか確認してください。",
         "thumbnail_invalid" => "サムネイル画像を表示できませんでした。",
         "request_too_large" => "一度の変更が多すぎます。少しずつ分けて操作してください。",
         "host_job_failed" => "処理中にエラーが起きました。「接続をやり直す」後に再試行してください。",
@@ -155,6 +159,11 @@ internal static class Labels
         "export_music_changed" => "選んだ音楽ファイルが変更されています。もう一度選び直してください。",
         "export_music_path_unsafe" => "この音楽ファイルは使えません。PC本体に保存された通常のファイルを選んでください。",
         "export_music_unsupported" => "この音楽ファイルは使えません。128MB以下の MP3・M4A・FLAC・WAV を選んでください。",
+        "export_music_track_limit" => "BGM に使える曲は5曲までです。",
+        "export_music_missing" => "BGM の設定がありますが、1曲目が選ばれていません。音楽ファイルを選び直してください。",
+        "encoder_extended_required" =>
+            "「ゆっくりズーム」や動画素材を使うには、拡張版の動画作成ツール（FFmpeg）が必要です。「動画を作る」画面でフォルダーを指定し直すか、ズームをオフにしてください。",
+        "export_video_failed" => "動画素材を読み込めませんでした。動画ファイルが壊れていないか、対応形式（MP4・MOV）か確認してください。",
         _ => $"操作を完了できませんでした（エラーコード: {code}）。"
     };
 
@@ -166,6 +175,20 @@ internal static class Labels
         "FadeBlack" => "黒フェード",
         "SlideLeft" => "スライド",
         _ => "なし（パッと切替）"
+    };
+
+    internal static string PhotoFit(string value) => value switch
+    {
+        "BlurredBackground" => "ぼかした背景",
+        "Fill" => "画面いっぱい",
+        _ => "黒い帯"
+    };
+
+    internal static string Output(string value) => value switch
+    {
+        "Portrait1080p" => "縦長",
+        "Square1080p" => "正方形",
+        _ => "横長"
     };
 
     internal static string SlideTheme(string value) => value switch

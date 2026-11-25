@@ -5,7 +5,7 @@ use crate::storage;
 use crate::synthetic::{SyntheticFile, SyntheticWorkspace, validate_files};
 use crate::windows::{self, Identity, Root, path_bytes};
 use crate::worker::{self, Analysis, MediaWorker, Observation, Request, Response, SourceRef};
-use momentia_image_poc::{HASH_VERSION, MAX_ENCODED_BYTES, NORMALIZATION_VERSION};
+use momentia_image_poc::{HASH_VERSION, NORMALIZATION_VERSION};
 use momentia_selection_poc::FEATURE_VERSION;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use std::fs::File;
@@ -13,7 +13,13 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::Duration;
 
 const APPLICATION_ID: i64 = 1_297_040_201;
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
+/// Formats the media worker analyzes (SQL list).
+const ANALYZED_FORMATS: &str = "'jpeg','png','heic','video'";
+/// Personal folders the user can register at once.
+pub const MAX_PERSONAL_SOURCES: usize = 8;
+/// Photos and videos one personal folder may contribute to analysis.
+pub const MAX_PERSONAL_ITEMS: u32 = 10_000;
 const PAGE: u32 = 500;
 const BATCH: usize = 256;
 const MAX_QUEUED: i64 = 32;
@@ -30,7 +36,7 @@ pub struct Catalog {
     _writer: File,
     synthetic_only: bool,
     synthetic: Option<(SourceId, Vec<SyntheticFile>)>,
-    metadata: Option<(SourceId, Identity, MetadataScope)>,
+    metadata: Vec<(SourceId, Identity, MetadataScope)>,
     approved_analysis_job: Option<JobId>,
 }
 
@@ -164,7 +170,7 @@ impl Catalog {
             _writer: writer,
             synthetic_only: false,
             synthetic: None,
-            metadata: None,
+            metadata: Vec::new(),
             approved_analysis_job: None,
         };
         catalog.recover()?;
@@ -275,7 +281,7 @@ impl Catalog {
         transaction.commit()?;
         if metadata_only {
             let scope = proof.map_or_else(MetadataScope::personal, |proof| proof.scope.clone());
-            self.metadata = Some((id.clone(), identity, scope));
+            self.metadata.push((id.clone(), identity, scope));
         }
         Ok(id)
     }
@@ -286,38 +292,119 @@ impl Catalog {
         path: &Path,
         proof: Option<&GeneratedLocalProof>,
     ) -> Result<SourceId> {
-        if !self.synthetic_only || self.metadata.is_some() {
+        let personal = self
+            .metadata
+            .iter()
+            .all(|(_, _, scope)| scope.is_personal());
+        if !self.synthetic_only
+            || (proof.is_some() && !self.metadata.is_empty())
+            || (proof.is_none() && (!personal || self.metadata.len() >= MAX_PERSONAL_SOURCES))
+        {
             return Err(CatalogError::IneligibleSource);
+        }
+        if proof.is_none()
+            && let Some(id) = self.reattach_personal(worker, path)?
+        {
+            return Ok(id);
         }
         self.register_native(worker, path, true, proof)
     }
 
-    pub(crate) fn restore_personal_source(&mut self) -> Result<Option<SourceId>> {
-        if !self.synthetic_only || self.metadata.is_some() {
-            return Err(CatalogError::IneligibleSource);
-        }
-        let row = self.db.query_row(
-            "SELECT s.id,s.identity FROM sources s JOIN metadata_only_sources m ON m.source_id=s.id
-             WHERE s.kind=0 AND s.only_file IS NULL",
-            [],
-            |row| Ok((SourceId(row.get(0)?), row.get::<_, Vec<u8>>(1)?)),
-        ).optional()?;
-        let Some((source, identity)) = row else {
+    /// A folder the user removed earlier and now adds again keeps its ID, so
+    /// its photos keep their analysis and project history.
+    fn reattach_personal(&mut self, worker: &MediaWorker, path: &Path) -> Result<Option<SourceId>> {
+        self.verify_native_scope(path, true)?;
+        let (identity, _) = self.identify(worker, &path_bytes(path))?;
+        let detached = self
+            .db
+            .query_row(
+                "SELECT s.id FROM sources s JOIN detached_sources d ON d.source_id=s.id
+                 JOIN metadata_only_sources m ON m.source_id=s.id
+                 WHERE s.identity=?1 AND s.kind=0 AND s.only_file IS NULL",
+                [&identity[..]],
+                |row| row.get::<_, String>(0).map(SourceId),
+            )
+            .optional()?;
+        let Some(id) = detached else {
             return Ok(None);
         };
-        self.metadata = Some((
-            source.clone(),
-            identity.try_into().map_err(|_| CatalogError::Corrupt)?,
-            MetadataScope::personal(),
-        ));
-        Ok(Some(source))
+        self.metadata
+            .push((id.clone(), identity, MetadataScope::personal()));
+        if let Err(error) = self.rebind_source(worker, &id, path) {
+            self.metadata.retain(|(known, _, _)| *known != id);
+            return Err(error);
+        }
+        self.db
+            .execute("DELETE FROM detached_sources WHERE source_id=?1", [&id.0])?;
+        Ok(Some(id))
+    }
+
+    /// Stop reading a personal folder. Nothing in the folder is touched and
+    /// the catalog keeps its rows; adding the folder again reattaches it.
+    pub(crate) fn detach_personal_source(&mut self, id: &SourceId) -> Result<()> {
+        if !self.synthetic_only
+            || !self
+                .metadata
+                .iter()
+                .any(|(known, _, scope)| known == id && scope.is_personal())
+        {
+            return Err(CatalogError::IneligibleSource);
+        }
+        let busy: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM jobs WHERE source_id=?1 AND state IN (0,1))",
+            [&id.0],
+            |row| row.get(0),
+        )?;
+        if busy {
+            return Err(CatalogError::Busy);
+        }
+        let transaction = self.db.transaction()?;
+        transaction.execute(
+            "INSERT OR IGNORE INTO detached_sources(source_id) VALUES (?1)",
+            [&id.0],
+        )?;
+        transaction.execute("UPDATE sources SET available=0 WHERE id=?1", [&id.0])?;
+        transaction.commit()?;
+        self.metadata.retain(|(known, _, _)| known != id);
+        Ok(())
+    }
+
+    pub(crate) fn restore_personal_sources(&mut self) -> Result<Vec<SourceId>> {
+        if !self.synthetic_only || !self.metadata.is_empty() {
+            return Err(CatalogError::IneligibleSource);
+        }
+        let mut query = self.db.prepare(
+            "SELECT s.id,s.identity FROM sources s JOIN metadata_only_sources m ON m.source_id=s.id
+             WHERE s.kind=0 AND s.only_file IS NULL
+                AND NOT EXISTS(SELECT 1 FROM detached_sources d WHERE d.source_id=s.id)
+             ORDER BY s.rowid LIMIT ?1",
+        )?;
+        let rows = query
+            .query_map([MAX_PERSONAL_SOURCES as i64 + 1], |row| {
+                Ok((SourceId(row.get(0)?), row.get::<_, Vec<u8>>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(query);
+        if rows.len() > MAX_PERSONAL_SOURCES {
+            return Err(CatalogError::Corrupt);
+        }
+        let mut sources = Vec::with_capacity(rows.len());
+        for (source, identity) in rows {
+            self.metadata.push((
+                source.clone(),
+                identity.try_into().map_err(|_| CatalogError::Corrupt)?,
+                MetadataScope::personal(),
+            ));
+            sources.push(source);
+        }
+        Ok(sources)
     }
 
     pub(crate) fn restore_metadata_scope(
         &mut self,
         proof: &GeneratedLocalProof,
     ) -> Result<Option<SourceId>> {
-        if !self.synthetic_only || self.metadata.is_some() {
+        if !self.synthetic_only || !self.metadata.is_empty() {
             return Err(CatalogError::IneligibleSource);
         }
         let id = self
@@ -330,7 +417,8 @@ impl Catalog {
             )
             .optional()?;
         if let Some(id) = &id {
-            self.metadata = Some((id.clone(), proof.root, proof.scope.clone()));
+            self.metadata
+                .push((id.clone(), proof.root, proof.scope.clone()));
         }
         Ok(id)
     }
@@ -558,8 +646,8 @@ impl Catalog {
                 let (permits, metadata) = if metadata_only {
                     let scope = self
                         .metadata
-                        .as_ref()
-                        .filter(|(approved, root, _)| approved == id && identity.as_slice() == root)
+                        .iter()
+                        .find(|(approved, root, _)| approved == id && identity.as_slice() == root)
                         .map(|(_, _, scope)| scope.clone())
                         .ok_or(CatalogError::IneligibleSource)?;
                     (None, Some(scope))
@@ -584,14 +672,14 @@ impl Catalog {
     }
 
     pub fn sources_page(&self, after: Option<&SourceId>, limit: u32) -> Result<Vec<SourceRow>> {
-        let mut query = self.db.prepare_cached(
+        let mut query = self.db.prepare_cached(&format!(
             "SELECT s.id,s.kind,s.available,
              (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0),
              (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.pending=1),
-             (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.format NOT IN ('jpeg','png')),
-             (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.format IN ('jpeg','png') AND l.issue IS NOT NULL)
-             FROM sources s WHERE s.id>?1 ORDER BY s.id LIMIT ?2",
-        )?;
+             (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.format NOT IN ({ANALYZED_FORMATS})),
+             (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.format IN ({ANALYZED_FORMATS}) AND l.issue IS NOT NULL)
+             FROM sources s WHERE s.id>?1 ORDER BY s.id LIMIT ?2"
+        ))?;
         let records = query.query_map(
             params![after.map_or("", |id| &id.0), limit.min(PAGE)],
             |r| {
@@ -681,19 +769,26 @@ impl Catalog {
             // Revisions of vanished files remain in history and do not consume
             // this limit. Current files count even if already analyzed.
             let present: u32 = self.db.query_row(
-                "SELECT count(*) FROM (SELECT 1 FROM locations
-                    WHERE source_id=?1 AND missing=0 AND format IN ('jpeg','png') LIMIT 513)",
-                [&source.0],
+                &format!(
+                    "SELECT count(*) FROM (SELECT 1 FROM locations
+                    WHERE source_id=?1 AND missing=0 AND format IN ({ANALYZED_FORMATS}) LIMIT ?2)"
+                ),
+                params![source.0, MAX_PERSONAL_ITEMS + 1],
                 |row| row.get(0),
             )?;
-            if present > 512 {
+            if present > MAX_PERSONAL_ITEMS {
                 return Err(CatalogError::InvalidRequest);
             }
         }
+        let limit = if scope.is_personal() {
+            MAX_PERSONAL_ITEMS
+        } else {
+            512
+        };
         let mut query = self.db.prepare(
-            "SELECT identity,byte_size FROM locations WHERE source_id=?1 AND missing=0 AND pending=1 LIMIT 513",
+            "SELECT identity,byte_size FROM locations WHERE source_id=?1 AND missing=0 AND pending=1 LIMIT ?2",
         )?;
-        let mut rows = query.query([&source.0])?;
+        let mut rows = query.query(params![source.0, limit + 1])?;
         let mut count = 0;
         while let Some(row) = rows.next()? {
             let identity: Vec<u8> = row.get(0)?;
@@ -709,7 +804,7 @@ impl Catalog {
             }
             count += 1;
         }
-        if !(1..=512).contains(&count) {
+        if !(1..=limit).contains(&count) {
             return Err(CatalogError::InvalidRequest);
         }
         Ok(LocalAnalysisApproval {
@@ -972,7 +1067,7 @@ impl Catalog {
             let Some(item) = self.next_pending(id)? else {
                 break;
             };
-            if item.observation.bytes as u64 > MAX_ENCODED_BYTES {
+            if item.observation.bytes as u64 > item.observation.format.byte_limit() {
                 let transaction = self.db.transaction()?;
                 transaction.execute(
                     "UPDATE locations SET pending=0,verified=0,issue=?2 WHERE id=?1",
@@ -1453,7 +1548,7 @@ impl Catalog {
              WHERE l.source_id=?1 AND l.media_id IS NOT NULL AND m.current_revision IS NOT NULL
                 AND (?3 OR l.missing=0) ORDER BY l.media_id LIMIT ?2",
         )?;
-        let rows = query.query_map(params![source.0, limit.min(513), include_missing], |row| {
+        let rows = query.query_map(params![source.0, limit.min(MAX_PERSONAL_ITEMS + 1), include_missing], |row| {
             Ok((MediaId(row.get(0)?), RevisionId(row.get(1)?)))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1557,6 +1652,39 @@ impl Catalog {
         })
     }
 
+    /// The format a revision was analyzed as (photos and videos differ in
+    /// how they are rendered).
+    pub fn revision_format(&self, revision: RevisionId) -> Result<Option<MediaFormat>> {
+        let code = self
+            .db
+            .query_row(
+                "SELECT decoded_format FROM revisions WHERE id=?1",
+                [revision.0],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        code.map(|code| MediaFormat::from_code(&code)).transpose()
+    }
+
+    /// The last folder name of a source, as shown when it was registered.
+    /// The rest of the path is never returned to the UI.
+    pub fn source_display_name(&self, id: &SourceId) -> Result<Option<String>> {
+        let root = self
+            .db
+            .query_row("SELECT root FROM sources WHERE id=?1", [&id.0], |row| {
+                row.get::<_, Vec<u8>>(0)
+            })
+            .optional()?;
+        let Some(root) = root else {
+            return Ok(None);
+        };
+        Ok(windows::stored_path(&root)?
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned))
+    }
+
     pub fn protected_roots_page(
         &self,
         after: Option<&SourceId>,
@@ -1621,7 +1749,7 @@ impl Catalog {
         let previous = self.backup()?;
         storage::copy_db(&source, &mut self.db)?;
         migrate_catalog(&mut self.db)?;
-        self.metadata = None;
+        self.metadata.clear();
         self.approved_analysis_job = None;
         self.recover()?;
         Ok(previous)
@@ -1644,13 +1772,35 @@ fn schema(db: &Connection) -> Result<(i64, i64)> {
 
 fn migrate_catalog(db: &mut Connection) -> Result<()> {
     let (app_id, version) = schema(db)?;
-    if app_id == APPLICATION_ID && version < VERSION {
+    if app_id == APPLICATION_ID && version < 3 {
         let tx = db.transaction()?;
         if version == 1 {
             tx.execute_batch(include_str!("catalog_v2.sql"))?;
         }
         tx.execute_batch(include_str!("catalog_v3.sql"))?;
         tx.commit()?;
+    }
+    let (app_id, version) = schema(db)?;
+    if app_id == APPLICATION_ID && version < 4 {
+        // Rebuilding referenced tables needs foreign keys off; it is only a
+        // no-op inside a transaction, so switch it around the transaction.
+        db.execute_batch("PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;")?;
+        let migrated = (|| -> Result<()> {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("catalog_v4.sql"))?;
+            let broken: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+                [],
+                |row| row.get(0),
+            )?;
+            if broken {
+                return Err(CatalogError::Corrupt);
+            }
+            tx.commit()?;
+            Ok(())
+        })();
+        db.execute_batch("PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON;")?;
+        migrated?;
     }
     Ok(())
 }

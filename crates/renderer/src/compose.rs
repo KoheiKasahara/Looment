@@ -360,7 +360,7 @@ fn link_frame(attempt: &Directory, source: &Path, frame_index: u32) -> Result<()
     Ok(())
 }
 
-fn read_ppm_rgb(path: &Path, (width, height): (u32, u32)) -> Result<Vec<u8>, Error> {
+pub(crate) fn read_ppm_rgb(path: &Path, (width, height): (u32, u32)) -> Result<Vec<u8>, Error> {
     let header = format!("P6\n{width} {height}\n255\n");
     let data = fs::read(path)?;
     let expected_pixels = width as usize * height as usize * 3;
