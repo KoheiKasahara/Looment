@@ -229,11 +229,11 @@ dependencies = [
 
 [[package]]
 name = "looment-frames"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
-name = "looment-image-poc"
-version = "0.1.0"
+name = "looment-images"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "image",
@@ -246,11 +246,11 @@ dependencies = [
 
 [[package]]
 name = "looment-renderer"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "image",
  "looment-frames",
- "looment-image-poc",
+ "looment-images",
  "looment-windows-privacy",
  "serde",
  "serde_json",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "looment-windows-privacy"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "windows-sys",
 ]

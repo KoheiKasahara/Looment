@@ -9,7 +9,7 @@ use image::{
     ColorType, ExtendedColorType, ImageDecoder, ImageEncoder, Limits,
     codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder},
 };
-use looment_image_poc::{WorkerBudget, decode_verified};
+use looment_images::{WorkerBudget, decode_verified};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

@@ -25,7 +25,7 @@ def exif(date):
 
 
 def jpg(date):
-    fixture = Path(__file__).parents[3] / "pocs/images/tests/fixtures/progressive-420.jpg"
+    fixture = Path(__file__).parents[3] / "crates/images/tests/fixtures/progressive-420.jpg"
     data = fixture.read_bytes()
     app1 = b"Exif\0\0" + exif(date)
     assert data.startswith(b"\xff\xd8")

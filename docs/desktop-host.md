@@ -20,7 +20,7 @@ WPF は隣接する `looment-desktop-host.exe` を引数なしで起動する。
 
 明示設定されたP0-BのFFmpeg/ffprobeとDLL一式を使用し、開始時にファイルのハッシュを照合する。書き出しの計画・出力先はジョブ作成時に保存する。最大120枚の確定計画から、素材ごとの版・バイト長・SHA-256・衝突区分をレンダラーに渡す。登録済み保存元とアプリ領域を出力先の除外に含める。書き出しはH.264 1080p/30fps、1枚あたり1秒のMP4。既存ファイルへの上書きを拒否する。
 
-`export_start` に `music_path` を付けると BGM 付きで書き出す。ホストはパスを確認し、設定済みのエンコーダが登録済みの BGM 一式であることを確かめてから、その場で音楽ファイルのバイト長・SHA-256・形式を計画に固定する。パスは計画に入れず `desktop_job_music` に保存し、リトライでは同じパスと固定値を使う。変更されたファイルは `export_music_changed`、見つからないファイルは `export_music_unavailable`（ジョブは `blocked`）、読めない形式は `export_music_unsupported` になる。P0-B のエンコーダで BGM を指定すると `encoder_soundtrack_required` を返す。`encoder_get` の `soundtrack` は BGM 一式かどうかを示す。音楽の扱いは [レンダラー](renderer.md) を参照。再起動時の進行中ジョブは中断として扱い、明示的なリトライで元の固定計画と出力先を使う。既に公開したMP4はレンダラーの保存済み受領記録と実体の照合で回復する。[レンダラー](renderer.md)・[P0-B](poc-encoder.md)
+`export_start` に `music_path` を付けると BGM 付きで書き出す。ホストはパスを確認し、設定済みのエンコーダが登録済みの BGM 一式であることを確かめてから、その場で音楽ファイルのバイト長・SHA-256・形式を計画に固定する。パスは計画に入れず `desktop_job_music` に保存し、リトライでは同じパスと固定値を使う。変更されたファイルは `export_music_changed`、見つからないファイルは `export_music_unavailable`（ジョブは `blocked`）、読めない形式は `export_music_unsupported` になる。P0-B のエンコーダで BGM を指定すると `encoder_soundtrack_required` を返す。`encoder_get` の `soundtrack` は BGM 一式かどうかを示す。音楽の扱いは [レンダラー](renderer.md) を参照。再起動時の進行中ジョブは中断として扱い、明示的なリトライで元の固定計画と出力先を使う。既に公開したMP4はレンダラーの保存済み受領記録と実体の照合で回復する。[レンダラー](renderer.md)・[P0-B](archive/poc-encoder.md)
 
 保存済みのジョブは起動後も `jobs_page` で確認できる。既存データは保存済みの走査元ID、または書き出しの凍結計画のプロジェクトIDで照合する。新しいジョブでは同じ書き込みトランザクションで所有プロジェクトを記録する。別スコープのジョブは履歴、個別取得、キャンセル、再試行の対象外。受領記録と出力は従来どおり、同じ凍結計画との整合性を確認する。
 

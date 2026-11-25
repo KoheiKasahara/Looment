@@ -36,7 +36,7 @@ Replace-Once $hostFile '            return new HostProcess(start(settings) ?? th
                 child = start(settings) ?? throw new HostFault("host_unavailable");
             return new HostProcess(child);
 '@
-$privacy = 'pocs/native-preview/ProcessPrivacy.cs'
+$privacy = 'desktop/windows/ProcessPrivacy.cs'
 $validation = '    internal static bool ValidateDumpDestination(string executableName, bool testRejectRemoteDestination = false)'
 Replace-Once $privacy "$validation`n    {" @'
     internal static bool ValidateDumpDestination(string executableName, bool testRejectRemoteDestination = false)

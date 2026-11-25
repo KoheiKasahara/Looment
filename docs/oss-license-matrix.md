@@ -2,7 +2,7 @@
 
 確認日: **2026-11-23（日本時間）** / 状態: **構成設計のための範囲限定調査。配布物の適合確認は未完了**
 
-採用方針は [architecture-decision.md](architecture-decision.md)、実装・配布ゲートは [mvp-plan.md](mvp-plan.md)、実コードの調査は [research-report.md](research-report.md) を参照する。今回は資料のみを追加し、第三者コードやバイナリをLoomentへ取り込んでいない。
+採用方針は [architecture-decision.md](architecture-decision.md)、実装・配布ゲートは [mvp-plan.md](archive/mvp-plan.md)、実コードの調査は [research-report.md](archive/research-report.md) を参照する。今回は資料のみを追加し、第三者コードやバイナリをLoomentへ取り込んでいない。
 
 ## 1. 判断の前提と確認範囲
 
@@ -139,4 +139,4 @@ MIT等の小さな処理を移植する場合も、元repo、固定SHA、元path
 | HEIC | 第2段階候補 | 必要形式割合、decoder/bindingの版、LGPLとcodec条件、更新体制を確認 |
 | 無ライセンス2件 | コード流用不可 | 権利者が対象コードへ明示した許諾を確認して再評価 |
 
-これらは調査文書のマージを妨げる未解決問題ではなく、**本体実装の前提検証と第三者へのバイナリ配布を進めるためのゲート**である。詳細な優先順位は [open-questions.md](open-questions.md) と [mvp-plan.md](mvp-plan.md) に従う。
+これらは調査文書のマージを妨げる未解決問題ではなく、**本体実装の前提検証と第三者へのバイナリ配布を進めるためのゲート**である。詳細な優先順位は [open-questions.md](archive/open-questions.md) と [mvp-plan.md](archive/mvp-plan.md) に従う。

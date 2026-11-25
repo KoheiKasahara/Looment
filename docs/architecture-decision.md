@@ -2,11 +2,11 @@
 
 2026-11-23（日本時間）時点の状態は **合成素材の Windows 開発デモに WPF を採用。私的素材の利用と家族配布は受入待ち**。
 
-現行の Windows x64 デモは WPF、Rust ホスト・メディアワーカー、SQLite、別途用意した検証済み FFmpeg で動く。WebView2 の PoC では外部 HTTPS リクエストと送信イベントを観測した。WPF の合成 PoC、統合デモの操作、実ファイル6件のビルド・監査を実施した結果を参照できる。[WebView2 PoC](poc-webview.md)・[ネイティブ WPF PoC](poc-native-preview.md)・[Windows デスクトップ](desktop.md)・[実ファイル監査](release-audit.md)
+現行の Windows x64 デモは WPF、Rust ホスト・メディアワーカー、SQLite、別途用意した検証済み FFmpeg で動く。WebView2 の PoC では外部 HTTPS リクエストと送信イベントを観測した。WPF の合成 PoC、統合デモの操作、実ファイル6件のビルド・監査を実施した結果を参照できる。[WebView2 PoC](archive/poc-webview.md)・[ネイティブ WPF PoC](archive/poc-native-preview.md)・[Windows デスクトップ](desktop.md)・[実ファイル監査](release-audit.md)
 
-私的素材は Issue #1 の受入を待つ。最終 Windows ビルドで、接続を遮断した操作と、オンラインでの通常時・クラッシュ時の TCP／UDP 連続観測を隔離ゲストで確認する。子プロセスと WER による転送・遅延キューも対象。現在の非昇格 Windows 11 Home では、利用できる隔離 Windows ゲストを確認できず、Pktmon の状態照会と限定したプロセス開始イベントの購読もアクセス拒否になった。[Issue #1](https://github.com/KoheiKasahara/Looment/issues/1)・[隔離側の試験範囲](poc-native-preview.md#独立端末での受入)
+私的素材は Issue #1 の受入を待つ。最終 Windows ビルドで、接続を遮断した操作と、オンラインでの通常時・クラッシュ時の TCP／UDP 連続観測を隔離ゲストで確認する。子プロセスと WER による転送・遅延キューも対象。現在の非昇格 Windows 11 Home では、利用できる隔離 Windows ゲストを確認できず、Pktmon の状態照会と限定したプロセス開始イベントの購読もアクセス拒否になった。[Issue #1](https://github.com/KoheiKasahara/Looment/issues/1)・[隔離側の試験範囲](archive/poc-native-preview.md#独立端末での受入)
 
-既存の [アーキテクチャ仮案](architecture-draft.md) を残し、本書を今回の意思決定記録とする。要件は [product-requirements.md](product-requirements.md)、調査証拠は [research-report.md](research-report.md)、配布条件は [oss-license-matrix.md](oss-license-matrix.md) を参照。
+既存の [アーキテクチャ仮案](archive/architecture-draft.md) を残し、本書を今回の意思決定記録とする。要件は [product-requirements.md](archive/product-requirements.md)、調査証拠は [research-report.md](archive/research-report.md)、配布条件は [oss-license-matrix.md](oss-license-matrix.md) を参照。
 
 以下は初期設計の履歴。Tauri を第一候補とし、PoC の結果で WPF に切り替える条件付きの判断を当時の記述のまま残す。
 
@@ -28,7 +28,7 @@
 | 保存元 | ローカル・外付けHDD・Drive for desktopが公開するパス | Drive API/OAuthなし。ストリーミング取得は明示操作 |
 | 通信 | アプリのHTTP/更新/分析/クラッシュ送信なし | OS・WebView2・Drive側の通信と分けて試験・説明 |
 
-採用候補の調査HEADを依存バージョンとして自動採用しない。最初のPoCで安定版、Rust toolchain、Cargo/npm lock、FFmpegの版・SHA-256・ビルド構成を固定し、[MVP計画](mvp-plan.md) のP0を通過させる。
+採用候補の調査HEADを依存バージョンとして自動採用しない。最初のPoCで安定版、Rust toolchain、Cargo/npm lock、FFmpegの版・SHA-256・ビルド構成を固定し、[MVP計画](archive/mvp-plan.md) のP0を通過させる。
 
 Tauriは少なくとも**2.11.6以降の公開安定版**を選び、当日の全advisoryも再確認する。公式に2.0.0～2.11.5のIPC channelアクセス制御問題と、2.11.0以前のWindows/Android origin判定問題が公表されている。下限を満たすことだけで安全性が保証されるわけではない。[channel advisory](https://github.com/tauri-apps/tauri/security/advisories/GHSA-w28w-mhc8-qvjv)、[origin advisory](https://github.com/tauri-apps/tauri/security/advisories/GHSA-7gmj-67g7-phm9)。
 
@@ -144,7 +144,7 @@ Windows Cloud Files APIのplaceholderフラグがGoogle Driveでも必ず使え�
 | Remotion + browser | Reactで演出可能。ただしChromium/Node、独自ライセンス、実行経路による通信を追加監査 | MVP不採用 |
 | Windows Media Foundation直接 | Windowsとの親和性。COM/encoder/タイムスタンプ処理を独自実装 | FFmpegの代替調査経路 |
 
-画像1枚を30fpsで30フレーム保持し、N枚なら30Nフレーム・N秒。MVPはクロスフェードなし、音声なし。BGM は任意で、利用者が選んだローカルの音楽を別の検証済み FFmpeg 一式で 48kHz ステレオの PCM にし、`aac_mf` で AAC にする（[BGM 用の構成](poc-encoder.md#bgm-用の構成)）。縦横混在はfit＋余白を既定とし、顔や主題の自動クロップを行わない。16:9と9:16を選べる。画像の向きはstaging前に確定させる。
+画像1枚を30fpsで30フレーム保持し、N枚なら30Nフレーム・N秒。MVPはクロスフェードなし、音声なし。BGM は任意で、利用者が選んだローカルの音楽を別の検証済み FFmpeg 一式で 48kHz ステレオの PCM にし、`aac_mf` で AAC にする（[BGM 用の構成](archive/poc-encoder.md#bgm-用の構成)）。縦横混在はfit＋余白を既定とし、顔や主題の自動クロップを行わない。16:9と9:16を選べる。画像の向きはstaging前に確定させる。
 
 ### バイナリとコーデック
 
@@ -188,4 +188,4 @@ Windows Cloud Files APIのplaceholderフラグがGoogle Driveでも必ず使え�
 | thumbnail 40KiB×50,000 | 約1.91GiB。上限管理と遅延生成が必要 |
 | RAM検証目標 | 12MP主体の標準fixtureでUI/WebView2/worker合計のpeak private bytes 1GiB以下。FFmpeg実行は別に計測 |
 
-初回は時間がかかる前提で、撮影日索引→指定期間の解析→許可範囲内の残りを背景解析、の順で進める。背景対象はローカル/オフライン準備済みの素材に限定し、Driveのオンライン専用・状態不明素材は別の明示操作なしに開かない。ただし日時不明を通知して見落としを防ぐ。再走査は変更なし画像をデコードせず、一覧ページング・キャンセル・再開で操作を止めない。測定方法と合否は [mvp-plan.md](mvp-plan.md) に定義する。
+初回は時間がかかる前提で、撮影日索引→指定期間の解析→許可範囲内の残りを背景解析、の順で進める。背景対象はローカル/オフライン準備済みの素材に限定し、Driveのオンライン専用・状態不明素材は別の明示操作なしに開かない。ただし日時不明を通知して見落としを防ぐ。再走査は変更なし画像をデコードせず、一覧ページング・キャンセル・再開で操作を止めない。測定方法と合否は [mvp-plan.md](archive/mvp-plan.md) に定義する。

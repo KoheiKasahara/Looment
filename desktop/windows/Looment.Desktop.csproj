@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <Version>1.0.0</Version>
     <TargetFramework>net10.0-windows</TargetFramework>
     <RuntimeFrameworkVersion>10.0.15</RuntimeFrameworkVersion>
     <RollForward>LatestPatch</RollForward>
@@ -14,7 +15,6 @@
     <ApplicationIcon>Assets\Looment.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\pocs\native-preview\ProcessPrivacy.cs" Link="ProcessPrivacy.cs" />
     <Compile Remove="tests\**\*.cs" />
     <Resource Include="Assets\Looment.ico" />
     <Resource Include="Assets\Looment.png" />

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use looment_selection_poc as engine;
+use looment_selection as engine;
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

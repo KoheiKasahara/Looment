@@ -266,10 +266,10 @@ dependencies = [
 
 [[package]]
 name = "looment-catalog"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
- "looment-image-poc",
- "looment-selection-poc",
+ "looment-images",
+ "looment-selection",
  "looment-windows-privacy",
  "rusqlite",
  "serde",
@@ -279,8 +279,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "looment-image-poc"
-version = "0.1.0"
+name = "looment-images"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "image",
@@ -292,17 +292,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "looment-selection-poc"
-version = "0.1.0"
+name = "looment-selection"
+version = "1.0.0"
 dependencies = [
  "image",
- "looment-image-poc",
+ "looment-images",
  "sha2",
 ]
 
 [[package]]
 name = "looment-windows-privacy"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "windows-sys",
 ]

@@ -307,16 +307,16 @@ def ffmpeg_inventory(repo, inventory, binaries, archive, nm=None):
     if inventory.label == "candidate":
         inventory.mark(ref, "windows-encoder", "external-prerequisite-observation")
     else:
-        inventory.mark(ref, "pocs/encoder", "external-tested-suite")
-    recipe = checked(repo, "pocs/encoder/build.sh")
-    expected = json.loads(checked(repo, "pocs/encoder/binary-sha256.json").read_text(encoding="utf-8"))
+        inventory.mark(ref, "tools/encoder", "external-tested-suite")
+    recipe = checked(repo, "tools/encoder/build.sh")
+    expected = json.loads(checked(repo, "tools/encoder/binary-sha256.json").read_text(encoding="utf-8"))
     result = {
         "version": FFMPEG_VERSION,
         "source_commit": FFMPEG_COMMIT,
         "upstream": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
         "source_archive_sha256": FFMPEG_ARCHIVE_SHA256,
         "source_archive_verified_locally": False,
-        "build_recipe": "pocs/encoder/build.sh",
+        "build_recipe": "tools/encoder/build.sh",
         "build_recipe_sha256": sha256(recipe),
         "expected_suite": expected,
         "status": "recorded_poc_provenance",

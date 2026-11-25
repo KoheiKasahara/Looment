@@ -5,11 +5,11 @@ use crate::model::{
     MediaFormat, MediaIssue, Result, TrustedCapture,
 };
 use crate::windows::{self, Guard, Identity, Root, WalkItem, blocked, path_bytes, stored_path};
-use looment_image_poc::{
+use looment_images::{
     CaptureTime, ExifSource, Format, HASH_VERSION, NORMALIZATION_VERSION,
     OffsetStatus, Skip, WORKER_BUDGET_BYTES, WorkerBudget,
 };
-use looment_selection_poc::{Capture, FEATURE_VERSION, Features};
+use looment_selection::{Capture, FEATURE_VERSION, Features};
 #[cfg(test)]
 use looment_windows_privacy::DumpEnvironment;
 use looment_windows_privacy::{Image, SYNC_ROOTS, check_local_dumps};
@@ -637,13 +637,13 @@ fn observe(relative: Vec<u8>, format: MediaFormat, guard: &Guard) -> Result<Obse
 fn analyze_video_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
     let mut head = [0_u8; 12];
     File::open(SNAPSHOT)?.read_exact(&mut head)?;
-    let Some(extension) = looment_image_poc::video_extension(&head) else {
+    let Some(extension) = looment_images::video_extension(&head) else {
         return Ok(skipped(digest, source_mtime, MediaIssue::UnsupportedFormat));
     };
     let link = std::env::current_dir()?.join(format!("video.{extension}"));
     fs::hard_link(SNAPSHOT, &link)?;
     let budget = WorkerBudget::default();
-    let outcome = looment_image_poc::analyze_video(&link, digest, &budget);
+    let outcome = looment_images::analyze_video(&link, digest, &budget);
     fs::remove_file(&link)?;
     match outcome {
         Ok(analysis) => finish_analysis(analysis, digest, source_mtime),
@@ -665,7 +665,7 @@ fn skipped(digest: [u8; 32], source_mtime: i64, issue: MediaIssue) -> Analysis {
 
 fn analyze_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
     let budget = WorkerBudget::default();
-    let analysis = match looment_image_poc::analyze(Path::new(SNAPSHOT), &budget) {
+    let analysis = match looment_images::analyze(Path::new(SNAPSHOT), &budget) {
         Ok(analysis) => analysis,
         Err(reason) => {
             return Ok(Analysis {
@@ -683,7 +683,7 @@ fn analyze_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
 }
 
 fn finish_analysis(
-    analysis: looment_image_poc::Analysis<'_>,
+    analysis: looment_images::Analysis<'_>,
     digest: [u8; 32],
     source_mtime: i64,
 ) -> Result<Analysis> {

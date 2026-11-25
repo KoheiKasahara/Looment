@@ -4,7 +4,7 @@
 
 ## 試験手順
 
-Windows GNU Rust 1.100.0 と [P0-B](poc-encoder.md) のSHA-256一致済みFFmpeg・ffprobe・DLLを使う。既存のWindows GNUツールチェーン設定は [レンダラーの試験手順](renderer.md#ビルドと試験) を参照する。
+Windows GNU Rust 1.100.0 と [P0-B](archive/poc-encoder.md) のSHA-256一致済みFFmpeg・ffprobe・DLLを使う。既存のWindows GNUツールチェーン設定は [レンダラーの試験手順](renderer.md#ビルドと試験) を参照する。
 
 ```powershell
 $env:LOOMENT_ENCODER_DIRECTORY = '<検証済みのP0-B一式>'

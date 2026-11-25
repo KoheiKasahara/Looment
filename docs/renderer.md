@@ -1,6 +1,6 @@
 # Windows MP4 レンダラー
 
-[Issue #9](https://github.com/KoheiKasahara/Looment/issues/9) の Rust ライブラリ。対象は JPEG／PNG からの MP4。既定は無音で、利用者が選んだローカルの音楽を BGM として AAC で付けられる。BGM には音声処理を含む [BGM 用の FFmpeg 一式](poc-encoder.md#bgm-用の構成) が必要になる。UI、カタログのアダプター、配布バイナリは別の変更で接続する。
+[Issue #9](https://github.com/KoheiKasahara/Looment/issues/9) の Rust ライブラリ。対象は JPEG／PNG からの MP4。既定は無音で、利用者が選んだローカルの音楽を BGM として AAC で付けられる。BGM には音声処理を含む [BGM 用の FFmpeg 一式](archive/poc-encoder.md#bgm-用の構成) が必要になる。UI、カタログのアダプター、配布バイナリは別の変更で接続する。
 
 ## 呼び出し契約
 
@@ -16,7 +16,7 @@
 2. manifest をローカルの同一ボリュームで原子的に確定する。選択と出力仕様、renderer 正規化版、FFmpeg のビルド名と EXE/DLL 一式の SHA-256 識別子、30fps／30N フレームを記録する。出力先は UTF-16 パスの SHA-256 で固定し、manifest に元のフルパスを書かない。同じジョブ ID に異なる manifest が来れば拒否する。
 3. 入力の各パス要素を固定／リムーバブルのローカルドライブで確認し、Windows のファイルハンドルから境界と属性を確認する。junction・再解析点、オンライン専用属性と hard link を拒否する。原本は読み取り専用。実際にスナップショットへ書く byte stream のサイズと SHA-256 を照合し、そのスナップショットを共通の bounded JPEG／PNG デコーダーで再検証してから画素を読む。別の事前読込の結果を信用しない。
 4. EXIF の向きを適用し、共通の sRGB8 前提で fit＋黒余白へ変換する。縮小は整数ビンの平均、拡大は最近傍。元の EXIF／GPS を転記しない。派生 PNG の SHA-256、元の revision に対応する SHA-256／長さ、正規化版と寸法を slot ごとの receipt に保存する。破損・中断で receipt と PNG が食い違えば再生成する。完全に検証済みの staging は元ドライブが切断されても再利用できる。検証済み staging のない素材が見つからなければエラーにする。
-5. P0-B の最小構成は PPM をデコードする。正規化 PNG を保持し、同じ RGB 画素を試行専用の連番 PPM に渡す。入力名は ASCII 相対名。CPU 側 Windows Media Foundation の `h264_mf` を固定し、1写真1秒の 30fps、1920×1080 または1080×1920、H.264／yuv420p、音声なしで最初から生成する。[P0-B の実機結果とビルド条件](poc-encoder.md)
+5. P0-B の最小構成は PPM をデコードする。正規化 PNG を保持し、同じ RGB 画素を試行専用の連番 PPM に渡す。入力名は ASCII 相対名。CPU 側 Windows Media Foundation の `h264_mf` を固定し、1写真1秒の 30fps、1920×1080 または1080×1920、H.264／yuv420p、音声なしで最初から生成する。[P0-B の実機結果とビルド条件](archive/poc-encoder.md)
 6. 子は PATH や引数を UI に従わせず、固定 exe の絶対パスを `CreateProcessW` に渡す。作成時に Win32 Job Object を指定し、許可した標準入出力ハンドルだけを継承する。標準出力と標準エラーを別々に drain し、ffprobe の出力は2MiB上限。FFmpeg の進捗はローカルファイルから frame 数だけ読む。キャンセルや timeout 時は Job Object を終了する。Win32 ファイルシステムがブロックしている読み込みの即時中断は別の worker 管理で扱う。[UpdateProcThreadAttribute](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute)
 7. BGM がある場合は写真の staging 後に、音楽ファイルを試行専用フォルダーへコピーし、同じストリームの長さと SHA-256 が固定値と一致したときだけ使う。FFmpeg には `soundtrack.bin` と判定済みの `-f`（`mp3`、`mov`、`flac`、`wav`）だけを渡し、最初の音声ストリームを 48kHz・ステレオ・16bit に変換する。動画より長い曲は切り、短い曲は無音で埋め、最後の2秒（2秒未満の動画では後半）をフェードアウトして、ちょうど N 秒分の PCM を作る。PCM のバイト数を照合し、SHA-256・元の長さと SHA-256・処理版・エンコーダ一式の識別子を receipt に保存する。再試行では検証済みの PCM を再利用するため、元の音楽ファイルがなくてもよい。エンコードでは PCM を `aac_mf` の 192kbps でステレオ AAC にし、映像と多重化する。曲のタグ・カバー画像・チャプターは転記しない。
 8. 出力ボリューム上のジョブ専用一時ファイルを flush する。コピー元ファイルの読み取りハンドルを保持し、短い作業フォルダーから ffprobe で H.264/寸法/タイムスタンプ間隔/フレーム数/長さ/メタデータを照合し、FFmpeg で全編デコードする。BGM 付きでは映像1本と AAC（48kHz・2ch、`mp4a`）1本だけを受け付け、音声のデコード済みサンプル数と長さが N 秒から0.1秒以内であること、タイムスタンプの増加、タグの許可リストも照合し、音声も全編デコードする。0.1秒の許容は Media Foundation の AAC が加えるプライミングと末尾の詰め物のためで、Windows 実機で確定する。コピー先を公開ハンドルから再ハッシュし、検証済みのコピー元と一致することを確認した同じハンドルから上書きを許可しないリネームで確定する。容量不足などは I/O エラーとして返す。確定前に同じジョブの `publication.json` に検証済み SHA-256 と長さを flush して保存する。リネーム後に通知前の停止があっても、同一 manifest の再呼び出しが同じ出力バイトを確認して `recovered_publication` を返す。辞書上の同一性やファイル名だけでは復旧しない。リネーム前の停止で出力がなければ検証済み staging から全編を再生成する。実行中に同じジョブ領域を使う多重実行はファイルの排他ハンドルで拒否する。異常終了で残った一時 MP4 や PPM を再開入力に使わない。[FileRenameInfo](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info)
@@ -35,7 +35,7 @@ cargo +1.100.0-x86_64-pc-windows-gnu test --locked --manifest-path crates/render
 
 BGM の統合試験（`renders_music_and_reuses_the_decoded_soundtrack` など）は、`LOOMENT_ENCODER_DIRECTORY` に登録済みの BGM 一式を指定して同じコマンドで実行する。P0-B を指定すると BGM の試験は失敗し、BGM の計画は `SoundtrackEncoder` で拒否される。
 
-`LOOMENT_ENCODER_DIRECTORY` は合成素材統合試験用。P0-B の FFmpeg 9.1（`74e4393595cf2b5857f0da925c4e0dd74ea306e5`）と同じ SHA-256 一式、または登録済みの BGM 一式を受け付ける。BGM の台帳 `binary-sha256-bgm.json` が空のうちは BGM 一式を受け付けない。別ビルドや未知の同梱 DLL は実行を拒否する。EXE と DLL は同梱せず、再配布条件、対応ソース／notice、ターゲット Windows での実測は [Issue #10](https://github.com/KoheiKasahara/Looment/issues/10) のゲートに残る。[P0-B のバイナリハッシュ](../pocs/encoder/binary-sha256.json)
+`LOOMENT_ENCODER_DIRECTORY` は合成素材統合試験用。P0-B の FFmpeg 9.1（`74e4393595cf2b5857f0da925c4e0dd74ea306e5`）と同じ SHA-256 一式、または登録済みの BGM 一式を受け付ける。BGM の台帳 `binary-sha256-bgm.json` が空のうちは BGM 一式を受け付けない。別ビルドや未知の同梱 DLL は実行を拒否する。EXE と DLL は同梱せず、再配布条件、対応ソース／notice、ターゲット Windows での実測は [Issue #10](https://github.com/KoheiKasahara/Looment/issues/10) のゲートに残る。[P0-B のバイナリハッシュ](../tools/encoder/binary-sha256.json)
 
 ### Windows 実測
 
