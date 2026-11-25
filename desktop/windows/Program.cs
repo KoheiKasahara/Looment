@@ -1,16 +1,16 @@
 using System.Globalization;
 using System.IO;
 using System.Windows;
-using Momentia.NativePreview;
+using Looment.NativePreview;
 
-namespace Momentia.Desktop;
+namespace Looment.Desktop;
 
 internal static class Program
 {
     [STAThread]
     private static int Main(string[] args)
     {
-        const string Executable = "Momentia.Desktop.exe";
+        const string Executable = "Looment.Desktop.exe";
         if (args.Length != 0 ||
             !string.Equals(Path.GetFileName(Environment.ProcessPath), Executable, StringComparison.OrdinalIgnoreCase))
         {
@@ -18,7 +18,7 @@ internal static class Program
         }
         if (!ProcessPrivacy.TryApply(Executable, requireInherited: false, testRejectRemoteDestination: false))
         {
-            MessageBox.Show("ローカル診断の設定を確認できません。アプリを終了します。", "Momentia",
+            MessageBox.Show("ローカル診断の設定を確認できません。アプリを終了します。", "Looment",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return 2;
         }

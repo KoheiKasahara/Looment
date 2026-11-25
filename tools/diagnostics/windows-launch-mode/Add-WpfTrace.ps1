@@ -27,12 +27,12 @@ function Replace-Once([string] $File, [string] $Before, [string] $After) {
 
 $hostFile = 'desktop/windows/HostProcess.cs'
 Replace-Once $hostFile '        string directory = AppContext.BaseDirectory;' @'
-        using var trace = Momentia.Diagnostics.ModeTimeline.Begin("host-launch");
+        using var trace = Looment.Diagnostics.ModeTimeline.Begin("host-launch");
         string directory = AppContext.BaseDirectory;
 '@
 Replace-Once $hostFile '            return new HostProcess(start(settings) ?? throw new HostFault("host_unavailable"));' @'
             Process child;
-            using (Momentia.Diagnostics.ModeTimeline.Begin("host-direct-start"))
+            using (Looment.Diagnostics.ModeTimeline.Begin("host-direct-start"))
                 child = start(settings) ?? throw new HostFault("host_unavailable");
             return new HostProcess(child);
 '@
@@ -41,7 +41,7 @@ $validation = '    internal static bool ValidateDumpDestination(string executabl
 Replace-Once $privacy "$validation`n    {" @'
     internal static bool ValidateDumpDestination(string executableName, bool testRejectRemoteDestination = false)
     {
-        using var trace = Momentia.Diagnostics.ModeTimeline.Begin("dump-validation");
+        using var trace = Looment.Diagnostics.ModeTimeline.Begin("dump-validation");
 '@
 Replace-Once $privacy @'
         int status = RegGetValueW(new IntPtr(unchecked((int)0x80000002)), key, DumpFolderValue,
@@ -49,7 +49,7 @@ Replace-Once $privacy @'
 '@ @'
         int status;
         RegistryValueKind kind;
-        using (Momentia.Diagnostics.ModeTimeline.Begin("registry-value-read"))
+        using (Looment.Diagnostics.ModeTimeline.Begin("registry-value-read"))
             status = RegGetValueW(new IntPtr(unchecked((int)0x80000002)), key, DumpFolderValue,
                 ReadRegistry64 | NoExpansion | OnlyStrings, out kind, buffer, ref bytes);
 '@
@@ -58,7 +58,7 @@ Replace-Once $localAcceptance @'
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var window = new MainWindow
 '@ @'
-        using var trace = automatic ? Momentia.Diagnostics.ModeTimeline.Start() : null;
+        using var trace = automatic ? Looment.Diagnostics.ModeTimeline.Start() : null;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var window = new MainWindow
 '@
@@ -67,19 +67,19 @@ Replace-Once $dialogAcceptance @'
         internal void MarkModal(bool active) => Volatile.Write(ref _modal, active ? 1 : 0);
         internal void SetPhase(string phase) => Volatile.Write(ref _phase, phase);
 '@ @'
-        private Momentia.Diagnostics.ModeTimeline.Scope _panelTrace;
-        private Momentia.Diagnostics.ModeTimeline.Scope _phaseTrace;
+        private Looment.Diagnostics.ModeTimeline.Scope _panelTrace;
+        private Looment.Diagnostics.ModeTimeline.Scope _phaseTrace;
 
         internal void MarkModal(bool active)
         {
-            if (active) _panelTrace = Momentia.Diagnostics.ModeTimeline.Begin("managed-panel");
+            if (active) _panelTrace = Looment.Diagnostics.ModeTimeline.Begin("managed-panel");
             else { _panelTrace.Dispose(); _panelTrace = default; }
             Volatile.Write(ref _modal, active ? 1 : 0);
         }
         internal void SetPhase(string phase)
         {
             _phaseTrace.Dispose();
-            _phaseTrace = Momentia.Diagnostics.ModeTimeline.Begin(phase);
+            _phaseTrace = Looment.Diagnostics.ModeTimeline.Begin(phase);
             Volatile.Write(ref _phase, phase);
         }
 '@

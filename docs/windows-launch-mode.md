@@ -1,6 +1,6 @@
 # Windows のプロセスエラーモード観測
 
-対象は Windows 11 x64 ビルド 26300、.NET 10.0.15 と合成素材のみ。通常版のコードは変更せず、[PR #42](https://github.com/KoheiKasahara/Momentia/pull/42) の診断用コピーと、何もせず終了する合成子プロセスを観測した。
+対象は Windows 11 x64 ビルド 26300、.NET 10.0.15 と合成素材のみ。通常版のコードは変更せず、[PR #42](https://github.com/KoheiKasahara/Looment/pull/42) の診断用コピーと、何もせず終了する合成子プロセスを観測した。
 
 ## 子プロセス起動の対照
 
@@ -35,4 +35,4 @@ pwsh -NoProfile -File tools/diagnostics/windows-launch-mode/Run-Probe.ps1 `
 
 対照ツールの終了コード 0 はコマンドの完走を示す。モード変化の有無は出力の区間数とタイムスタンプを確認する。
 
-WPF 側は、`git worktree add --detach <診断用コピー> c7c0801` で作ったクリーンなコピーに `Add-WpfTrace.ps1 -ReceiptCheckout <診断用コピー>` を実行する。コピー側の `desktop/windows/tests/Momentia.Desktop.Tests.csproj` を lock 固定で Release ビルドする。[組込み許可付き合成ホストの生成手順](local-source-enrollment.md) に従い、試行ごとに新しい GUID、`external-fixture`、許可 JSON からホストを作る。同じリビジョンのワーカーとともにビルド済みハーネスの横へ置き、`Momentia.Desktop.Tests.exe --local-source-dialogs-auto <新規生成したexternal-fixture>` を実行する。観測結果の公開には表のような件数と区間だけを使う。生成されたテスト用許可やハーネスを通常のステージに含めない。
+WPF 側は、`git worktree add --detach <診断用コピー> c7c0801` で作ったクリーンなコピーに `Add-WpfTrace.ps1 -ReceiptCheckout <診断用コピー>` を実行する。コピー側の `desktop/windows/tests/Looment.Desktop.Tests.csproj` を lock 固定で Release ビルドする。[組込み許可付き合成ホストの生成手順](local-source-enrollment.md) に従い、試行ごとに新しい GUID、`external-fixture`、許可 JSON からホストを作る。同じリビジョンのワーカーとともにビルド済みハーネスの横へ置き、`Looment.Desktop.Tests.exe --local-source-dialogs-auto <新規生成したexternal-fixture>` を実行する。観測結果の公開には表のような件数と区間だけを使う。生成されたテスト用許可やハーネスを通常のステージに含めない。

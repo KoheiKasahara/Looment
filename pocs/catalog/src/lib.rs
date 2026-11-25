@@ -1,1 +1,1 @@
-pub use momentia_catalog::probe::*;
+pub use looment_catalog::probe::*;

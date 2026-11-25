@@ -22,7 +22,7 @@ PACKAGE_EXTENSIONS = {
     ".exe", ".dll", ".msi", ".msix", ".cab", ".zip", ".json", ".txt", ".md",
     ".pdb", ".ico", ".xz", ".asc", ".config",
 }
-PACKAGE_ROLES = {"momentia", "third-party", "prerequisite", "documentation", "configuration", "symbols"}
+PACKAGE_ROLES = {"looment", "third-party", "prerequisite", "documentation", "configuration", "symbols"}
 
 
 def pe_imports(file):

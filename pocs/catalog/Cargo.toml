@@ -1,16 +1,16 @@
 [package]
-name = "momentia-catalog-poc"
+name = "looment-catalog-poc"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
 
 [features]
-decode-benchmark = ["dep:momentia-image-poc"]
+decode-benchmark = ["dep:looment-image-poc"]
 
 [dependencies]
-momentia-catalog = { path = "../../crates/catalog", default-features = false, features = ["probe"] }
-momentia-image-poc = { path = "../images", optional = true }
+looment-catalog = { path = "../../crates/catalog", default-features = false, features = ["probe"] }
+looment-image-poc = { path = "../images", optional = true }
 windows-sys = { version = "=0.61.2", features = [
     "Win32_Foundation",
     "Win32_System_ProcessStatus",

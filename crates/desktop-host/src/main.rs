@@ -7,7 +7,7 @@ mod demo;
 mod jobs;
 mod protocol;
 
-use momentia_windows_privacy::{Image, check_local_dumps};
+use looment_windows_privacy::{Image, check_local_dumps};
 use std::io::{self, BufReader};
 use windows_sys::Win32::System::Diagnostics::Debug::{
     GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX,
@@ -17,14 +17,14 @@ const LEGACY_DEMO_NAMESPACE: &str = "96e8fa1d-453a-4edc-a543-a862d1bf6248";
 const PERSONAL_NAMESPACE: &str = "b9108211-e962-4c0c-8b05-d11045b90692";
 const PERSONAL_LOCAL: bool = !cfg!(feature = "synthetic-test");
 const PERSONAL_TEST: bool =
-    PERSONAL_LOCAL && option_env!("MOMENTIA_PERSONAL_TEST_NAMESPACE").is_some();
+    PERSONAL_LOCAL && option_env!("LOOMENT_PERSONAL_TEST_NAMESPACE").is_some();
 const NAMESPACE: &str = if PERSONAL_LOCAL {
-    match option_env!("MOMENTIA_PERSONAL_TEST_NAMESPACE") {
+    match option_env!("LOOMENT_PERSONAL_TEST_NAMESPACE") {
         Some(value) => value,
         None => PERSONAL_NAMESPACE,
     }
 } else {
-    match option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE") {
+    match option_env!("LOOMENT_SYNTHETIC_TEST_NAMESPACE") {
         Some(value) => value,
         None => LEGACY_DEMO_NAMESPACE,
     }
@@ -41,7 +41,7 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::FAILURE;
     }
     if (!PERSONAL_LOCAL && reserved_namespace(NAMESPACE))
-        || (PERSONAL_LOCAL && option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE").is_some())
+        || (PERSONAL_LOCAL && option_env!("LOOMENT_SYNTHETIC_TEST_NAMESPACE").is_some())
     {
         eprintln!("host_namespace_invalid");
         return std::process::ExitCode::FAILURE;

@@ -36,7 +36,7 @@ use windows_sys::Win32::{
 };
 
 use crate::{Error, Phase, winfs::wide};
-use momentia_windows_privacy::{DumpEnvironment, Image, check_local_dumps};
+use looment_windows_privacy::{DumpEnvironment, Image, check_local_dumps};
 
 pub(crate) struct Runner<'a> {
     pub cancel: &'a AtomicBool,

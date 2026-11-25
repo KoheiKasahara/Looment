@@ -1,4 +1,4 @@
--- Personal folders the user removed from Momentia. Their rows stay so that
+-- Personal folders the user removed from Looment. Their rows stay so that
 -- earlier projects keep their history; they are no longer read or restored.
 CREATE TABLE detached_sources (
     source_id TEXT PRIMARY KEY REFERENCES sources(id)

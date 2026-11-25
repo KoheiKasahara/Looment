@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using Momentia.Diagnostics;
+using Looment.Diagnostics;
 
 internal static class NativeLaunch
 {

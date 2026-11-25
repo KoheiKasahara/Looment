@@ -106,8 +106,8 @@ def views(host, project, revision):
 
 
 def database_counts(namespace):
-    database = (Path(os.environ["LOCALAPPDATA"]) / f"MomentiaCatalogSandbox-{namespace}"
-                / "catalog/momentia-catalog.sqlite")
+    database = (Path(os.environ["LOCALAPPDATA"]) / f"LoomentCatalogSandbox-{namespace}"
+                / "catalog/looment-catalog.sqlite")
     with sqlite3.connect(database.resolve().as_uri()+"?mode=ro",uri=True) as db:
         return tuple(db.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
                      for name in ("revisions","content_groups","features"))
@@ -255,5 +255,5 @@ if __name__ == "__main__":
         finally:
             channel.close(kill=channel.proc.poll() is not None)
     else:
-        with tempfile.TemporaryDirectory(prefix="momentia-local-analysis-output-") as out:
+        with tempfile.TemporaryDirectory(prefix="looment-local-analysis-output-") as out:
             run(opts,Path(out))

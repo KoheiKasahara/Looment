@@ -253,7 +253,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-catalog"
+name = "looment-catalog"
 version = "0.1.0"
 dependencies = [
  "rusqlite",
@@ -262,17 +262,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-catalog-poc"
+name = "looment-catalog-poc"
 version = "0.1.0"
 dependencies = [
- "momentia-catalog",
- "momentia-image-poc",
+ "looment-catalog",
+ "looment-image-poc",
  "rusqlite",
  "windows-sys",
 ]
 
 [[package]]
-name = "momentia-image-poc"
+name = "looment-image-poc"
 version = "0.1.0"
 dependencies = [
  "crc32fast",

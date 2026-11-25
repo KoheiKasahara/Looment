@@ -25,8 +25,8 @@ use std::{
 
 pub use encoder::{EncoderSuite, VerifiedEncoder};
 pub use guard::{ProtectedRoot, RootKind};
-use momentia_image_poc::{MAX_ENCODED_BYTES, RENDER_NORMALIZATION_VERSION, WorkerBudget};
-use momentia_windows_privacy::{Image, check_local_dumps};
+use looment_image_poc::{MAX_ENCODED_BYTES, RENDER_NORMALIZATION_VERSION, WorkerBudget};
+use looment_windows_privacy::{Image, check_local_dumps};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 pub use soundtrack::{
@@ -122,11 +122,11 @@ pub enum PhotoFit {
 }
 
 impl PhotoFit {
-    pub(crate) fn image(self) -> momentia_image_poc::Fit {
+    pub(crate) fn image(self) -> looment_image_poc::Fit {
         match self {
-            Self::Letterbox => momentia_image_poc::Fit::Letterbox,
-            Self::BlurredBackground => momentia_image_poc::Fit::BlurredBackground,
-            Self::Fill => momentia_image_poc::Fit::Fill,
+            Self::Letterbox => looment_image_poc::Fit::Letterbox,
+            Self::BlurredBackground => looment_image_poc::Fit::BlurredBackground,
+            Self::Fill => looment_image_poc::Fit::Fill,
         }
     }
 }
@@ -149,7 +149,7 @@ pub enum SlotKind {
 }
 
 /// Music files per export: the main track and up to four more.
-pub const MAX_SOUNDTRACK_TRACKS: usize = momentia_frames::audio::MAX_TRACKS;
+pub const MAX_SOUNDTRACK_TRACKS: usize = looment_frames::audio::MAX_TRACKS;
 
 /// Largest video file copied for a clip.
 pub const MAX_VIDEO_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -294,7 +294,7 @@ impl RenderPlan {
             || (self.soundtrack.is_none()
                 && (!self.extra_soundtracks.is_empty()
                     || self.soundtrack_options != SoundtrackOptions::default()))
-            || self.extra_soundtracks.len() + 1 > momentia_frames::audio::MAX_TRACKS
+            || self.extra_soundtracks.len() + 1 > looment_frames::audio::MAX_TRACKS
             || !self.soundtrack_options.frames().valid()
             || self.slots.iter().enumerate().any(|(index, slot)| {
                 slot.position as usize != index
@@ -414,7 +414,7 @@ pub enum Error {
     },
     Image {
         position: u32,
-        reason: momentia_image_poc::Skip,
+        reason: looment_image_poc::Skip,
     },
     InvalidVideo,
     /// The plan has music but the configured suite is the silent P0-B build.
@@ -490,7 +490,7 @@ pub struct Renderer {
     #[cfg(test)]
     destination_write_limit: Option<usize>,
     #[cfg(test)]
-    dump_policy: Option<fn(Image) -> io::Result<momentia_windows_privacy::DumpEnvironment>>,
+    dump_policy: Option<fn(Image) -> io::Result<looment_windows_privacy::DumpEnvironment>>,
 }
 
 impl Renderer {
@@ -664,7 +664,7 @@ impl Renderer {
                             ppm: attempt.path().join(format!("{stem}.ppm")),
                             text,
                             motion: (manifest.plan.motion == Motion::KenBurns)
-                                .then(|| momentia_frames::KenBurns::for_position(slot.position)),
+                                .then(|| looment_frames::KenBurns::for_position(slot.position)),
                         });
                     }
                     SlotKind::Video => {
@@ -777,7 +777,7 @@ impl Renderer {
         // Stage the exact encoded bytes on the destination volume. Keep the
         // encoder file pinned for validation from the private, short work path.
         let pending = tempfile::Builder::new()
-            .prefix("momentia-")
+            .prefix("looment-")
             .tempdir_in(parent.path())?;
         let pending_directory = Directory::open(pending.path(), true)?;
         let pending_file = pending_directory.path().join("partial.mp4");
@@ -941,7 +941,7 @@ pub fn preview_frame(
         staging::snapshot_source(location, 0, byte_length, sha256, &scratch, &[], &[work.path()], &runner)?;
     let budget = WorkerBudget::default();
     let dimensions = preset.dimensions();
-    let image = momentia_image_poc::decode_verified(snapshot.as_ref(), sha256, &budget)
+    let image = looment_image_poc::decode_verified(snapshot.as_ref(), sha256, &budget)
         .and_then(|image| image.into_frame(dimensions, fit.image()))
         .map_err(|reason| Error::Image {
             position: 0,

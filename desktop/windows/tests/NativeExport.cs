@@ -5,9 +5,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Momentia.Desktop;
+using Looment.Desktop;
 
-namespace Momentia.Desktop.Tests;
+namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
@@ -15,7 +15,7 @@ internal static partial class Program
     {
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         Check(HostProcess.IsLocalAppDirectory(local), "local native export test root");
-        string directory = Path.Combine(local, $"MomentiaDesktopSmokeExport-{Guid.NewGuid():N}");
+        string directory = Path.Combine(local, $"LoomentDesktopSmokeExport-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         Check(HostProcess.IsLocalAppDirectory(directory), "local native export test directory");
         string output = Path.Combine(directory, "synthetic.mp4");

@@ -1,7 +1,7 @@
 {
-  "productName": "Momentia WebView2 PoC",
+  "productName": "Looment WebView2 PoC",
   "version": "0.1.0",
-  "identifier": "dev.momentia.webview-poc",
+  "identifier": "dev.looment.webview-poc",
   "build": { "frontendDist": "../dist" },
   "app": {
     "windows": [],

@@ -1,6 +1,6 @@
 # Windows MP4 レンダラー
 
-[Issue #9](https://github.com/KoheiKasahara/Momentia/issues/9) の Rust ライブラリ。対象は JPEG／PNG からの MP4。既定は無音で、利用者が選んだローカルの音楽を BGM として AAC で付けられる。BGM には音声処理を含む [BGM 用の FFmpeg 一式](poc-encoder.md#bgm-用の構成) が必要になる。UI、カタログのアダプター、配布バイナリは別の変更で接続する。
+[Issue #9](https://github.com/KoheiKasahara/Looment/issues/9) の Rust ライブラリ。対象は JPEG／PNG からの MP4。既定は無音で、利用者が選んだローカルの音楽を BGM として AAC で付けられる。BGM には音声処理を含む [BGM 用の FFmpeg 一式](poc-encoder.md#bgm-用の構成) が必要になる。UI、カタログのアダプター、配布バイナリは別の変更で接続する。
 
 ## 呼び出し契約
 
@@ -29,13 +29,13 @@ Rust 1.100.0、Cargo.lock 固定。Windows x64、GNU ホストでも再現でき
 $env:RUSTFLAGS = '-C link-self-contained=yes'
 cargo +1.100.0-x86_64-pc-windows-gnu test --locked --manifest-path crates/renderer/Cargo.toml
 
-$env:MOMENTIA_ENCODER_DIRECTORY = '<検証済み FFmpeg/ffprobe と DLL のローカルフォルダー>'
+$env:LOOMENT_ENCODER_DIRECTORY = '<検証済み FFmpeg/ffprobe と DLL のローカルフォルダー>'
 cargo +1.100.0-x86_64-pc-windows-gnu test --locked --manifest-path crates/renderer/Cargo.toml -- --ignored --test-threads=1
 ```
 
-BGM の統合試験（`renders_music_and_reuses_the_decoded_soundtrack` など）は、`MOMENTIA_ENCODER_DIRECTORY` に登録済みの BGM 一式を指定して同じコマンドで実行する。P0-B を指定すると BGM の試験は失敗し、BGM の計画は `SoundtrackEncoder` で拒否される。
+BGM の統合試験（`renders_music_and_reuses_the_decoded_soundtrack` など）は、`LOOMENT_ENCODER_DIRECTORY` に登録済みの BGM 一式を指定して同じコマンドで実行する。P0-B を指定すると BGM の試験は失敗し、BGM の計画は `SoundtrackEncoder` で拒否される。
 
-`MOMENTIA_ENCODER_DIRECTORY` は合成素材統合試験用。P0-B の FFmpeg 9.1（`74e4393595cf2b5857f0da925c4e0dd74ea306e5`）と同じ SHA-256 一式、または登録済みの BGM 一式を受け付ける。BGM の台帳 `binary-sha256-bgm.json` が空のうちは BGM 一式を受け付けない。別ビルドや未知の同梱 DLL は実行を拒否する。EXE と DLL は同梱せず、再配布条件、対応ソース／notice、ターゲット Windows での実測は [Issue #10](https://github.com/KoheiKasahara/Momentia/issues/10) のゲートに残る。[P0-B のバイナリハッシュ](../pocs/encoder/binary-sha256.json)
+`LOOMENT_ENCODER_DIRECTORY` は合成素材統合試験用。P0-B の FFmpeg 9.1（`74e4393595cf2b5857f0da925c4e0dd74ea306e5`）と同じ SHA-256 一式、または登録済みの BGM 一式を受け付ける。BGM の台帳 `binary-sha256-bgm.json` が空のうちは BGM 一式を受け付けない。別ビルドや未知の同梱 DLL は実行を拒否する。EXE と DLL は同梱せず、再配布条件、対応ソース／notice、ターゲット Windows での実測は [Issue #10](https://github.com/KoheiKasahara/Looment/issues/10) のゲートに残る。[P0-B のバイナリハッシュ](../pocs/encoder/binary-sha256.json)
 
 ### Windows 実測
 

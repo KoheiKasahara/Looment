@@ -6,7 +6,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use image::codecs::{jpeg::JpegEncoder, png::PngEncoder};
 use image::{ExtendedColorType, ImageEncoder, RgbImage};
-use momentia_image_poc::{
+use looment_image_poc::{
     CaptureTime, Color, ExifSource, ExifStatus, Format, MAX_ENCODED_BYTES, OffsetStatus, Skip,
     WorkerBudget, analyze, count_extensions, write_new_thumbnail,
 };
@@ -19,7 +19,7 @@ impl Scratch {
     fn new() -> Self {
         let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "momentia-image-test-{}-{unique}",
+            "looment-image-test-{}-{unique}",
             std::process::id()
         ));
         fs::create_dir(&path).unwrap();
@@ -398,7 +398,7 @@ fn progressive_jpeg_accounts_for_full_coefficient_planes() {
     let coefficients = 3 * 2 * 6 * 64 * 2;
     assert_eq!(
         result.reserved_bytes(),
-        16 * momentia_image_poc::MIB + 2 * fixture.len() as u64 + 48 * 32 * 4 + coefficients
+        16 * looment_image_poc::MIB + 2 * fixture.len() as u64 + 48 * 32 * 4 + coefficients
     );
     drop(result);
 
@@ -496,7 +496,7 @@ fn cli_redacts_failures_and_inventory_reports_only_fixed_extension_buckets() {
         (1, 1, 1, 1, 1, 2, 1)
     );
 
-    let tool = env!("CARGO_BIN_EXE_momentia-image-poc");
+    let tool = env!("CARGO_BIN_EXE_looment-image-poc");
     let failure = Command::new(tool)
         .arg("analyze")
         .arg(broken)
@@ -551,10 +551,10 @@ fn versioned_hash_goldens() {
         })
         .collect();
     assert_eq!(
-        momentia_image_poc::NORMALIZATION_VERSION,
-        "momentia-srgb8-fit256-v1"
+        looment_image_poc::NORMALIZATION_VERSION,
+        "looment-srgb8-fit256-v1"
     );
-    assert_eq!(momentia_image_poc::HASH_VERSION, "momentia-image-hash64-v1");
+    assert_eq!(looment_image_poc::HASH_VERSION, "looment-image-hash64-v1");
     let dhash = [255, 125, 119, 219, 218, 173, 85, 82];
     assert_eq!(expected, dhash, "row order and bit packing");
     assert_eq!(result.dhash, dhash);
@@ -756,7 +756,7 @@ fn process_memory() -> (usize, usize) {
 
 #[test]
 fn verifies_source_hash_and_keeps_budget_for_the_fitted_frame() {
-    use momentia_image_poc::decode_verified;
+    use looment_image_poc::decode_verified;
     use sha2::{Digest, Sha256};
 
     let scratch = Scratch::new();
@@ -771,7 +771,7 @@ fn verifies_source_hash_and_keeps_budget_for_the_fitted_frame() {
 
     let verified = decode_verified(&source, Sha256::digest(bytes).into(), &budget).unwrap();
     let fitted = verified.into_letterbox((1920, 1080)).unwrap();
-    assert!(budget.reserved_bytes() > 32 * momentia_image_poc::MIB);
+    assert!(budget.reserved_bytes() > 32 * looment_image_poc::MIB);
     let pixels = fitted.as_rgb8();
     assert_eq!(pixels.len(), 1920 * 1080 * 3);
     let value_at = |x: usize, y: usize| pixels[(y * 1920 + x) * 3];
@@ -785,7 +785,7 @@ fn verifies_source_hash_and_keeps_budget_for_the_fitted_frame() {
 #[test]
 fn fit_modes_letterbox_fill_and_blur_wide_photos() {
     use image::{Rgb, RgbImage};
-    use momentia_image_poc::{Fit, fit_rgb};
+    use looment_image_poc::{Fit, fit_rgb};
     // Left half red, right half blue, 200x100.
     let wide = RgbImage::from_fn(200, 100, |x, _| {
         if x < 100 {

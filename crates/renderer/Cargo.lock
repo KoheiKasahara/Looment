@@ -228,11 +228,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-frames"
+name = "looment-frames"
 version = "0.1.0"
 
 [[package]]
-name = "momentia-image-poc"
+name = "looment-image-poc"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
@@ -245,13 +245,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-renderer"
+name = "looment-renderer"
 version = "0.1.0"
 dependencies = [
  "image",
- "momentia-frames",
- "momentia-image-poc",
- "momentia-windows-privacy",
+ "looment-frames",
+ "looment-image-poc",
+ "looment-windows-privacy",
  "serde",
  "serde_json",
  "sha2",
@@ -260,7 +260,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-windows-privacy"
+name = "looment-windows-privacy"
 version = "0.1.0"
 dependencies = [
  "windows-sys",

@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "windows", feature = "runtime"))]
 
-use momentia_catalog::*;
+use looment_catalog::*;
 use sha2::{Digest, Sha256};
 use std::fs::{self, FileTimes, OpenOptions};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -23,11 +23,11 @@ fn setup() -> Test<(String, PathBuf, Catalog, MediaWorker)> {
         now & 0xffff_ffff_ffff
     );
     let folder = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
-        .join(format!("MomentiaRuntimeFixture-{id}"));
+        .join(format!("LoomentRuntimeFixture-{id}"));
     fs::create_dir(&folder)?;
     let catalog = Catalog::open_synthetic_sandbox(&id)
         .map_err(|err| format!("open catalog: {}", fixture_error(err)))?;
-    let worker = MediaWorker::new(Path::new(env!("CARGO_BIN_EXE_momentia-media-worker")))
+    let worker = MediaWorker::new(Path::new(env!("CARGO_BIN_EXE_looment-media-worker")))
         .map_err(|err| format!("open media worker: {}", fixture_error(err)))?;
     Ok((id, folder, catalog, worker))
 }
@@ -398,8 +398,8 @@ fn foreign_database_is_rejected_without_wal_conversion() -> Test {
     let (namespace, _, catalog, _) = setup()?;
     drop(catalog);
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
-    let directory = local.join(format!("MomentiaCatalogSandbox-{namespace}/catalog"));
-    let path = directory.join("momentia-catalog.sqlite");
+    let directory = local.join(format!("LoomentCatalogSandbox-{namespace}/catalog"));
+    let path = directory.join("looment-catalog.sqlite");
     fs::rename(&path, directory.join("former-synthetic.sqlite"))?;
     let other = rusqlite::Connection::open(&path)?;
     other.execute_batch("CREATE TABLE unrelated(content TEXT); INSERT INTO unrelated VALUES ('synthetic sentinel');")?;
@@ -410,7 +410,7 @@ fn foreign_database_is_rejected_without_wal_conversion() -> Test {
         Err(CatalogError::Corrupt)
     ));
     assert_eq!(fs::read(&path)?, before);
-    assert!(!directory.join("momentia-catalog.sqlite-wal").exists());
+    assert!(!directory.join("looment-catalog.sqlite-wal").exists());
     Ok(())
 }
 

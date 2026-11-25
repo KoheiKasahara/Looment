@@ -2,7 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 
-namespace Momentia.Desktop;
+namespace Looment.Desktop;
 
 public partial class MainWindow
 {

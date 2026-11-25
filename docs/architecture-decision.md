@@ -1,10 +1,10 @@
-# Momentia 技術選定・アーキテクチャ決定
+# Looment 技術選定・アーキテクチャ決定
 
 2026-11-23（日本時間）時点の状態は **合成素材の Windows 開発デモに WPF を採用。私的素材の利用と家族配布は受入待ち**。
 
 現行の Windows x64 デモは WPF、Rust ホスト・メディアワーカー、SQLite、別途用意した検証済み FFmpeg で動く。WebView2 の PoC では外部 HTTPS リクエストと送信イベントを観測した。WPF の合成 PoC、統合デモの操作、実ファイル6件のビルド・監査を実施した結果を参照できる。[WebView2 PoC](poc-webview.md)・[ネイティブ WPF PoC](poc-native-preview.md)・[Windows デスクトップ](desktop.md)・[実ファイル監査](release-audit.md)
 
-私的素材は Issue #1 の受入を待つ。最終 Windows ビルドで、接続を遮断した操作と、オンラインでの通常時・クラッシュ時の TCP／UDP 連続観測を隔離ゲストで確認する。子プロセスと WER による転送・遅延キューも対象。現在の非昇格 Windows 11 Home では、利用できる隔離 Windows ゲストを確認できず、Pktmon の状態照会と限定したプロセス開始イベントの購読もアクセス拒否になった。[Issue #1](https://github.com/KoheiKasahara/Momentia/issues/1)・[隔離側の試験範囲](poc-native-preview.md#独立端末での受入)
+私的素材は Issue #1 の受入を待つ。最終 Windows ビルドで、接続を遮断した操作と、オンラインでの通常時・クラッシュ時の TCP／UDP 連続観測を隔離ゲストで確認する。子プロセスと WER による転送・遅延キューも対象。現在の非昇格 Windows 11 Home では、利用できる隔離 Windows ゲストを確認できず、Pktmon の状態照会と限定したプロセス開始イベントの購読もアクセス拒否になった。[Issue #1](https://github.com/KoheiKasahara/Looment/issues/1)・[隔離側の試験範囲](poc-native-preview.md#独立端末での受入)
 
 既存の [アーキテクチャ仮案](architecture-draft.md) を残し、本書を今回の意思決定記録とする。要件は [product-requirements.md](product-requirements.md)、調査証拠は [research-report.md](research-report.md)、配布条件は [oss-license-matrix.md](oss-license-matrix.md) を参照。
 
@@ -12,7 +12,7 @@
 
 ## 1. 決定の要約
 
-**Windows 11 x64 / Tauri 2 + React + TypeScript / Rust / SQLite / FFmpeg CLI** を採用する。画像処理は `image`・`image_hasher`・`kamadak-exif` を中心に限定した機能で構成し、選別ルールはMomentia側で実装する。Czkawka Core、OpenCV、Python、RemotionはMVPの実行時依存に入れない。
+**Windows 11 x64 / Tauri 2 + React + TypeScript / Rust / SQLite / FFmpeg CLI** を採用する。画像処理は `image`・`image_hasher`・`kamadak-exif` を中心に限定した機能で構成し、選別ルールはLooment側で実装する。Czkawka Core、OpenCV、Python、RemotionはMVPの実行時依存に入れない。
 
 完成アプリを移植するより、用途の小さいライブラリと独自の決定論的な選別処理を組み合わせる方が、読み取り専用、通信制御、メモリ上限、再開処理を一貫させやすい、という設計判断である。性能優位を実測した結論ではない。
 
@@ -88,7 +88,7 @@ HDDは同一source 1読込、CPU解析は初期最大2worker、FFmpegは1ジョ�
 
 ### 保存配置
 
-- `%LOCALAPPDATA%/Momentia/` 内にDB、サムネイル、job、制限付きローカルログを保存する。Drive/OneDrive/外付けHDDへDBの生ファイルを置かない。
+- `%LOCALAPPDATA%/Looment/` 内にDB、サムネイル、job、制限付きローカルログを保存する。Drive/OneDrive/外付けHDDへDBの生ファイルを置かない。
 - SQLiteは `foreign_keys=ON`、WAL、busy timeout、単一writer、短いバッチtransactionを基本とする。`synchronous=FULL` を初期値とし、耐久性を確認せず性能優先に変更しない。
 - スキャンは100～500件単位を初期バッチ候補とする。UIへはページ単位で返し、DB全件をJSON配列で渡さない。
 - 定期checkpoint、スキーマ更新前backup、復元導線を持つ。稼働中DBを単純コピーせずSQLite backup APIを使う。
@@ -123,7 +123,7 @@ metadataのみの索引は全体hash未取得でもよいが、サムネイル/�
 
 MVPでDrive API、OAuth、独自同期サービスは作らない。Drive for desktopのミラー領域/ストリーミング領域をsourceとして登録する。[Google公式: streaming/mirroring](https://support.google.com/drive/answer/13401938)、[offline](https://support.google.com/drive/answer/2375012)。
 
-| 状態 | Momentiaの扱い |
+| 状態 | Loomentの扱い |
 |---|---|
 | ミラー済み・ローカルに存在 | 通常のフォルダとして解析。Drive停止中/オフラインも試験する |
 | ストリーミング・オフライン利用可 | Driveプロセス・アカウント状態も必要。可用性を逐次検証 |

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Security;
 using Microsoft.Win32;
 
-namespace Momentia.NativePreview;
+namespace Looment.NativePreview;
 
 internal static class ProcessPrivacy
 {

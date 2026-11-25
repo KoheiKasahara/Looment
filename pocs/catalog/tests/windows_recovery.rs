@@ -1,6 +1,6 @@
 #![cfg(target_os = "windows")]
 
-use momentia_catalog_poc::{Catalog, MAX_PAGE, ScanMode, new_id};
+use looment_catalog_poc::{Catalog, MAX_PAGE, ScanMode, new_id};
 use rusqlite::{Connection, OpenFlags};
 use std::fs::{self, FileTimes, OpenOptions};
 use std::io::{self, BufRead, BufReader};
@@ -231,7 +231,7 @@ fn killed_worker_releases_lock_and_resumes_without_false_missing() -> Result {
     let (name, root, catalog, id) = prepare_batch();
     fs::remove_file(root.join("299.jpg"))?;
     drop(catalog);
-    let mut worker = Command::new(env!("CARGO_BIN_EXE_momentia-catalog-poc"))
+    let mut worker = Command::new(env!("CARGO_BIN_EXE_looment-catalog-poc"))
         .args(["stall-after-batch", &name, &id])
         .stdout(Stdio::piped())
         .spawn()?;
@@ -267,8 +267,8 @@ fn junction(link: &Path, target: &Path) -> Result {
     let powershell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
         .join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let status = Command::new(powershell).args(["-NoProfile", "-NonInteractive", "-Command",
-        "$ErrorActionPreference = 'Stop'; New-Item -ItemType Junction -Path $env:MOMENTIA_FIXTURE_LINK -Target $env:MOMENTIA_FIXTURE_TARGET | Out-Null"])
-        .env("MOMENTIA_FIXTURE_LINK", link).env("MOMENTIA_FIXTURE_TARGET", target).status()?;
+        "$ErrorActionPreference = 'Stop'; New-Item -ItemType Junction -Path $env:LOOMENT_FIXTURE_LINK -Target $env:LOOMENT_FIXTURE_TARGET | Out-Null"])
+        .env("LOOMENT_FIXTURE_LINK", link).env("LOOMENT_FIXTURE_TARGET", target).status()?;
     assert!(status.success());
     Ok(())
 }
@@ -336,7 +336,7 @@ fn catalog_storage_rejects_hardlinks_and_junctions() -> Result {
     let (name, rig) = fixture();
     let mut catalog = Catalog::open_named(&name)?;
     let directory =
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("MomentiaCatalogPoc");
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("LoomentCatalogPoc");
     assert!(catalog.register_local(&directory).is_err());
     drop(catalog);
     let sentinel = rig.join("preserve.jpg");

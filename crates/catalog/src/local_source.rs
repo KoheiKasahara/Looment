@@ -352,7 +352,7 @@ impl LocalSourceEnrollment {
         Ok(source)
     }
 
-    /// Remove a personal folder from Momentia. Files are never touched.
+    /// Remove a personal folder from Looment. Files are never touched.
     pub fn detach(&mut self, catalog: &mut Catalog, source: &SourceId) -> Result<()> {
         if !self.personal || !self.contains(source) {
             return Err(CatalogError::IneligibleSource);

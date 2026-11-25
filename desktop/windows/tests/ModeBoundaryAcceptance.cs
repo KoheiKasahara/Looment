@@ -1,8 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
-using Momentia.Desktop;
+using Looment.Desktop;
 
-namespace Momentia.Desktop.Tests;
+namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
@@ -36,7 +36,7 @@ internal static partial class Program
     private static async Task RefusesAsync(string expected, string returned, string gate, string error)
     {
         var host = new ModeProbeHost(returned, gate);
-        var window = new MainWindow(host, expectedMode: expected) { Title = "Momentia 合成モード境界試験" };
+        var window = new MainWindow(host, expectedMode: expected) { Title = "Looment 合成モード境界試験" };
         try
         {
             window.Show();

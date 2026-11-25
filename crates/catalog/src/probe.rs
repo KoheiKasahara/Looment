@@ -62,7 +62,7 @@ impl Catalog {
         {
             return Err(rejection("invalid catalog name"));
         }
-        let storage = storage::app_directory("MomentiaCatalogPoc")?;
+        let storage = storage::app_directory("LoomentCatalogPoc")?;
         let stem = format!("catalog-{name}");
         let writer = storage::writer(&storage, &stem)?;
         let mut connection = storage::connect(&storage.path.join(format!("{stem}.sqlite")))?;

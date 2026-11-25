@@ -1,4 +1,4 @@
-# Momentia MVP設計・実装順序
+# Looment MVP設計・実装順序
 
 更新: 2026-11-23（日本時間） / 状態: **実装可能な設計案。アプリ本体・Windows PoCは未実装/未実行**
 
@@ -258,13 +258,13 @@ P0を先に行い、採用できない前提が見つかったらUIを広げる�
 
 | ID | Issue | 主な依存 |
 |---|---|---|
-| P0-A | [#1 Tauri/WebView2のプライバシー・権限・オフライン](https://github.com/KoheiKasahara/Momentia/issues/1) | なし |
-| P0-B | [#2 FFmpeg配布構成・h264_mf](https://github.com/KoheiKasahara/Momentia/issues/2) | なし |
-| P0-C | [#3 Rust画像/EXIF・メモリ上限・HEIC](https://github.com/KoheiKasahara/Momentia/issues/3) | CLI単独可、私的画像UIは#1後 |
-| P0-D | [#4 非AI選別アルゴリズム比較](https://github.com/KoheiKasahara/Momentia/issues/4) | #3 |
-| P0-E | [#5 SQLite/HDD/Drive/5万枚PoC](https://github.com/KoheiKasahara/Momentia/issues/5) | #3の予算/正規化契約 |
-| P1-A | [#6 索引・キャッシュ・復旧基盤](https://github.com/KoheiKasahara/Momentia/issues/6) | #1 #3 #5 |
-| P1-B | [#7 選別・手動固定の永続化](https://github.com/KoheiKasahara/Momentia/issues/7) | #4 #6 |
-| P1-C | [#8 Windows UI](https://github.com/KoheiKasahara/Momentia/issues/8) | #1 #6 #7のAPI契約 |
-| P1-D | [#9 manifest・MP4・キャンセル](https://github.com/KoheiKasahara/Momentia/issues/9) | #2 #6 #7、UI統合#8 |
-| P1-E | [#10 配布・SBOM・受入](https://github.com/KoheiKasahara/Momentia/issues/10) | #1～#9の該当結果 |
+| P0-A | [#1 Tauri/WebView2のプライバシー・権限・オフライン](https://github.com/KoheiKasahara/Looment/issues/1) | なし |
+| P0-B | [#2 FFmpeg配布構成・h264_mf](https://github.com/KoheiKasahara/Looment/issues/2) | なし |
+| P0-C | [#3 Rust画像/EXIF・メモリ上限・HEIC](https://github.com/KoheiKasahara/Looment/issues/3) | CLI単独可、私的画像UIは#1後 |
+| P0-D | [#4 非AI選別アルゴリズム比較](https://github.com/KoheiKasahara/Looment/issues/4) | #3 |
+| P0-E | [#5 SQLite/HDD/Drive/5万枚PoC](https://github.com/KoheiKasahara/Looment/issues/5) | #3の予算/正規化契約 |
+| P1-A | [#6 索引・キャッシュ・復旧基盤](https://github.com/KoheiKasahara/Looment/issues/6) | #1 #3 #5 |
+| P1-B | [#7 選別・手動固定の永続化](https://github.com/KoheiKasahara/Looment/issues/7) | #4 #6 |
+| P1-C | [#8 Windows UI](https://github.com/KoheiKasahara/Looment/issues/8) | #1 #6 #7のAPI契約 |
+| P1-D | [#9 manifest・MP4・キャンセル](https://github.com/KoheiKasahara/Looment/issues/9) | #2 #6 #7、UI統合#8 |
+| P1-E | [#10 配布・SBOM・受入](https://github.com/KoheiKasahara/Looment/issues/10) | #1～#9の該当結果 |

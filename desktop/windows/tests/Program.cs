@@ -8,17 +8,17 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using Momentia.Desktop;
-using Momentia.NativePreview;
+using Looment.Desktop;
+using Looment.NativePreview;
 
-namespace Momentia.Desktop.Tests;
+namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
     [STAThread]
     private static int Main(string[] args)
     {
-        if (!ProcessPrivacy.TryApply("Momentia.Desktop.Tests.exe", requireInherited: false, testRejectRemoteDestination: false))
+        if (!ProcessPrivacy.TryApply("Looment.Desktop.Tests.exe", requireInherited: false, testRejectRemoteDestination: false))
         {
             Console.Error.WriteLine("privacy_policy");
             return 2;
@@ -250,7 +250,7 @@ internal static partial class Program
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var fixtureHost = new FixtureHost(fixtures);
-        var window = new MainWindow(fixtureHost) { Title = "Momentia — 合成通信テスト" };
+        var window = new MainWindow(fixtureHost) { Title = "Looment — 合成通信テスト" };
         int status = 1;
         app.Startup += async (_, _) =>
         {
@@ -504,7 +504,7 @@ internal static partial class Program
         Check(corner[3] == 255, "opaque review canvas");
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         Check(HostProcess.IsLocalAppDirectory(local), "local capture root");
-        string directory = Path.Combine(local, "MomentiaDesktopSmoke");
+        string directory = Path.Combine(local, "LoomentDesktopSmoke");
         Directory.CreateDirectory(directory);
         Check(HostProcess.IsLocalAppDirectory(directory), "local capture directory");
         string path = Path.Combine(directory, $"review-{Guid.NewGuid():N}.png");
@@ -622,7 +622,7 @@ internal static partial class Program
         Check(encoder.State == "verified", "encoder not verified");
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         Check(HostProcess.IsLocalAppDirectory(local), "local export test root");
-        string directory = Path.Combine(local, $"MomentiaDesktopSmokeExport-{Guid.NewGuid():N}");
+        string directory = Path.Combine(local, $"LoomentDesktopSmokeExport-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         Check(HostProcess.IsLocalAppDirectory(directory), "local export test directory");
         string output = Path.Combine(directory, "synthetic.mp4");
@@ -705,7 +705,7 @@ internal static partial class Program
         internal List<JsonObject> Cases { get; }
         internal Fixtures()
         {
-            using Stream stream = typeof(Fixtures).Assembly.GetManifestResourceStream("Momentia.Desktop.Tests.Protocol.fixtures.json")
+            using Stream stream = typeof(Fixtures).Assembly.GetManifestResourceStream("Looment.Desktop.Tests.Protocol.fixtures.json")
                 ?? throw new InvalidOperationException("missing fixture resource");
             Cases = JsonNode.Parse(stream)!.AsArray().Select(node => node!.AsObject()).ToList();
         }

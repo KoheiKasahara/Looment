@@ -161,13 +161,13 @@ impl VerifiedEncoder {
         runner: &Runner<'_>,
         work: &Directory,
         inputs: &[(SoundtrackFormat, String)],
-        options: momentia_frames::audio::AudioOptions,
+        options: looment_frames::audio::AudioOptions,
         duration_ms: u32,
     ) -> Result<(), Error> {
         let samples = samples_for_duration_ms(duration_ms);
         let fade = fade_out_samples(duration_ms);
         let (filter, complex) =
-            momentia_frames::audio::soundtrack_filter(inputs.len(), options, samples, fade)
+            looment_frames::audio::soundtrack_filter(inputs.len(), options, samples, fade)
                 .ok_or(Error::InvalidManifest)?;
         let mut args: Vec<&str> = vec![
             "-hide_banner",

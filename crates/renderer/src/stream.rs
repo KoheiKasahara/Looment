@@ -14,7 +14,7 @@ use std::{
 };
 
 use image::RgbImage;
-use momentia_frames::{Frame, KenBurns, Layer, Overlay, Timeline, TransitionKind};
+use looment_frames::{Frame, KenBurns, Layer, Overlay, Timeline, TransitionKind};
 
 use crate::{
     Control, Error, Phase, PhotoFit, Preset, TitleSlide, Transition, VerifiedEncoder,
@@ -120,7 +120,7 @@ pub(crate) fn render(job: &Job<'_>, sources: Vec<Source>, lengths: &[u32]) -> Re
                             }
                             None => None,
                         };
-                        momentia_frames::mix(mix.kind, mix.t, a, b, composer.dimensions, &mut out);
+                        looment_frames::mix(mix.kind, mix.t, a, b, composer.dimensions, &mut out);
                     }
                 }
                 stdin.write_all(&out)?;
@@ -171,7 +171,7 @@ impl Composer<'_> {
             } => {
                 let t = (layer.local as f64 + 0.5) / f64::from(*frames);
                 let (zoom, center) = motion.at(t, dimensions);
-                momentia_frames::sample_zoom(base, dimensions, zoom, center, out);
+                looment_frames::sample_zoom(base, dimensions, zoom, center, out);
                 if let Some(overlay) = overlay {
                     overlay.apply(out);
                 }
@@ -192,7 +192,7 @@ impl Composer<'_> {
                 let fitted = if *size == dimensions {
                     frame
                 } else {
-                    momentia_image_poc::fit_rgb(&frame, dimensions, fit.image())
+                    looment_image_poc::fit_rgb(&frame, dimensions, fit.image())
                 };
                 out.copy_from_slice(fitted.as_raw());
                 if let Some(overlay) = overlay {
@@ -274,7 +274,7 @@ impl Composer<'_> {
 }
 
 fn clip_size(source: (u32, u32), frame: (u32, u32), fit: PhotoFit) -> (u32, u32) {
-    momentia_frames::clip_size(source, frame, fit == PhotoFit::Fill)
+    looment_frames::clip_size(source, frame, fit == PhotoFit::Fill)
 }
 
 /// The caption and date drawn once and kept as a layer over moving frames.

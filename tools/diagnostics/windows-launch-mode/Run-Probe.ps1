@@ -12,11 +12,11 @@ $root = Assert-LocalPath $WorkRoot
 $gccExe = Assert-LocalPath $Gcc
 $sdk = Assert-LocalPath $DotnetSdk
 $runtime = Find-Runtime $RuntimeRoot
-$run = New-Item -ItemType Directory -Path (Join-Path $root ('momentia-mode-' + [Guid]::NewGuid().ToString('N')))
+$run = New-Item -ItemType Directory -Path (Join-Path $root ('looment-mode-' + [Guid]::NewGuid().ToString('N')))
 $intermediate = "-p:BaseIntermediateOutputPath=$($run.FullName)/obj/"
 $project = Join-Path $PSScriptRoot 'LaunchMode.csproj'
 $output = Join-Path $run.FullName 'app'
-$seed = Join-Path $run.FullName 'Momentia.EmptyChild.exe'
+$seed = Join-Path $run.FullName 'Looment.EmptyChild.exe'
 $saved = @{}
 try {
     Set-ProcessEnvironment @{
@@ -35,7 +35,7 @@ try {
 
     function New-ChildFolder([string] $Name) {
         $folder = New-Item -ItemType Directory -Path (Join-Path $run.FullName $Name)
-        [IO.File]::Copy($seed, (Join-Path $folder.FullName 'Momentia.EmptyChild.exe'), $false)
+        [IO.File]::Copy($seed, (Join-Path $folder.FullName 'Looment.EmptyChild.exe'), $false)
         return $folder.FullName
     }
     Invoke-Tool $probe @('policy')

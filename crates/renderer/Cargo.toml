@@ -1,5 +1,5 @@
 [package]
-name = "momentia-renderer"
+name = "looment-renderer"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
@@ -7,9 +7,9 @@ publish = false
 
 [dependencies]
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
-momentia-frames = { path = "../frames" }
-momentia-image-poc = { path = "../../pocs/images" }
-momentia-windows-privacy = { path = "../windows-privacy" }
+looment-frames = { path = "../frames" }
+looment-image-poc = { path = "../../pocs/images" }
+looment-windows-privacy = { path = "../windows-privacy" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 sha2 = { version = "=0.11.1", default-features = false }

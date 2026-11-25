@@ -3,7 +3,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 
-namespace Momentia.Desktop;
+namespace Looment.Desktop;
 
 internal interface IHostSession : IAsyncDisposable
 {
@@ -39,7 +39,7 @@ internal static class Protocol
 
     static Protocol()
     {
-        using Stream schema = typeof(Protocol).Assembly.GetManifestResourceStream("Momentia.Desktop.Protocol.v1.json")
+        using Stream schema = typeof(Protocol).Assembly.GetManifestResourceStream("Looment.Desktop.Protocol.v1.json")
             ?? throw new InvalidOperationException("missing_desktop_protocol");
         using var document = JsonDocument.Parse(schema);
         JsonElement limits = document.RootElement.GetProperty("x-limits");

@@ -3,15 +3,15 @@ use crate::{
     protocol::{Fault, Result, page},
 };
 use base64::Engine;
-use momentia_catalog::{
+use looment_catalog::{
     CaptureMetadata, ExactContent, FeatureRow, LocationId, MediaId, MediaRow, RevisionId,
     SelectionRow, SourceEntry, SourceId, SourceRow, TrustedCapture,
 };
-use momentia_catalog::{
+use looment_catalog::{
     Catalog, GeneratedLocalProof, LocalAnalysisApproval, LocalSourceEnrollment, LocalSourceIntent,
     MAX_PERSONAL_ITEMS, MediaWorker, SourceGuidance, SourceKind, SyntheticWorkspace,
 };
-use momentia_projects as projects;
+use looment_projects as projects;
 use projects::{
     AssetKey, CatalogItem, CatalogSnapshot, ContentEvidence, Edit, FeatureRecord, LocalCapture,
     LocalDay, PlanHeader, ProjectId, ProjectSettings, ProjectState, Quality, Revision,
@@ -223,8 +223,8 @@ impl Core {
         }
         let enrollment = if cfg!(feature = "local-source-test")
             && let (Some(_), Some(json)) = (
-                option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE"),
-                option_env!("MOMENTIA_LOCAL_SOURCE_TEST_SCOPE_JSON"),
+                option_env!("LOOMENT_SYNTHETIC_TEST_NAMESPACE"),
+                option_env!("LOOMENT_LOCAL_SOURCE_TEST_SCOPE_JSON"),
             ) {
             let proof: GeneratedLocalProof = serde_json::from_str(json)?;
             LocalSourceEnrollment::generated_test(proof, &mut catalog)?
@@ -248,7 +248,7 @@ impl Core {
     }
 
     pub fn personal_local(&self) -> bool {
-        self.enrollment.state() == momentia_catalog::LocalSourceState::PersonalLocal
+        self.enrollment.state() == looment_catalog::LocalSourceState::PersonalLocal
     }
 
     pub fn require_source(&self, id: &str) -> Result<&demo::Scope> {
@@ -554,7 +554,7 @@ impl Core {
         &self,
         worker: &MediaWorker,
         key: AssetKey,
-    ) -> Result<(ExactContent, momentia_catalog::ApprovedRenderSource)> {
+    ) -> Result<(ExactContent, looment_catalog::ApprovedRenderSource)> {
         let media = MediaId(key.media_id);
         let mut member = None;
         for source in self.read_sources() {
@@ -603,25 +603,25 @@ impl Core {
             ),
             _ => None,
         };
-        let location = momentia_renderer::SourceLocation {
+        let location = looment_renderer::SourceLocation {
             approved_root: approved.root,
             relative_file: approved.relative,
-            identity: Some(momentia_renderer::SourceIdentity {
+            identity: Some(looment_renderer::SourceIdentity {
                 root: approved.root_identity,
                 file: approved.identity,
             }),
         };
         let preset = match args.output {
-            projects::OutputLayout::Landscape1080p => momentia_renderer::Preset::Landscape1080p,
-            projects::OutputLayout::Portrait1080p => momentia_renderer::Preset::Portrait1080p,
-            projects::OutputLayout::Square1080p => momentia_renderer::Preset::Square1080p,
+            projects::OutputLayout::Landscape1080p => looment_renderer::Preset::Landscape1080p,
+            projects::OutputLayout::Portrait1080p => looment_renderer::Preset::Portrait1080p,
+            projects::OutputLayout::Square1080p => looment_renderer::Preset::Square1080p,
         };
         let fit = match args.photo_fit {
-            projects::PhotoFit::Letterbox => momentia_renderer::PhotoFit::Letterbox,
-            projects::PhotoFit::BlurredBackground => momentia_renderer::PhotoFit::BlurredBackground,
-            projects::PhotoFit::Fill => momentia_renderer::PhotoFit::Fill,
+            projects::PhotoFit::Letterbox => looment_renderer::PhotoFit::Letterbox,
+            projects::PhotoFit::BlurredBackground => looment_renderer::PhotoFit::BlurredBackground,
+            projects::PhotoFit::Fill => looment_renderer::PhotoFit::Fill,
         };
-        let frame = momentia_renderer::preview_frame(
+        let frame = looment_renderer::preview_frame(
             self.workspace.render_path(),
             &location,
             evidence.byte_length,
@@ -654,7 +654,7 @@ impl Core {
                     Vec::new()
                 };
                 let max_sources = if self.personal_local() {
-                    momentia_catalog::MAX_PERSONAL_SOURCES
+                    looment_catalog::MAX_PERSONAL_SOURCES
                 } else {
                     1
                 };
@@ -674,7 +674,7 @@ impl Core {
             }
             "local_source_prepare" => {
                 let args: LocalPrepareArgs = request.decode()?;
-                if self.enrollment.state() != momentia_catalog::LocalSourceState::PrivacyGatePending
+                if self.enrollment.state() != looment_catalog::LocalSourceState::PrivacyGatePending
                 {
                     self.source()?;
                 }
@@ -819,7 +819,7 @@ impl Core {
                         let revision = item["source"]["revision_id"].as_i64();
                         if let Some(revision) = revision
                             && self.catalog.revision_format(RevisionId(revision))?
-                                == Some(momentia_catalog::MediaFormat::Video)
+                                == Some(looment_catalog::MediaFormat::Video)
                         {
                             item["format"] = json!("video");
                         }

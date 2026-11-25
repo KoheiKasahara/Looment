@@ -30,8 +30,8 @@ use windows::{
 };
 
 const APP_URL: &str = "https://tauri.localhost/";
-const PASSED: &str = "Momentia check passed";
-const FAILED: &str = "Momentia check failed";
+const PASSED: &str = "Looment check passed";
+const FAILED: &str = "Looment check failed";
 
 struct PreviewState {
     root: PreviewRoot,
@@ -115,7 +115,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         .invoke_handler(tauri::generate_handler![preview])
         .setup(move |app| {
             let run = tempfile::Builder::new()
-                .prefix("momentia-webview-poc-")
+                .prefix("looment-webview-poc-")
                 .tempdir()?;
             let root = PreviewRoot::create(&run.path().join("media"))?;
             let profile = run.path().join("profile");
@@ -150,7 +150,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "preview",
                 WebviewUrl::External(Url::parse("about:blank")?),
             )
-            .title("Momentia WebView2 PoC")
+            .title("Looment WebView2 PoC")
             .inner_size(480.0, 400.0)
             .visible(false)
             .devtools(false)
@@ -168,7 +168,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             .on_new_window(|_, _| NewWindowResponse::Deny);
             if self_check {
                 builder = builder
-                    .initialization_script("window.__MOMENTIA_SELF_CHECK__ = true;")
+                    .initialization_script("window.__LOOMENT_SELF_CHECK__ = true;")
                     .on_document_title_changed(move |window, title| {
                         if title != PASSED && title != FAILED {
                             return;
@@ -274,7 +274,7 @@ fn main() -> std::process::ExitCode {
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(_) => {
-            eprintln!("Momentia WebView2 PoC could not start");
+            eprintln!("Looment WebView2 PoC could not start");
             std::process::ExitCode::FAILURE
         }
     }

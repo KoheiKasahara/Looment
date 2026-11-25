@@ -36,8 +36,8 @@ pub enum Image {
 impl Image {
     pub const fn name(self) -> &'static str {
         match self {
-            Self::DesktopHost => "momentia-desktop-host.exe",
-            Self::MediaWorker => "momentia-media-worker.exe",
+            Self::DesktopHost => "looment-desktop-host.exe",
+            Self::MediaWorker => "looment-media-worker.exe",
             Self::Ffmpeg => "ffmpeg.exe",
             Self::Ffprobe => "ffprobe.exe",
         }

@@ -1,8 +1,8 @@
 # ローカル索引・画像worker基盤
 
-2026-11-23 / [Issue #6](https://github.com/KoheiKasahara/Momentia/issues/6)
+2026-11-23 / [Issue #6](https://github.com/KoheiKasahara/Looment/issues/6)
 
-`crates/catalog` は Windows の製品用カタログと `momentia-media-worker.exe` を提供する。P0-E の Windows ファイルガード、走査、SQLite 起動・バックアップ処理を共有し、`pocs/catalog` のベンチマークと復旧試験の入口を維持した。[P0-E の測定](poc-catalog.md)
+`crates/catalog` は Windows の製品用カタログと `looment-media-worker.exe` を提供する。P0-E の Windows ファイルガード、走査、SQLite 起動・バックアップ処理を共有し、`pocs/catalog` のベンチマークと復旧試験の入口を維持した。[P0-E の測定](poc-catalog.md)
 
 ## 索引・改訂・完全一致
 
@@ -19,11 +19,11 @@ HEIC/HEIF、動画、その他の既知の未対応形式は拡張子とファ�
 
 `DriveMirror`、`DriveStream`、`UnverifiedProvider` は登録時から判定保留として記録し、それぞれの準備案内を返す。列挙、属性取得、本文の読み込みをしない。登録済みのプロバイダー範囲をローカルとして登録し直す要求も、既知パスの比較で拒否する。ネイティブ走査は直接マウントされたローカルNTFSを明示選択したルートに限る。Windowsの属性で把握できない任意の同期プロバイダーを自動識別する機能は提供していない。[Google Drive のミラーとストリーミング](https://support.google.com/drive/answer/13401938)・[Driveのオフライン準備](https://support.google.com/drive/answer/2375012)
 
-必要なファイルだけをユーザーがWindows側でオフライン保存し、アプリが生成した空のローカル取込フォルダにコピーできる。信頼済みホストが確認済みファイルを1つ指定すると、そのファイル名だけを登録してガードし、同じ場所の他のファイルは列挙しない。Momentiaは元のDriveファイルをコピー操作の入力として開かない。ローカル取込コピーの保存先は `%LOCALAPPDATA%\Momentia\media-intake` 内。
+必要なファイルだけをユーザーがWindows側でオフライン保存し、アプリが生成した空のローカル取込フォルダにコピーできる。信頼済みホストが確認済みファイルを1つ指定すると、そのファイル名だけを登録してガードし、同じ場所の他のファイルは列挙しない。Loomentは元のDriveファイルをコピー操作の入力として開かない。ローカル取込コピーの保存先は `%LOCALAPPDATA%\Looment\media-intake` 内。
 
 ## worker、キャッシュ、復旧
 
-- 単一のカタログwriterがSQLite WAL、外部キー、`synchronous=FULL` を使用する。保存先は Windows Known Folder の固定NTFSにある `%LOCALAPPDATA%\Momentia\catalog`。アプリIDとschema versionを読み取りで照合し、同名の別SQLiteファイルはWALに変更せず拒否する。DB、writer、WAL、SHM、rollback journalのハードリンクとreparseも拒否する。[SQLite WAL](https://www.sqlite.org/wal.html)
+- 単一のカタログwriterがSQLite WAL、外部キー、`synchronous=FULL` を使用する。保存先は Windows Known Folder の固定NTFSにある `%LOCALAPPDATA%\Looment\catalog`。アプリIDとschema versionを読み取りで照合し、同名の別SQLiteファイルはWALに変更せず拒否する。DB、writer、WAL、SHM、rollback journalのハードリンクとreparseも拒否する。[SQLite WAL](https://www.sqlite.org/wal.html)
 - カタログv3は保存元・素材IDの索引を持つ。保存元ごとに要求されたページ分だけを取得して統合し、採用フィルターは保存済み計画の素材キーを探す。旧版DBとバックアップをv3へ移行しても保存済み選別版を読み出せる。[実索引と候補ページの5万件試験](desktop-index-scale.md)
 - 書込APIを持つRustホストがジョブを永続化する。キューは32件、解析要求は最大64候補、列挙workerの結果チャネルは32枠、内部フレームは最大400 KiB。ページ取得は最大500件。ホストのバックグラウンドで `run_next` を実行し、別の読み取り専用 `ProgressReader` で待機・進捗を取得できる。
 - 固定の子exeをshellなしで起動し、Windows Job Objectに割り当てた後に要求を送る。子プロセスは1つ、Job Objectの最大コミット量は512 MiB。画像処理でも #3 のメモリ予算を使用する。期限・キャンセルではJobを閉じて終了させ、終了が確定するまでは同じexecutorで後続workerを起動しない。[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)・[画像PoC](poc-images.md)

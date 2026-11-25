@@ -5,7 +5,7 @@
 ## 開発者が用意する
 
 1. [README の手順](../README.md) に従い、PowerShell 7.2 以降で `tools/dev/Build.ps1` を実行する。WPF、Rust ホスト、メディアワーカーを、同じリビジョンの固定 lock から Release ビルドする。依存の準備が必要な場合は接続中に済ませる。このスクリプトは NuGet の外部フィードを使わず、Cargo もキャッシュでビルドする。
-2. `out/local-demo/<ビルド>/app/` に WPF の exe と managed DLL、deps.json、runtimeconfig.json、`momentia-desktop-host.exe`、`momentia-media-worker.exe` の6ファイルを揃える。同じビルドの `artifact-manifest.json` と `app/` を [配布前監査](release-audit.md) に渡す。ネイティブのリンクマップが必要なら `Build.ps1 -LinkMaps` で生成する。マップや `build.json` にはローカルパスが含まれるため手元で扱う。
+2. `out/local-demo/<ビルド>/app/` に WPF の exe と managed DLL、deps.json、runtimeconfig.json、`looment-desktop-host.exe`、`looment-media-worker.exe` の6ファイルを揃える。同じビルドの `artifact-manifest.json` と `app/` を [配布前監査](release-audit.md) に渡す。ネイティブのリンクマップが必要なら `Build.ps1 -LinkMaps` で生成する。マップや `build.json` にはローカルパスが含まれるため手元で扱う。
 3. 受入環境に Microsoft 公式 Windows x64 **.NET Desktop Runtime** の最新サポート中の .NET 10 パッチを用意する。2026-11-23 現在は 10.0.15。オフラインの試験機には外部から取得した公式インストーラーを持ち込み、配布前に公式メタデータの SHA-512 と Microsoft Authenticode を確認する。タスク専用フォルダーでの試験には、対応する Core と Desktop の x64 ZIP を双方検証して同じ `dotnet` ルートに展開し、起動シェルでのみ `DOTNET_ROOT_X64` を指定できる。公開や家族への転送用のランタイム束は用意していない。[.NET 10 ダウンロード](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)・[公式 SHA-512](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)
 4. 変換まで試す場合は [P0-B](poc-encoder.md) と同一の検証済み FFmpeg / ffprobe および DLL 一式を、利用者が用意した別のローカルフォルダーに置く。配布前監査で既知ハッシュと一致を確認する。ソースや DLL が異なる FFmpeg ビルドを使う場合は、そのビルドの出力・プライバシー・ライセンスを確認する。
 
@@ -26,4 +26,4 @@
 | #3 画像入力 | JPEG/PNG の制限付きローカル処理を検証。 | HEIC/HEIF が支配的なライブラリでは入力形式の対応を別途確認する。[画像 PoC](poc-images.md) |
 | #5 保存場所 | NVMe/NTFS で合成50,000件のメタデータ走査と、少数の画像デコードを計測した。 | 実 Google Drive の Mirror/Stream、外付け HDD の処理中切断・再接続・復帰と無意図の再取得防止を対象端末で確認する。[カタログ PoC](poc-catalog.md) |
 | #6–#9 操作と書き出し | 統合ビルドの合成索引、手動修正と再読込、書き出し・取消・再試行、原本保全を確認した。レンダラー単体で縦と横の両プリセット、120枠、ディスク容量不足、途中終了からの復帰を測定した。 | 受け取り側の端末・保存場所での実用確認を行う。[レンダラー](renderer.md) |
-| #10 配布 | 統合デモ6ファイルのハッシュ、Windows 向け SBOM と第三者通知の根拠、検証済み FFmpeg、実際の .NET ランタイムを確認した。 | Momentia 自身の LICENSE、配布許諾と範囲、署名方式、同梱物と最終通知を確定する。導入時に使うインストーラーと同じパッケージで再監査する。[監査手順](release-audit.md) |
+| #10 配布 | 統合デモ6ファイルのハッシュ、Windows 向け SBOM と第三者通知の根拠、検証済み FFmpeg、実際の .NET ランタイムを確認した。 | Looment 自身の LICENSE、配布許諾と範囲、署名方式、同梱物と最終通知を確定する。導入時に使うインストーラーと同じパッケージで再監査する。[監査手順](release-audit.md) |

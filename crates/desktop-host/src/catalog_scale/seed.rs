@@ -1,11 +1,11 @@
 use super::{PROJECT_NAME, check_namespace};
 use crate::{NAMESPACE, core::selection_item, demo};
-use momentia_catalog::{
+use looment_catalog::{
     CaptureMetadata, CaptureOffsetStatus, CaptureProvenance, Catalog, EntryStatus, ExactContent,
     FeatureRow, JobState, LocationId, MediaId, MediaWorker, RevisionId, SelectionRow, SourceKind,
     SyntheticWorkspace, TrustedCapture,
 };
-use momentia_projects as projects;
+use looment_projects as projects;
 use rusqlite::params;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -15,12 +15,12 @@ use std::time::{Duration, Instant};
 
 const ROWS: i64 = 50_000;
 const PICKS: [i64; 3] = [4, 25_000, 49_999];
-const NORMALIZATION: &str = "momentia-srgb8-fit256-v1";
-const HASH: &str = "momentia-image-hash64-v1";
-const METRICS: &str = "momentia-selection-metrics-v1-poc";
+const NORMALIZATION: &str = "looment-srgb8-fit256-v1";
+const HASH: &str = "looment-image-hash64-v1";
+const METRICS: &str = "looment-selection-metrics-v1-poc";
 
 fn marker(number: i64) -> String {
-    format!("Momentia generated index fixture {number:05}\n")
+    format!("Looment generated index fixture {number:05}\n")
 }
 
 fn number(relative: Vec<u8>) -> i64 {
@@ -43,7 +43,7 @@ fn number(relative: Vec<u8>) -> i64 {
 fn seed_real_index() -> Result<(), Box<dyn std::error::Error>> {
     check_namespace(NAMESPACE).expect("set a fresh compile-time test namespace");
     let worker = MediaWorker::new(&PathBuf::from(
-        std::env::var_os("MOMENTIA_SCALE_WORKER").unwrap(),
+        std::env::var_os("LOOMENT_SCALE_WORKER").unwrap(),
     ))?;
     let workspace = SyntheticWorkspace::open(NAMESPACE)?;
     let mut catalog = Catalog::open_synthetic_sandbox(NAMESPACE)?;

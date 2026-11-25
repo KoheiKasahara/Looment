@@ -1,4 +1,4 @@
-use momentia_image_poc::{Analysis, CaptureTime, ExifSource, OffsetStatus};
+use looment_image_poc::{Analysis, CaptureTime, ExifSource, OffsetStatus};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct Day {

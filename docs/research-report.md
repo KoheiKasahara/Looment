@@ -1,4 +1,4 @@
-# Momentia OSS調査報告
+# Looment OSS調査報告
 
 調査日: **2026-11-23（日本時間）** / 状態: **静的調査・設計選定完了。Windows PoC、配布物監査、性能測定は未実施**
 
@@ -6,7 +6,7 @@
 
 **Windows 11 x64 / Tauri 2 + React + TypeScript / Rust / SQLite / FFmpeg CLI** を推奨する。画像処理は `image`、`image_hasher`、`kamadak-exif` の小さなライブラリを中心に、完全重複、近接連写、品質の相対順位、日付・イベント配分を別々の段階にする。**SSIM・ORBは比較PoCのみ**とし、初期MVPの実行時依存には加えない。
 
-完成アプリの移植より、必要な画像処理だけを採用し、Momentiaの原本不変・無断通信なし・手動修正保持をバックエンドで一貫して守る方がよいという設計判断である。Windows上の性能優位を実測した結論ではない。
+完成アプリの移植より、必要な画像処理だけを採用し、Loomentの原本不変・無断通信なし・手動修正保持をバックエンドで一貫して守る方がよいという設計判断である。Windows上の性能優位を実測した結論ではない。
 
 - Czkawka CoreはMITだが画像以外の依存や削除経路も大きい。直接依存は見送り、重複候補の段階化や探索設計を参考にする。
 - SlideshowのMIT部分は、manifest、手動編集保持、整数フレーム配分の一部流用候補。ただしRemotion全体を含む依存の配布条件は別である。
@@ -14,13 +14,13 @@
 - weekly-slideshow-engineとphotoToolsは許諾を確認できず、コードをコピーしない。
 - 動画は1枚30フレーム・30fps、ハードカット、音声なしから始める。GPL/nonfreeを有効にしないFFmpegと`h264_mf`が配布候補だが、Windows実エンコードと対応ソース・ライセンス確認が採用ゲートとなる。
 
-今回、第三者の実装コードをMomentiaへ取り込んでいない。MVPの決定事項は [architecture-decision.md](architecture-decision.md)、具体的なフロー・データモデル・PoCは [mvp-plan.md](mvp-plan.md)、配布義務は [oss-license-matrix.md](oss-license-matrix.md)、未決事項は [open-questions.md](open-questions.md) を正とする。
+今回、第三者の実装コードをLoomentへ取り込んでいない。MVPの決定事項は [architecture-decision.md](architecture-decision.md)、具体的なフロー・データモデル・PoCは [mvp-plan.md](mvp-plan.md)、配布義務は [oss-license-matrix.md](oss-license-matrix.md)、未決事項は [open-questions.md](open-questions.md) を正とする。
 
 ## 2. 調査方法と証拠の範囲
 
 ### 2.1 既存資料の確認
 
-作業基準は既存main [`3f3edb3ac0a9f4170a7e4fbdcf5441c33a598335`](https://github.com/KoheiKasahara/Momentia/commit/3f3edb3ac0a9f4170a7e4fbdcf5441c33a598335)。最初にREADME.mdとdocs配下の全資料を読み、以下を保護した。
+作業基準は既存main [`3f3edb3ac0a9f4170a7e4fbdcf5441c33a598335`](https://github.com/KoheiKasahara/Looment/commit/3f3edb3ac0a9f4170a7e4fbdcf5441c33a598335)。最初にREADME.mdとdocs配下の全資料を読み、以下を保護した。
 
 - [README.md](../README.md)
 - [product-requirements.md](product-requirements.md)
@@ -47,7 +47,7 @@ GitHubのrepository/commit/tree/file/release/Actions API、固定コミットの
 
 ## 3. 指定6候補の比較
 
-| 候補 | 主機能/言語 | Momentiaで有用な点 | ライセンス確認 | 採否 |
+| 候補 | 主機能/言語 | Loomentで有用な点 | ライセンス確認 | 採否 |
 |---|---|---|---|---|
 | qarmin/czkawka | Rust、重複/類似画像・ファイル整理 | サイズ→部分hash→全体hash、BK-tree、停止・キャッシュ | CoreはMIT。GUI/依存/試験素材は別 | **設計参考・将来の部分流用候補**。直接依存はMVP不採用 |
 | feliperun/slideshow | TS/React、写真・動画・演出・manifest | 手動編集保持、フレーム整数配分、描画を解析から分離 | 本体MIT。Remotion独自条件、FFmpeg等は別 | **一部流用候補**。必要部分を将来固定SHAで移植 |
@@ -78,10 +78,10 @@ GitHubのrepository/commit/tree/file/release/Actions API、固定コミットの
 - [czkawka_core/Cargo.toml](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/Cargo.toml): Rust2024、MSRV1.94.1、MIT、image 0.25、image_hasher3.1 + fast_resize_unstable、rayon、crossbeam、hamming、BLAKE3/xxHash/CRC、serde/bincode。音楽解析のlofty/symphonia/rusty-chromaprint、zip/PDF/7z/tar系、RAW、HEIF/AVIF、similario_core、little_exif、trashも必須依存。画像だけに限定するfeatureはない。default=[]は「軽い」という意味ではない。
 - [LICENSE_MIT](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/LICENSE_MIT): coreのコードはMIT。copyright/permission noticeの保持が必要。coreのlicenseだけで全依存・GUI・アイコン・test assetsのlicenseを代表できない。[test resources向け別ライセンスファイル](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/LICENSE_CC_BY_4_TEST_FILES)も存在するため、コード以外を安易に持ち込まない。
 - [similar_images/core.rs](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/src/tools/similar_images/core.rs): collect_image_file_entryでデコード→image_hasher。compute_hashes_for_imageで任意の反転/90度回転対応、BK-tree+Hamming探索、キャッシュ、停止フラグ、rayon並列処理を持つ。collect_image_file_entryはhash_algを設定するがpreproc_dctを呼ばないため、「Coreの標準がpHash」と決めつけない。
-- 同ファイルのfind_similar_hashes→merge_overlapping_groupsはDisjointSetで重なるグループを推移結合。A≈B、B≈CのときAとCが離れていても同一グループになる。重複整理アプリには合理的でも、連写の代表選択では多様な瞬間の取りこぼしを生みうる。Momentiaでは代表との距離/グループ最大時刻幅を別途制約する。
+- 同ファイルのfind_similar_hashes→merge_overlapping_groupsはDisjointSetで重なるグループを推移結合。A≈B、B≈CのときAとCが離れていても同一グループになる。重複整理アプリには合理的でも、連写の代表選択では多様な瞬間の取りこぼしを生みうる。Loomentでは代表との距離/グループ最大時刻幅を別途制約する。
 - [similar_images/traits.rs](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/src/tools/similar_images/traits.rs): Search::searchの末尾がdelete_filesを呼ぶ。delete_filesはDeleteMethod::Noneなら処理しない。よってcoreを使うPoCではNoneを明示し変更不能にするadapterが必須。[common/deletion.rs](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/src/common/deletion.rs)には削除/ゴミ箱/ハードリンク処理がある。削除が勝手に既定で動くと確認したわけではない。
-- [common/image.rs](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/src/common/image.rs): get_dynamic_image_from_pathは500MiBのファイルサイズ上限→通常形式をstd::fs::readで全量読み込み→decode→20億画素上限を確認する。EXIF向き補正・panic捕捉はあるが、画素上限はデコード後。Momentiaに必要な事前画素上限・worker RAM制約の代わりにならない。traceにフルパスを含む。これは静的に確認した挙動で、実際にメモリ事故が起きたという報告ではない。
-- [common/cache.rs](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/src/common/cache.rs): path/size/mtimeとversion付き独自cache。missing pathをcacheから整理するオプションがあるため、HDD未接続と削除済みを区別するMomentiaのDB索引を置換しない。
+- [common/image.rs](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/src/common/image.rs): get_dynamic_image_from_pathは500MiBのファイルサイズ上限→通常形式をstd::fs::readで全量読み込み→decode→20億画素上限を確認する。EXIF向き補正・panic捕捉はあるが、画素上限はデコード後。Loomentに必要な事前画素上限・worker RAM制約の代わりにならない。traceにフルパスを含む。これは静的に確認した挙動で、実際にメモリ事故が起きたという報告ではない。
+- [common/cache.rs](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/src/common/cache.rs): path/size/mtimeとversion付き独自cache。missing pathをcacheから整理するオプションがあるため、HDD未接続と削除済みを区別するLoomentのDB索引を置換しない。
 - [duplicate/core.rs](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/src/tools/duplicate/core.rs): サイズ→prehash→full hashの段階化、キャッシュ再使用は設計参考になる。厳密完全重複の最終判定には暗号学的全体hash（必要ならbytes再比較）を使用する。
 - [common/bk_tree/mod.rs](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/src/common/bk_tree/mod.rs): arena構造のBK-tree。先頭にEugene Bulkinのrust-bk-tree 0.5.0 (MIT)由来表示があり、部分流用時はこの由来も維持する。
 - [.github/workflows/windows.yml](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/.github/workflows/windows.yml): Windows用クロスビルドと、windows-latest上cargo testを別jobとして定義。
@@ -97,18 +97,18 @@ GitHubのrepository/commit/tree/file/release/Actions API、固定コミットの
 
 - TypeScript/React、Node>=22、pnpm11。主要依存はRemotion4.0.489、Sharp0.35.3、ExifReader4.41.0、Zod4.3.6等でmanifestは固定版指定。`pnpm-lock.yaml`あり（全推移依存のlicense/脆弱性監査までは未実施）。[package](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/package.json)
 - `analyzeAssets` は直下ファイルを列挙し4workerで処理。サイズ/mtime/設定/パイプライン版に基づくキャッシュ、EXIF日付、正規化JPEG・サムネイル・背景生成、動画の短い区間切出しを備える。再帰的な数万枚index、切断ドライブ管理、完全同一hash、品質ランキングはこの実装の役割ではない。[analyze-assets.ts](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/src/analysis/analyze-assets.ts)
-- **`perceptualHash`という名前だが、実装は8×8グレースケールの平均との大小比較、すなわちaHashでありDCT pHashではない。** 同ファイルの`hammingDistance`を使う。画像全候補の先行要素を総当たりし距離3以下を重複候補にするため最悪O(N²)。N=50,000なら約12.5億pairで、Momentiaへそのまま移植しない。[hash.ts](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/src/analysis/hash.ts)
-- イベントgroupは「前の素材との差が20分以内」なら連鎖させる。連続的に撮り続けると長い日全体へつながる。Momentiaではevent上限とburst類似groupを分ける。
-- `allocateFrames`は重み・最小/最大フレームを守り整数単位で配分する純TSロジック。外部依存が小さく部分移植候補。ただしMomentiaで使う際は入力の正数/有限値、重複ID、空配列等を自身の契約で制約する。[allocation.ts](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/src/timeline/allocation.ts)
-- `applyManualEdits`はscene番号が変わっても素材ID集合とscene typeでユーザー変更を再適用する。Momentiaは安定media IDと選択snapshotを中心に独立設計すると再scanでも編集を保持しやすい。[manual-edits.ts](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/src/editor/manual-edits.ts)
+- **`perceptualHash`という名前だが、実装は8×8グレースケールの平均との大小比較、すなわちaHashでありDCT pHashではない。** 同ファイルの`hammingDistance`を使う。画像全候補の先行要素を総当たりし距離3以下を重複候補にするため最悪O(N²)。N=50,000なら約12.5億pairで、Loomentへそのまま移植しない。[hash.ts](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/src/analysis/hash.ts)
+- イベントgroupは「前の素材との差が20分以内」なら連鎖させる。連続的に撮り続けると長い日全体へつながる。Loomentではevent上限とburst類似groupを分ける。
+- `allocateFrames`は重み・最小/最大フレームを守り整数単位で配分する純TSロジック。外部依存が小さく部分移植候補。ただしLoomentで使う際は入力の正数/有限値、重複ID、空配列等を自身の契約で制約する。[allocation.ts](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/src/timeline/allocation.ts)
+- `applyManualEdits`はscene番号が変わっても素材ID集合とscene typeでユーザー変更を再適用する。Loomentは安定media IDと選択snapshotを中心に独立設計すると再scanでも編集を保持しやすい。[manual-edits.ts](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/src/editor/manual-edits.ts)
 - `renderSlideshow`はRemotion描画を15秒単位にcacheし、FFmpegで音声を結合。固定1秒MVPに対してブラウザ描画runtimeが重く、直接FFmpegの方が構成を小さくできる。[render.ts](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/src/rendering/render.ts)
 
 #### ライセンス・安全性・Windows
 
 - ルート[LICENSE](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/LICENSE)はMIT、Copyright 2026 Felipe Run。実コードを複製/移植するなら著作権表示とMIT本文を配布物に残す。**MITのSlideshow本体とRemotion、Sharp系nativeライブラリ、FFmpeg等の第三者条件は別。**
 - 主要分析/描画/編集コードを検索・読解した範囲ではクラウドAI、画像upload、telemetry送信処理は発見していない。ただしRemotionとChromium等の推移依存・初回ブラウザ取得の通信は別途実行時監査が必要。「完全通信なし」とは断定しない。
-- editorは`127.0.0.1`でVite serverを開き、ローカル素材をHTTP配信、PUTで手動編集JSONを保存。assetsのallowlistとpath containmentはあるが、Momentiaでは外部サーバーを持たずTauri IPC/asset protocolに置換する。自作APIのOrigin/CSRF/token検証は当該middlewareでは見つからない（Vite全体の防御を含む実証的脆弱性判定は未実施）。[server.ts](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/src/editor/server.ts)
-- FFmpegを`execFile`/`spawn`引数配列で呼ぶ点は良い。一方、render browserには`ignoreCertificateErrors:true`、publicDirにproject root設定があり、安全な既定値として継承しない。入力と出力の同一性、link先、出力先重複をMomentia側で検査する。
+- editorは`127.0.0.1`でVite serverを開き、ローカル素材をHTTP配信、PUTで手動編集JSONを保存。assetsのallowlistとpath containmentはあるが、Loomentでは外部サーバーを持たずTauri IPC/asset protocolに置換する。自作APIのOrigin/CSRF/token検証は当該middlewareでは見つからない（Vite全体の防御を含む実証的脆弱性判定は未実施）。[server.ts](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/src/editor/server.ts)
+- FFmpegを`execFile`/`spawn`引数配列で呼ぶ点は良い。一方、render browserには`ignoreCertificateErrors:true`、publicDirにproject root設定があり、安全な既定値として継承しない。入力と出力の同一性、link先、出力先重複をLooment側で検査する。
 - READMEはWindows動作可能性を述べるがmacOS/Linuxが要件でWindows CIなし。Windows実機でのFFmpeg引数、日本語/長いパス、Chromium/Sharp native依存は未検証。
 
 ### 4.3 danielroehrig/vinutes
@@ -118,7 +118,7 @@ GitHubのrepository/commit/tree/file/release/Actions API、固定コミットの
 - JavaScript + Electron15 + Vue2/Vuex + better-sqlite3 7 + Sharp0.30 + fluent-ffmpeg2。yarn.lockあり。更新が数年止まった依存構成を新規基盤にはしない。[package.json](https://github.com/danielroehrig/vinutes/blob/a10095b1e71813800d7c7302b1eea3dd80d682c6/package.json)
 - カレンダーに一日一素材を手動で配置、動画の開始点選択、複数タイムライン、期間を指定した出力。写真の類似性/品質による自動選別機能は確認した実装にはない。
 - SQLiteの`media`主キーはtimelineId/mediaDate。missing filesを確認し、各素材を順次短いMP4にして結合する。動画切出しは実コードで**1.5秒**なので名称や宣伝だけで「厳密1秒実装」とみなさない。[PersistenceService.js](https://github.com/danielroehrig/vinutes/blob/a10095b1e71813800d7c7302b1eea3dd80d682c6/src/lib/PersistenceService.js)、[VideoRenderer.js](https://github.com/danielroehrig/vinutes/blob/a10095b1e71813800d7c7302b1eea3dd80d682c6/src/lib/VideoRenderer.js)
-- 一日一枚のUIは扱いやすいが、月30秒固定とすると撮影数の少ない日/重要なイベントへの柔軟な配分が失われる。Momentiaでは自動均等配分後の調整画面の参考にする。
+- 一日一枚のUIは扱いやすいが、月30秒固定とすると撮影数の少ない日/重要なイベントへの柔軟な配分が失われる。Loomentでは自動均等配分後の調整画面の参考にする。
 
 #### ライセンス・安全性・Windows
 
@@ -136,7 +136,7 @@ GitHubのrepository/commit/tree/file/release/Actions API、固定コミットの
 - `scan_media_with_report` / `_scan_paths`はEXIF→mtime、読めない/空ファイル等の理由を集計。ISO週範囲やflat/recursive scanがある。日付欠落や切断を説明するUXは参考になるが、Drive hydrationやSQLite差分indexは実装していない。[scan.py](https://github.com/yukimomo/weekly-slideshow-engine/blob/d7b46bdb68f2d7d3f4afa0d3a5487aa36ea67d1d/src/video_engine/scan.py)
 - `build_timeline`には均等/重み/動画尺保持モードがある。時間超過時に末尾から素材を落とすため、期間全体の公平な配分や同イベント偏り防止は別設計が必要。[timeline.py](https://github.com/yukimomo/weekly-slideshow-engine/blob/d7b46bdb68f2d7d3f4afa0d3a5487aa36ea67d1d/src/video_engine/timeline.py)
 - `render.py`はMoviePy経路と直接FFmpeg経路、ぼかし背景、BGM、subprocess引数配列、progress reader等が混在。`_select_video_encoder`は`ffmpeg -encoders`の一覧だけでGPU候補を選ぶ。ビルドにencoderが含まれていても実機GPUで使用可能とは限らないため短いencode試行が必要。
-- `_stage_media_path`はパスにOneDriveという文字があるかで一時copyする。文字列判定はGoogle Driveや任意の同期フォルダ名を扱えず、copy自体がplaceholderのdownloadを引き起こす点も未管理。Momentiaはsource typeと実機availability検証で管理する。[render.py](https://github.com/yukimomo/weekly-slideshow-engine/blob/d7b46bdb68f2d7d3f4afa0d3a5487aa36ea67d1d/src/video_engine/render.py)
+- `_stage_media_path`はパスにOneDriveという文字があるかで一時copyする。文字列判定はGoogle Driveや任意の同期フォルダ名を扱えず、copy自体がplaceholderのdownloadを引き起こす点も未管理。Loomentはsource typeと実機availability検証で管理する。[render.py](https://github.com/yukimomo/weekly-slideshow-engine/blob/d7b46bdb68f2d7d3f4afa0d3a5487aa36ea67d1d/src/video_engine/render.py)
 
 #### 採用できない理由
 
@@ -148,12 +148,12 @@ GitHubのrepository/commit/tree/file/release/Actions API、固定コミットの
 
 [LICENSE](https://github.com/techygeekshome/ReelGeek/blob/6887abddcafac6ad0e87a1e587a2c59cefd82a85/LICENSE)はGPL-3.0。対象コードのversion指定を確認せず`or-later`を補わない。
 
-| 確認ファイル・関数 | 確認できた動作 | Momentiaへの判断 |
+| 確認ファイル・関数 | 確認できた動作 | Loomentへの判断 |
 |---|---|---|
 | [`reelgeek/timeline.py`](https://github.com/techygeekshome/ReelGeek/blob/6887abddcafac6ad0e87a1e587a2c59cefd82a85/reelgeek/timeline.py): `build_beats`, `build`, `Shot`, `Timeline` | BPMとリズム句でショット長を決め、seed付き乱数、同演出の連続回避、短尺で演出の長さ制限 | フレーム整数・seed・演出長制限という設計のみ参考。写真の自動選別やイベント分散機能ではない |
 | [`reelgeek/render.py`](https://github.com/techygeekshome/ReelGeek/blob/6887abddcafac6ad0e87a1e587a2c59cefd82a85/reelgeek/render.py): `prepare`, `_Cache`, `render` | PillowでEXIF orientationを反映し前処理、mtime/size/設定でキャッシュ、最大4画像キャッシュ、Python/NumPyで各RGBフレームを生成しstdinでFFmpegに渡す | 小さいRAM窓と再利用可能な前処理は参考。原寸全件展開を避ける。ただしmtime/sizeだけのキャッシュは内容変更検証には不足 |
 | 同`render` | 引数配列で`subprocess.Popen`、`libx264` + AAC、`-y`、yuv420p、1080×1920既定 | shell文字列連結ではない点は良い。x264依存・上書き・プロセスの停止保証はそのまま採用しない |
-| [`reelgeek/server.py`](https://github.com/techygeekshome/ReelGeek/blob/6887abddcafac6ad0e87a1e587a2c59cefd82a85/reelgeek/server.py): `serve`, `Handler.do_POST` | 127.0.0.1のみlisten、写真を専用uploadsへコピー、ローカルHTTPでrender job作成、clearは専用uploads削除 | 原本を扱うMomentiaはTauri commandsとbackendが所有するIDを使う。公開API範囲には認証/Origin/Host検証を確認できず、POST order/globや設定入力の制約も要強化。実証済み脆弱性とは断定しない |
+| [`reelgeek/server.py`](https://github.com/techygeekshome/ReelGeek/blob/6887abddcafac6ad0e87a1e587a2c59cefd82a85/reelgeek/server.py): `serve`, `Handler.do_POST` | 127.0.0.1のみlisten、写真を専用uploadsへコピー、ローカルHTTPでrender job作成、clearは専用uploads削除 | 原本を扱うLoomentはTauri commandsとbackendが所有するIDを使う。公開API範囲には認証/Origin/Host検証を確認できず、POST order/globや設定入力の制約も要強化。実証済み脆弱性とは断定しない |
 | [`reelgeek/ui.html`](https://github.com/techygeekshome/ReelGeek/blob/6887abddcafac6ad0e87a1e587a2c59cefd82a85/reelgeek/ui.html): `checkUpdates` | GitHub releases APIへのfetchあり。発火箇所は更新確認ボタンのonclickのみ。外部サイトはユーザークリックでwindow.open | メディアの外部送信・解析AI・自動telemetryは確認範囲に見当たらない。ただし「外部通信なし」ではない。依存実行時やパケット未検証 |
 | [`desktop.py`](https://github.com/techygeekshome/ReelGeek/blob/6887abddcafac6ad0e87a1e587a2c59cefd82a85/desktop.py) | Python+pywebview（Windows WebView2）、bundled FFmpegのディレクトリをPATH先頭へ、Python HTTPを起動 | Tauriへの直接組込みはPython runtime/localhost server/WebViewが重なる |
 
@@ -171,7 +171,7 @@ GitHubのrepository/commit/tree/file/release/Actions API、固定コミットの
 | 項目 | 確認事項 |
 |---|---|
 | 実装/依存 | Python/Tkinter系Windowsアプリ。requirements.txtはPillow>=10、numpy>=1.24、Send2Trash>=1.8、コメントでopencv-python-headless optional。上限もlockもなく再現buildにならない。 |
-| license | recursive treeにLICENSE/COPYINGなし、READMEの許諾記載なし、GitHub license=null。公開されていることはMomentiaへのコピー許可ではない。**コード流用不可**。 |
+| license | recursive treeにLICENSE/COPYINGなし、READMEの許諾記載なし、GitHub license=null。公開されていることはLoomentへのコピー許可ではない。**コード流用不可**。 |
 | grouping | imgdupe/grouping.pyのbuild_groupsはpHash/dHashとunion-find。16個×4bitのbandで候補ペア集合を構築。2,000件超bucketはskipする。 |
 | 大規模リスク | 50,000件ならランダムな1bandでも平均3,125件/bucketになるため、bucket skipによるrecall低下があり得る。逆にskipを外せば巨大pair set。推移結合も代表写真用途に不向き。これはコード構造からの推論で性能実測ではない。 |
 | 完全重複の問題 | hashing.signatureのcontent_md5はEXIF向き補正/縁除去後に縮小した64×64輝度画像のMD5。groupingではファイルサイズとこの値をキーにexact扱いする。file_md5関数はあるがこの経路では使われない。したがって**元ファイル全体のバイト同一を証明しない**。 |
@@ -216,11 +216,11 @@ GitHubのrepository/commit/tree/file/release/Actions API、固定コミットの
 | 候補・判定 | code/依存/Windows/安全・licenseの確認 |
 |---|---|
 | **image: 採用候補** | [Cargo.toml](https://github.com/image-rs/image/blob/e70e9fe5073f4b298a33b72993847241a8eaaca6/Cargo.toml) と [MIT本文](https://github.com/image-rs/image/blob/e70e9fe5073f4b298a33b72993847241a8eaaca6/LICENSE-MIT)。MIT OR Apache-2.0。JPEG/PNGにfeatureを限定すればRust中心、全formatを無条件で入れない。read/decode/resizeだけを用いる。[Limits](https://github.com/image-rs/image/blob/e70e9fe5073f4b298a33b72993847241a8eaaca6/src/io/limits.rs)は画像寸法/割当制限を提供するが全processのRSS保証ではない。事前width×height上限＋worker数/予算が別途必要。HEADは未公開の1.0開発中なのでreleaseソースで再確認必須。 |
-| **image_hasher: 採用候補** | [manifest](https://github.com/qarmin/img_hash/blob/6d822fecd7bfa38d2bffde3d1d3cf935b0580a72/Cargo.toml)、[lib.rs](https://github.com/qarmin/img_hash/blob/6d822fecd7bfa38d2bffde3d1d3cf935b0580a72/src/lib.rs)、[alg/mod.rs](https://github.com/qarmin/img_hash/blob/6d822fecd7bfa38d2bffde3d1d3cf935b0580a72/src/alg/mod.rs)、[MIT](https://github.com/qarmin/img_hash/blob/6d822fecd7bfa38d2bffde3d1d3cf935b0580a72/LICENSE-MIT)。MIT OR Apache-2.0。image0.25, rustdct, transpose, serde, base64。fast_resize_unstableは既定OFFのまま。HasherConfig既定はGradientでDCTなし、つまり既定をpHashと呼ばない。dHash=Gradient、pHash系=Median+DCT等を**明示的かつversion付き**で固定する。libのDCT docsとalg docsのpHash名称に定義差があるためMomentiaのgolden hash fixtureが必要。[CI](https://github.com/qarmin/img_hash/blob/6d822fecd7bfa38d2bffde3d1d3cf935b0580a72/.github/workflows/ci.yml)はWindowsを含む。 |
+| **image_hasher: 採用候補** | [manifest](https://github.com/qarmin/img_hash/blob/6d822fecd7bfa38d2bffde3d1d3cf935b0580a72/Cargo.toml)、[lib.rs](https://github.com/qarmin/img_hash/blob/6d822fecd7bfa38d2bffde3d1d3cf935b0580a72/src/lib.rs)、[alg/mod.rs](https://github.com/qarmin/img_hash/blob/6d822fecd7bfa38d2bffde3d1d3cf935b0580a72/src/alg/mod.rs)、[MIT](https://github.com/qarmin/img_hash/blob/6d822fecd7bfa38d2bffde3d1d3cf935b0580a72/LICENSE-MIT)。MIT OR Apache-2.0。image0.25, rustdct, transpose, serde, base64。fast_resize_unstableは既定OFFのまま。HasherConfig既定はGradientでDCTなし、つまり既定をpHashと呼ばない。dHash=Gradient、pHash系=Median+DCT等を**明示的かつversion付き**で固定する。libのDCT docsとalg docsのpHash名称に定義差があるためLoomentのgolden hash fixtureが必要。[CI](https://github.com/qarmin/img_hash/blob/6d822fecd7bfa38d2bffde3d1d3cf935b0580a72/.github/workflows/ci.yml)はWindowsを含む。 |
 | **kamadak-exif: 採用候補** | [README](https://github.com/kamadak/exif-rs/blob/e81442a9673e2fba51b2b1d68c63ad779bae8cd2/README)、[manifest](https://github.com/kamadak/exif-rs/blob/e81442a9673e2fba51b2b1d68c63ad779bae8cd2/Cargo.toml)、[LICENSE](https://github.com/kamadak/exif-rs/blob/e81442a9673e2fba51b2b1d68c63ad779bae8cd2/LICENSE)、[reader.rs](https://github.com/kamadak/exif-rs/blob/e81442a9673e2fba51b2b1d68c63ad779bae8cd2/src/reader.rs)。BSD-2-Clause。純Rust、直接依存mutate_once。Read+BufRead+Seek入力から読める。HEIF/HEICメタデータ読取対応は**HEICピクセルdecode対応とは別**。日時offset未記録の場合はUTCと断定せず、local wall time/source/confidenceを保存。 |
 | **imageproc: 必要時追加候補** | [manifest](https://github.com/image-rs/imageproc/blob/e825693df99237d9472fb06d8bfa3355ef51ef38/Cargo.toml)、[LICENSE](https://github.com/image-rs/imageproc/blob/e825693df99237d9472fb06d8bfa3355ef51ef38/LICENSE)、[filter/mod.rs](https://github.com/image-rs/imageproc/blob/e825693df99237d9472fb06d8bfa3355ef51ef38/src/filter/mod.rs)、[phash.rs](https://github.com/image-rs/imageproc/blob/e825693df99237d9472fb06d8bfa3355ef51ef38/src/image_hash/phash.rs)。MIT。Laplacian等でOpenCV回避が可能。ただしnalgebra/num/rand等も増える。default-features=falseを検討。display-windowを入れるとSDL2が増える。pHashは32×32DCT、特定8×8領域をmean thresholdし、他実装のhash値と互換とは限らない。「hashはversionで変わりうる」とソース記載あり。 |
 | **OpenCV + contrib: 比較PoC、MVP同梱見送り** | [license公式](https://opencv.org/license/) は4.5以降Apache-2.0、旧版BSD-3-Clause。[pHash実装](https://github.com/opencv/opencv_contrib/blob/2f5266f0489c8d32f23ce6d564a67ea7b2278a35/modules/img_hash/src/phash.cpp)は32×32resize→gray→DCT→8×8低周波、DCを0にしmean threshold→Hamming。Rust binding/VC++/DLL/native dependencyの保守費用を負う。img_hashの[CMakeLists](https://github.com/opencv/opencv_contrib/blob/2f5266f0489c8d32f23ce6d564a67ea7b2278a35/modules/img_hash/CMakeLists.txt)はcore/imgproc依存。ORBは従来型でAIモデルではないがDNN/face学習モデルは使わない。必要モジュールだけに限定し、配布buildの第三者ライセンスを再監査。 |
-| **dupeGuru: 設計参考のみ** | [LICENSE](https://github.com/arsenetar/dupeguru/blob/7466154c23b823e51cd678eae2f94cf87356dc26/LICENSE) GPLv3、[requirements](https://github.com/arsenetar/dupeguru/blob/7466154c23b823e51cd678eae2f94cf87356dc26/requirements.txt) Python/PyQt5/pywin32等、C extensionsも使う。[core/pe/matchblock.py](https://github.com/arsenetar/dupeguru/blob/7466154c23b823e51cd678eae2f94cf87356dc26/core/pe/matchblock.py)にブロック比較・並列化、[cache_sqlite.py](https://github.com/arsenetar/dupeguru/blob/7466154c23b823e51cd678eae2f94cf87356dc26/core/pe/cache_sqlite.py)に永続cache。Windows tests定義あり。Qt/Python同梱とGPL全体条件を増やすためMomentiaの直接code再利用を推奨しない。主要画像照合経路の通信は見つからないがGUI/全依存は未監査。 |
+| **dupeGuru: 設計参考のみ** | [LICENSE](https://github.com/arsenetar/dupeguru/blob/7466154c23b823e51cd678eae2f94cf87356dc26/LICENSE) GPLv3、[requirements](https://github.com/arsenetar/dupeguru/blob/7466154c23b823e51cd678eae2f94cf87356dc26/requirements.txt) Python/PyQt5/pywin32等、C extensionsも使う。[core/pe/matchblock.py](https://github.com/arsenetar/dupeguru/blob/7466154c23b823e51cd678eae2f94cf87356dc26/core/pe/matchblock.py)にブロック比較・並列化、[cache_sqlite.py](https://github.com/arsenetar/dupeguru/blob/7466154c23b823e51cd678eae2f94cf87356dc26/core/pe/cache_sqlite.py)に永続cache。Windows tests定義あり。Qt/Python同梱とGPL全体条件を増やすためLoomentの直接code再利用を推奨しない。主要画像照合経路の通信は見つからないがGUI/全依存は未監査。 |
 
 上記小ライブラリの読んだpixel/EXIF/hash経路にHTTP/AI/telemetry APIなし。ただし全dependencyの「通信なし」認定ではない。採用時にrelease+lockを固定し、cargo tree/deny/audit、ライセンス一覧/NOTICE、実行時ネットワーク観測を行う。
 
@@ -230,9 +230,9 @@ GitHubのrepository/commit/tree/file/release/Actions API、固定コミットの
 
 検索で発見しLICENSE/manifest/単一実装全体/テストを確認。MIT、Copyright2026 Ziztu。Python標準ライブラリと外部FFmpegのみ、Node/Chromium/Qt不要。
 
-- [`slideshow.py`](https://github.com/0xnirlin/photo-slideshow-maker/blob/889af2ccabe8d17b1149af93b3aa1f15e14abc2a/slideshow.py)の`render_photo_clip`→`join_in_batches`→`add_music`は、素材ごとに処理して小さいgroupで結合するため巨大filter graphを避ける構造。`expected_frames`で遷移重複を整数frameとして計算。MomentiaのFFmpeg chunk設計の比較対象に適する。
+- [`slideshow.py`](https://github.com/0xnirlin/photo-slideshow-maker/blob/889af2ccabe8d17b1149af93b3aa1f15e14abc2a/slideshow.py)の`render_photo_clip`→`join_in_batches`→`add_music`は、素材ごとに処理して小さいgroupで結合するため巨大filter graphを避ける構造。`expected_frames`で遷移重複を整数frameとして計算。LoomentのFFmpeg chunk設計の比較対象に適する。
 - 同コードの外部processは引数配列、shellなし。`urllib/requests`等の外部通信呼出しやAI経路はこの単一実装に見つからない。README末尾のWebサービス紹介を、ローカル実装の通信とは混同しない。
-- `read_exif_datetime`はJPEG/TIFFを独自に読む小規模実装で、EXIF回転を自前適用しない。メタデータの完全性/巨大画像/不正入力の堅牢性をMomentiaの基盤にするほどの証拠はない。
+- `read_exif_datetime`はJPEG/TIFFを独自に読む小規模実装で、EXIF回転を自前適用しない。メタデータの完全性/巨大画像/不正入力の堅牢性をLoomentの基盤にするほどの証拠はない。
 - libx264固定。単写真を中間MP4にしバッチの階層ごとに再encodeするため画質・時間損失がある。chunk方式を採用する場合は同一parameterのclipをstream copy concatする構成を検証する。今回のMVPは正規化した連番画像を単一の連続encodeで処理する。
 - [LICENSE](https://github.com/0xnirlin/photo-slideshow-maker/blob/889af2ccabe8d17b1149af93b3aa1f15e14abc2a/LICENSE)、[package](https://github.com/0xnirlin/photo-slideshow-maker/blob/889af2ccabe8d17b1149af93b3aa1f15e14abc2a/pyproject.toml)。Windows手順はREADME上の記述。コードのWindows実機/CI検証はしていない。
 
@@ -240,9 +240,9 @@ GitHubのrepository/commit/tree/file/release/Actions API、固定コミットの
 
 MIT、Copyright2026 Anas。Python/PySide6/NumPy/Pillow/platformdirs、FFmpegを別install。各frameをPythonで合成しRGB pipeでFFmpegへ渡す。[package](https://github.com/PhantomAnas/Slideshow-Maker/blob/9ba2b47fe33529d05f3109172d232c9cdff1e9f8/pyproject.toml)、[LICENSE](https://github.com/PhantomAnas/Slideshow-Maker/blob/9ba2b47fe33529d05f3109172d232c9cdff1e9f8/LICENSE)
 
-- [`render.py`](https://github.com/PhantomAnas/Slideshow-Maker/blob/9ba2b47fe33529d05f3109172d232c9cdff1e9f8/src/slideshow_maker/render.py): `Plan`, `FrameComposer.frame_at`, `preview`, `build_ffmpeg_command`, `render`。previewと出力に同じ描画計画を使う思想は参考。processは引数配列、cancel時kill、出力ファイル削除あり。Momentiaでは出力同一性検証と専用一時ファイル→完成後renameを必須にする。
-- [`downloader.py`](https://github.com/PhantomAnas/Slideshow-Maker/blob/9ba2b47fe33529d05f3109172d232c9cdff1e9f8/src/slideshow_maker/downloader.py): ユーザーが指定したHTTP(S)画像をurllibで取得する明示的ネットワーク機能あり。メディアuploadではないがMomentiaではこの経路を採用しない。ダウンロード制限、redirect/private host等の扱いはこのレビューでは安全認定していない。
-- [FFmpeg探索](https://github.com/PhantomAnas/Slideshow-Maker/blob/9ba2b47fe33529d05f3109172d232c9cdff1e9f8/src/slideshow_maker/ffmpeg.py): env/隣接exe/PATHを探索。Momentiaでは配布時に指定binary path/hashを固定し、意図しないPATH上の実行ファイルを起動しない。
+- [`render.py`](https://github.com/PhantomAnas/Slideshow-Maker/blob/9ba2b47fe33529d05f3109172d232c9cdff1e9f8/src/slideshow_maker/render.py): `Plan`, `FrameComposer.frame_at`, `preview`, `build_ffmpeg_command`, `render`。previewと出力に同じ描画計画を使う思想は参考。processは引数配列、cancel時kill、出力ファイル削除あり。Loomentでは出力同一性検証と専用一時ファイル→完成後renameを必須にする。
+- [`downloader.py`](https://github.com/PhantomAnas/Slideshow-Maker/blob/9ba2b47fe33529d05f3109172d232c9cdff1e9f8/src/slideshow_maker/downloader.py): ユーザーが指定したHTTP(S)画像をurllibで取得する明示的ネットワーク機能あり。メディアuploadではないがLoomentではこの経路を採用しない。ダウンロード制限、redirect/private host等の扱いはこのレビューでは安全認定していない。
+- [FFmpeg探索](https://github.com/PhantomAnas/Slideshow-Maker/blob/9ba2b47fe33529d05f3109172d232c9cdff1e9f8/src/slideshow_maker/ffmpeg.py): env/隣接exe/PATHを探索。Loomentでは配布時に指定binary path/hashを固定し、意図しないPATH上の実行ファイルを起動しない。
 - Windows CIとPyInstaller配布workflowがある点は他候補より具体的だが、Tauri/Rust構成へPython/Qtを増やすほどの独自機能ではない。PySide6は本体MITと別のLGPL/GPL/商用条件、FFmpeg buildも別なのでexeをMIT一式として扱わない。推移依存とバイナリSBOMは未監査。
 
 ### 5.3 HEIC / libheif
@@ -261,8 +261,8 @@ MIT、Copyright2026 Anas。Python/PySide6/NumPy/Pillow/platformdirs、FFmpegを�
 - [`LICENSE.md`](https://github.com/FFmpeg/FFmpeg/blob/201bb8737db0f372f190893e3fe837630a302648/LICENSE.md): 基本LGPL-2.1-or-later、optional GPL、libx264等の外部ライブラリと`--enable-nonfree`による再配布不可を確認。
 - [`libavcodec/mfenc.c`](https://github.com/FFmpeg/FFmpeg/blob/201bb8737db0f372f190893e3fe837630a302648/libavcodec/mfenc.c): LGPL-2.1-or-later header、`MF_ENCODER(VIDEO,h264,...)`、`mf_init`/`mf_receive_packet`、`hw_encoding`既定0、NV12/YUV420P対応を確認。WindowsのMedia Foundationを利用するwrapperでAIモデルではない。
 - [`configure`](https://github.com/FFmpeg/FFmpeg/blob/201bb8737db0f372f190893e3fe837630a302648/configure): `--disable-network`, `--disable-autodetect`, `--enable-mediafoundation`の存在を確認。カスタム構成で各機能を明示可能。ただし今回ビルドしていない。
-- [`libavformat/concatdec.c`](https://github.com/FFmpeg/FFmpeg/blob/201bb8737db0f372f190893e3fe837630a302648/libavformat/concatdec.c): `safe_filename`で安全なファイル名を検査。Momentiaが生成したASCII相対名だけを渡し`safe=1`を維持する設計に使える。
-- [`tests/fate`](https://github.com/FFmpeg/FFmpeg/tree/201bb8737db0f372f190893e3fe837630a302648/tests/fate)とcheckasm等を確認。FFmpeg自体のテスト基盤は存在するがMomentia向けWindows同梱物を検証したことにはならない。
+- [`libavformat/concatdec.c`](https://github.com/FFmpeg/FFmpeg/blob/201bb8737db0f372f190893e3fe837630a302648/libavformat/concatdec.c): `safe_filename`で安全なファイル名を検査。Loomentが生成したASCII相対名だけを渡し`safe=1`を維持する設計に使える。
+- [`tests/fate`](https://github.com/FFmpeg/FFmpeg/tree/201bb8737db0f372f190893e3fe837630a302648/tests/fate)とcheckasm等を確認。FFmpeg自体のテスト基盤は存在するがLooment向けWindows同梱物を検証したことにはならない。
 - [公式security一覧](https://ffmpeg.org/security.html)は修正とversionを追跡できる。選定バイナリに適用済みかは配布時の個別確認事項。CVEがないとは主張しない。
 
 ### 6.2 配布候補と採用ゲート
@@ -272,7 +272,7 @@ MIT、Copyright2026 Anas。Python/PySide6/NumPy/Pillow/platformdirs、FFmpegを�
 | 方式 | 判断 |
 |---|---|
 | LGPL-only FFmpeg CLI + h264_mf | 第一候補。実buildのsource/patch/build情報/依存license/hashを保管。OS codecを使ってもOS許諾や特許の論点が自動消滅するわけではない |
-| GPL FFmpeg + libx264 | 無料利用可能だがGPL配布義務を伴う。別exe呼出だけでMomentia全体が必ずGPLになるとも、義務が消えるとも断定しない。無断fallbackはしない |
+| GPL FFmpeg + libx264 | 無料利用可能だがGPL配布義務を伴う。別exe呼出だけでLooment全体が必ずGPLになるとも、義務が消えるとも断定しない。無断fallbackはしない |
 | nonfree有効FFmpeg | 公式LICENSE上、生成binaryの再配布不可。同梱不採用 |
 | libav*を直接リンク | FFI/ABI/交換・再link条件が増えるためMVP不採用 |
 | ユーザー管理の外部exe | 個人PoCなら利用可能だが、絶対パス・版・buildconf・hashを記録。配布版選定の代替にはしない |
@@ -292,7 +292,7 @@ MVPは正規化した連番画像の連続encodeを基本とし、1枚30frame/30
 - feliperun/slideshowが固定している **v4.0.489** も[同版LICENSE](https://github.com/remotion-dev/remotion/blob/69d5a16b3723eaca36036b7e7e0babbc3d6d34d6/LICENSE.md)を確認した。tagのcommitは`69d5a16b3723eaca36036b7e7e0babbc3d6d34d6`、2026-07-12T12:47:56Z。MITのslideshowアプリを利用できても、Remotion依存がMITになるわけではない。
 - [現在の規約入口](https://www.remotion.dev/docs/terms)は**v5.0 Upcoming**と明示し、[現行v4規約](https://www.remotion.dev/docs/terms-4-0)へ案内する。5.0の新義務を4.0.489へ遡って適用しない。
 - [v4.0.489 `render-media.ts`](https://github.com/remotion-dev/remotion/blob/69d5a16b3723eaca36036b7e7e0babbc3d6d34d6/packages/renderer/src/render-media.ts)には、`licenseKey === null`ならusage報告をskipする分岐がある。Node/local rendererが必ずtelemetryを送ると記載するのは誤り。
-- 現行[web-renderer `send-telemetry-event.ts`](https://github.com/remotion-dev/remotion/blob/970849fc1921ed7e0c3175132fe9580e8875ab2f/packages/web-renderer/src/send-telemetry-event.ts)は`sendUsageEvent`から`LicensingInternals.internalRegisterUsageEvent`を呼ぶ。`free-license`でも送信し、[licensing実装](https://github.com/remotion-dev/remotion/blob/970849fc1921ed7e0c3175132fe9580e8875ab2f/packages/licensing/src/register-usage-event.ts)は`https://www.remotion.pro/api/track/register-usage-point`へPOSTする。host、成功状態、isStill等を送る経路を確認した。公式[telemetry](https://www.remotion.dev/docs/telemetry)では動画内容を送らないと説明しているが、無断telemetry禁止のMomentiaにこの経路は合わない。
+- 現行[web-renderer `send-telemetry-event.ts`](https://github.com/remotion-dev/remotion/blob/970849fc1921ed7e0c3175132fe9580e8875ab2f/packages/web-renderer/src/send-telemetry-event.ts)は`sendUsageEvent`から`LicensingInternals.internalRegisterUsageEvent`を呼ぶ。`free-license`でも送信し、[licensing実装](https://github.com/remotion-dev/remotion/blob/970849fc1921ed7e0c3175132fe9580e8875ab2f/packages/licensing/src/register-usage-event.ts)は`https://www.remotion.pro/api/track/register-usage-point`へPOSTする。host、成功状態、isStill等を送る経路を確認した。公式[telemetry](https://www.remotion.dev/docs/telemetry)では動画内容を送らないと説明しているが、無断telemetry禁止のLoomentにこの経路は合わない。
 - [`packages/renderer/package.json`](https://github.com/remotion-dev/remotion/blob/970849fc1921ed7e0c3175132fe9580e8875ab2f/packages/renderer/package.json)はNode/Bun、React、execa、ws、native compositor（win32-x64-msvc含む）。Bunテストが存在。web-renderer側にはVitest/Playwright browser testsもある。今回実行していない。
 - 公式[renderMedia API](https://www.remotion.dev/docs/renderer/render-media)ではlocal bundle指定可能、ブラウザ未導入時のdownload、Chromium起動、FFmpeg利用が説明される。ローカル実行は可能だがTauriとは別にNode/Chromium/native dependencyを管理するため、静止画ハードカットだけのMVPには複雑さが大きい。
 
@@ -314,11 +314,11 @@ MVPは正規化した連番画像の連続encodeを基本とし、1枚30frame/30
 | SSIM | 正規化後の対応するpixel/windowをpairごと比較 | 位置が揃った同画像/類似frameの確認 | 単体写真の品質点ではない。位置ズレ/別構図で低下、意味的イベントは判定不可 | 中。今回は比較PoCのみ。導入効果を確認してもhashで絞った曖昧pairに限定し、全pair比較しない。 |
 | ORB + 幾何検証 | 特徴点抽出/対応付け/幾何推定 | crop/回転/同じ背景の別変形 | 顔の表情を評価しない。反復背景だけ一致、低textureの失敗。背景一致だけで異なる瞬間を潰しうる | 高。MVP外、静止画像のvariant対策で必要なら追加。 |
 | OpenCV | 上記などの実装ライブラリ | 多種CVを統一APIで使える | アルゴリズムそのものではない。native依存/配布増加 | MVPではimage系に優位性、OpenCVは対照実験用。 |
-| Czkawka Core | hash/BK-tree/cache/探索まで統合 | 大量重複探索基盤と停止/進捗/テスト | 非画像依存、削除経路、Momentia独自のイベント/日配分が別途必要 | 直接組込みより設計参考を推奨。 |
+| Czkawka Core | hash/BK-tree/cache/探索まで統合 | 大量重複探索基盤と停止/進捗/テスト | 非画像依存、削除経路、Looment独自のイベント/日配分が別途必要 | 直接組込みより設計参考を推奨。 |
 
 一次資料: [SSIM作者の解説/論文](https://ece.uwaterloo.ca/~z70wang/research/ssim/)、[OpenCV pHash公式](https://docs.opencv.org/4.13.0/df/d4e/classcv_1_1img__hash_1_1PHash.html)、[ORB公式](https://docs.opencv.org/4.10.0/d1/d89/tutorial_py_orb.html)、image_hasher/imageproc/OpenCV各pinned source。
 
-速度比較は原理とソースに基づく相対見積りであり、Momentia実測ではない。アルゴリズム名が同じでもresize filter、DCT領域、mean/median、bit order、EXIF向き処理が違う。hash signatureにlibrary/version/config/normalization versionを必ず保存し、異なる版を混ぜて距離計算しない。
+速度比較は原理とソースに基づく相対見積りであり、Looment実測ではない。アルゴリズム名が同じでもresize filter、DCT領域、mean/median、bit order、EXIF向き処理が違う。hash signatureにlibrary/version/config/normalization versionを必ず保存し、異なる版を混ぜて距離計算しない。
 
 ### 7.1 組み合わせと達成できる品質
 
@@ -352,7 +352,7 @@ MVPは正規化した連番画像の連続encodeを基本とし、1枚30frame/30
 
 ### 9.1 確認した事実と、それから導く方針
 
-| 確認した事実 | Momentiaでの方針 |
+| 確認した事実 | Loomentでの方針 |
 |---|---|
 | Czkawkaには削除/ゴミ箱/ハードリンク、photoToolsには改名/日時変更の経路がある | 写真整理アプリ全体を組み込まず、読み取り専用の小ライブラリへ限定する |
 | 複数候補がmtime/sizeだけでcacheを再利用 | content revisionと版を保存し、採用素材をrender前に再照合する |
@@ -390,7 +390,7 @@ PoC未実施である以上、採用候補の全依存脆弱性ゼロ、数万�
 | [RUSTSEC-2020-0073](https://rustsec.org/advisories/RUSTSEC-2020-0073.html)、[RUSTSEC-2019-0014](https://rustsec.org/advisories/RUSTSEC-2019-0014.html) | imageの過去の不健全性/HDRインターフェース問題。前者0.23.12以降、後者0.21.3以降で修正と記載 | 監査した0.25系manifestにこの旧影響範囲をそのまま適用しない。採用releaseとJPEG/PNG decoder等の推移依存を別途照合 |
 | [FFmpeg security](https://ffmpeg.org/security.html) | release系列ごとの修正とcommit一覧を確認 | 「新しそうなexe」では判断しない。実配布buildの系列・backport・有効codecを突合する |
 
-上記は全件一覧ではなく具体的な初期確認。アドバイザリ未掲載も安全の証明ではない。元候補の古い同梱バイナリや推移依存は流用せず、[Issue #1](https://github.com/KoheiKasahara/Momentia/issues/1) と [#10](https://github.com/KoheiKasahara/Momentia/issues/10) で実lock/成果物の照合を行う。
+上記は全件一覧ではなく具体的な初期確認。アドバイザリ未掲載も安全の証明ではない。元候補の古い同梱バイナリや推移依存は流用せず、[Issue #1](https://github.com/KoheiKasahara/Looment/issues/1) と [#10](https://github.com/KoheiKasahara/Looment/issues/10) で実lock/成果物の照合を行う。
 
 ## 10. 基盤の一次情報
 

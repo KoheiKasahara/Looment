@@ -1,8 +1,8 @@
 using System.Diagnostics;
-using Momentia.Desktop;
-using Momentia.NativePreview;
+using Looment.Desktop;
+using Looment.NativePreview;
 
-namespace Momentia.Desktop.Tests;
+namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {

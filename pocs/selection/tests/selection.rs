@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use momentia_selection_poc::*;
+use looment_selection_poc::*;
 
 fn day(month: u8, date: u8) -> Day {
     Day::new(2026, month, date).unwrap()

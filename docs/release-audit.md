@@ -1,6 +1,6 @@
 # Windows x64 の配布前監査
 
-対象は固定したソースと、用意した場合は同じリビジョンのローカル成果物。監査レポートは `tools/release/out/` にローカル保存する。Momentia の LICENSE、署名、再配布の許諾と配布範囲は別途確定する。配布前の残作業は [オフライン導入と受入](release-offline.md) に記載した。
+対象は固定したソースと、用意した場合は同じリビジョンのローカル成果物。監査レポートは `tools/release/out/` にローカル保存する。Looment の LICENSE、署名、再配布の許諾と配布範囲は別途確定する。配布前の残作業は [オフライン導入と受入](release-offline.md) に記載した。
 
 ## 手元で再現する
 
@@ -13,12 +13,12 @@ py -3.14 tools/release/collect.py --toolchain 1.100.0-x86_64-pc-windows-gnu `
   --report windows-source
 ```
 
-`check.py` は監査スクリプトの単体テスト、Cargo の fmt・test・build を実行する。既定は `crates/*` と並列ジョブ数2で、1ステップ180秒。必要なら `--manifest`、`--jobs`、`--step-timeout` で絞る。WPF も検査する場合は公式 SDK で一度 locked restore し、`--dotnet-project desktop/windows/Momentia.Desktop.csproj` を指定する。`check.py` の WPF ビルドはキャッシュを使用する。50,000件測定、監査済み FFmpeg 実機試験、クラッシュ試験は通常のチェックに含めていない。GitHub Actions は追加していない。
+`check.py` は監査スクリプトの単体テスト、Cargo の fmt・test・build を実行する。既定は `crates/*` と並列ジョブ数2で、1ステップ180秒。必要なら `--manifest`、`--jobs`、`--step-timeout` で絞る。WPF も検査する場合は公式 SDK で一度 locked restore し、`--dotnet-project desktop/windows/Looment.Desktop.csproj` を指定する。`check.py` の WPF ビルドはキャッシュを使用する。50,000件測定、監査済み FFmpeg 実機試験、クラッシュ試験は通常のチェックに含めていない。GitHub Actions は追加していない。
 
 `collect.py` には配布用バイナリを作る Cargo manifest を `--manifest` で指定できる。省略時は `crates/*/Cargo.toml` のライブラリ単位の候補一覧になる。WPF と実際の配布候補が揃ったら、同一コミットで実ビルドし、明示したファイルだけをローカルの空フォルダーに揃える。次の引数を追加する。
 
-- `--dotnet-project desktop/windows/Momentia.Desktop.csproj` で NuGet の `packages.lock.json` とローカルランタイムを確認する。`--dotnet-runtime` に検証済みのタスク用 `dotnet.exe` を指定できる。
-- `--artifact-dir` と `--artifact-manifest` をセットで指定する。manifest の `build` にコミット、ターゲット、プロファイル、ツールチェーンを記録する。`files` は相対 `path`、`role`、`provenance` の配列。例は `{"path":"Momentia.Desktop.exe","role":"momentia","provenance":"WPF apphost from the recorded build"}`。ロールは `momentia`、`third-party`、`prerequisite`、`documentation`、`configuration`、`symbols`。由来は公開可能なビルド情報に限定する。
+- `--dotnet-project desktop/windows/Looment.Desktop.csproj` で NuGet の `packages.lock.json` とローカルランタイムを確認する。`--dotnet-runtime` に検証済みのタスク用 `dotnet.exe` を指定できる。
+- `--artifact-dir` と `--artifact-manifest` をセットで指定する。manifest の `build` にコミット、ターゲット、プロファイル、ツールチェーンを記録する。`files` は相対 `path`、`role`、`provenance` の配列。例は `{"path":"Looment.Desktop.exe","role":"looment","provenance":"WPF apphost from the recorded build"}`。ロールは `looment`、`third-party`、`prerequisite`、`documentation`、`configuration`、`symbols`。由来は公開可能なビルド情報に限定する。
 - `tools/dev/Build.ps1 -LinkMaps` を使った場合は出力された `app/` と `artifact-manifest.json` を指定し、`--gnu-link-map` を2本の `.map` ごとに指定する。記録済みマップの SHA-256 と照合し、GNU ld が取り込んだ Rust 標準ライブラリ、libgcc、MinGW CRT、SQLite のうち該当するアーカイブとメンバー数を記録する。リンク入力そのものの SHA-256 を取るため、同じビルドのキャッシュを使う。
 - Rust 1.100.0 の GNU 向けリンクマップから公式ツールチェーンのランタイムを確認したときは、候補 SBOM に静的リンクとして追加する。Rust の標準ライブラリ通知はローカルのツールチェーンから収集する。`--gnu-notice-dir` は、Rust の 1.100.0 リリース用 CI が参照する GCC 14.2.0 と MinGW-w64 RT v12 に対応する通知を検証して収集する。GCC の COPYING3 と COPYING.RUNTIME はそれぞれ `GCC-COPYING3` と `GCC-COPYING.RUNTIME`、MinGW の通知は元のファイル名で保存する。[Rust のビルド設定](https://github.com/rust-lang/rust/blob/1.100.0/src/ci/scripts/install-mingw.sh)・[GCC GPL 本文](https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-14.2.0/COPYING3)・[GCC Runtime Library Exception](https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-14.2.0/COPYING.RUNTIME)・[MinGW-w64 runtime 通知](https://raw.githubusercontent.com/mingw-w64/mingw-w64/v12.0.0/COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt)
 - `--cargo-audit` と `--advisory-db` で公式 RustSec のローカルスナップショットを指定する。`--cargo-deny` は事前に `cargo deny fetch db` で同じ公式 DB を用意し、版と取得日を記録する。監査は固定 lock 全体と、Windows ターゲットの dev 依存を外したグラフをそれぞれ報告する。オフライン監査では crates.io の yank を照会しない。[RustSec](https://rustsec.org/)・[cargo-deny CLI](https://embarkstudios.github.io/cargo-deny/cli/common.html)

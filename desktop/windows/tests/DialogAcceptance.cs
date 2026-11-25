@@ -1,9 +1,9 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using Momentia.Desktop;
+using Looment.Desktop;
 
-namespace Momentia.Desktop.Tests;
+namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
@@ -11,14 +11,14 @@ internal static partial class Program
     {
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         Check(HostProcess.IsLocalAppDirectory(local) && HostProcess.IsLocalAppDirectory(encoderDirectory), "local native dialog fixtures");
-        string directory = Path.Combine(local, $"MomentiaDesktopSmokeExport-{Guid.NewGuid():N}");
+        string directory = Path.Combine(local, $"LoomentDesktopSmokeExport-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         Check(HostProcess.IsLocalAppDirectory(directory), "local dialog output directory");
-        string output = Path.Combine(directory, "Momentia.mp4");
+        string output = Path.Combine(directory, "Looment.mp4");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var window = new MainWindow
         {
-            Title = "Momentia 合成ダイアログ試験 — 準備中",
+            Title = "Looment 合成ダイアログ試験 — 準備中",
             EncoderDialogDirectory = encoderDirectory,
             ExportDialogDirectory = directory
         };

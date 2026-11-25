@@ -23,14 +23,14 @@ WPFは同じfixtureと実ホストで40行ずつ表示した。全候補・不�
 固定NTFSと既存のWindows GNU開発ツールを使用する。合成用に新しいGUIDを設定し、ホストとworkerを同じ `CARGO_TARGET_DIR` にビルドする。
 
 ```powershell
-$env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
+$env:LOOMENT_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
 $env:CARGO_TARGET_DIR = Join-Path (Get-Location) 'crates/desktop-host/target'
-cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/catalog/Cargo.toml --bin momentia-media-worker
+cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/catalog/Cargo.toml --bin looment-media-worker
 cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features catalog-scale-test
-$env:MOMENTIA_SCALE_WORKER = Join-Path $env:CARGO_TARGET_DIR 'release/momentia-media-worker.exe'
-$hostExe = Join-Path $env:CARGO_TARGET_DIR 'release/momentia-desktop-host.exe'
+$env:LOOMENT_SCALE_WORKER = Join-Path $env:CARGO_TARGET_DIR 'release/looment-media-worker.exe'
+$hostExe = Join-Path $env:CARGO_TARGET_DIR 'release/looment-desktop-host.exe'
 cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features catalog-scale-test seed_real_index -- --ignored --nocapture
 py -B crates/desktop-host/tests/windows_index_scale.py --host $hostExe --other-source '<seedが表示したother_source>' --other-project 2
 ```
 
-WPF受入ではテストの隣へ上記2本のEXEを配置する。CLIを終了してから `Momentia.Desktop.Tests.exe --candidate-host-scale` を起動する。索引とSQL fixtureの試験結果を別々に確認できるよう、試験は固有GUIDの生成用領域を保持する。通常の固定デモ64件と許可付き外部素材512件は従来の制限を使用する。
+WPF受入ではテストの隣へ上記2本のEXEを配置する。CLIを終了してから `Looment.Desktop.Tests.exe --candidate-host-scale` を起動する。索引とSQL fixtureの試験結果を別々に確認できるよう、試験は固有GUIDの生成用領域を保持する。通常の固定デモ64件と許可付き外部素材512件は従来の制限を使用する。

@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using Momentia.Diagnostics;
-using Momentia.NativePreview;
+using Looment.Diagnostics;
+using Looment.NativePreview;
 
 internal static class Program
 {
@@ -22,7 +22,7 @@ internal static class Program
             {
                 using var read = ModeTimeline.Begin("dump-validation");
                 int accepted = Enumerable.Range(0, 600)
-                    .Count(_ => ProcessPrivacy.ValidateDumpDestination("momentia-desktop-host.exe"));
+                    .Count(_ => ProcessPrivacy.ValidateDumpDestination("looment-desktop-host.exe"));
                 Console.WriteLine($"policy_reads=600 accepted={accepted}");
                 return accepted == 600 ? 0 : 1;
             }
@@ -67,7 +67,7 @@ internal static class Program
     private static ProcessStartInfo ChildSettings(string directory)
     {
         string root = Path.GetFullPath(directory);
-        var settings = new ProcessStartInfo(Path.Combine(root, "Momentia.EmptyChild.exe"))
+        var settings = new ProcessStartInfo(Path.Combine(root, "Looment.EmptyChild.exe"))
         {
             UseShellExecute = false,
             CreateNoWindow = true,

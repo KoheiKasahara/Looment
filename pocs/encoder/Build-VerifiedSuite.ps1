@@ -40,7 +40,7 @@ if (!$parent -or !(Test-Path -LiteralPath $parent -PathType Container) -or (Test
 
 $source = Assert-LocalPath $SourceArchive
 $toolchain = Assert-LocalPath $ToolchainArchive
-$scratch = Join-Path $parent ('.momentia-ffmpeg-build-' + [Guid]::NewGuid().ToString('N'))
+$scratch = Join-Path $parent ('.looment-ffmpeg-build-' + [Guid]::NewGuid().ToString('N'))
 $temp = Join-Path $scratch 'tmp'
 $stage = Join-Path $scratch 'verified-suite'
 $tar = Join-Path $env:SystemRoot 'System32\tar.exe'

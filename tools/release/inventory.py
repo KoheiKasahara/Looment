@@ -111,7 +111,7 @@ def purl(kind, name, version):
 
 
 def annotate(values):
-    return [{"name": "momentia:" + name, "value": str(value)} for name, value in sorted(values.items())]
+    return [{"name": "looment:" + name, "value": str(value)} for name, value in sorted(values.items())]
 
 
 class Inventory:
@@ -165,7 +165,7 @@ class Inventory:
         for ref, component in self.components.items():
             contexts = self.scope.get(ref, set())
             component["properties"].extend(
-                {"name": "momentia:scope", "value": f"{context}:{role}"}
+                {"name": "looment:scope", "value": f"{context}:{role}"}
                 for context, role in sorted(contexts)
             )
         doc = {
@@ -176,7 +176,7 @@ class Inventory:
             "metadata": {
                 "component": {
                     "type": "application",
-                    "name": f"Momentia {self.label} source evidence",
+                    "name": f"Looment {self.label} source evidence",
                     "version": revision,
                     "bom-ref": self.label,
                 },
@@ -197,7 +197,7 @@ class Inventory:
 
     def write_notice(self, output):
         text = [
-            f"Momentia — {self.label} license evidence",
+            f"Looment — {self.label} license evidence",
             "Generated from local source packages. Review the actual redistribution before use.",
             "",
         ]

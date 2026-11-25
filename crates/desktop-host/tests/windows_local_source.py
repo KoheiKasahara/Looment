@@ -127,7 +127,7 @@ def locked(exe):
                                                   "source_ids": [], "max_sources": 1}
         # Syntactically valid wire input. No network lookup is part of prepare.
         prepare(host, r"\\invalid.invalid\scope\never-open", error="source_privacy_gate_pending")
-        prepare(host, r"C:\MomentiaFixture\nonexisting", error="source_privacy_gate_pending")
+        prepare(host, r"C:\LoomentFixture\nonexisting", error="source_privacy_gate_pending")
         confirm(host, {"confirmation_id":"12345678-0000-4000-8000-000000000001"},
                 error="source_privacy_gate_pending")
         assert pages(host, "sources_page") == []
@@ -137,8 +137,8 @@ def locked(exe):
 
 
 def checked_db(namespace, source_id):
-    path = (Path(os.environ["LOCALAPPDATA"]) / f"MomentiaCatalogSandbox-{namespace}"
-            / "catalog" / "momentia-catalog.sqlite")
+    path = (Path(os.environ["LOCALAPPDATA"]) / f"LoomentCatalogSandbox-{namespace}"
+            / "catalog" / "looment-catalog.sqlite")
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 4

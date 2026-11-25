@@ -4,9 +4,9 @@ using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
-using Momentia.Desktop;
+using Looment.Desktop;
 
-namespace Momentia.Desktop.Tests;
+namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
@@ -27,7 +27,7 @@ internal static partial class Program
             try
             {
                 HostProcess host = HostProcess.Launch(settings => child = Process.Start(settings));
-                window = new MainWindow(host) { Title = "Momentia — 実索引5万件の試験" };
+                window = new MainWindow(host) { Title = "Looment — 実索引5万件の試験" };
                 window.Width = window.MinWidth;
                 window.Height = window.MinHeight;
                 window.Show();

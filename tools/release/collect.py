@@ -1,4 +1,4 @@
-"""Build local, scoped Momentia release evidence. No files are packaged or uploaded."""
+"""Build local, scoped Looment release evidence. No files are packaged or uploaded."""
 
 from __future__ import annotations
 

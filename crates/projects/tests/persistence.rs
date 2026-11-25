@@ -4,8 +4,8 @@ use std::sync::Barrier;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use momentia_projects::*;
-use momentia_selection_poc::{FEATURE_VERSION, IMAGE_HASH_VERSION, IMAGE_NORMALIZATION_VERSION};
+use looment_projects::*;
+use looment_selection_poc::{FEATURE_VERSION, IMAGE_HASH_VERSION, IMAGE_NORMALIZATION_VERSION};
 use rusqlite::{Connection, Transaction};
 
 static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
@@ -22,7 +22,7 @@ impl Scratch {
             .as_nanos();
         let index = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "momentia-project-db-{}-{time}-{index}",
+            "looment-project-db-{}-{time}-{index}",
             std::process::id()
         ));
         fs::create_dir(&root).unwrap();

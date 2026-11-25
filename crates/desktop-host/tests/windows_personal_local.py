@@ -18,8 +18,8 @@ def protected_attempt(host, project, revision, output, code, state="failed"):
 
 
 def digests(namespace):
-    db = (Path(os.environ["LOCALAPPDATA"]) / f"MomentiaPersonalTestCatalog-{namespace}"
-          / "catalog/momentia-catalog.sqlite")
+    db = (Path(os.environ["LOCALAPPDATA"]) / f"LoomentPersonalTestCatalog-{namespace}"
+          / "catalog/looment-catalog.sqlite")
     with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as opened:
         return [value for value, in opened.execute("SELECT lower(hex(g.sha256)) FROM revisions r JOIN content_groups g ON g.id=r.group_id")]
 
@@ -44,7 +44,7 @@ def run(args):
                   error="source_eligibility_unverified")
         host.call("local_source_prepare", directory=r"\\invalid.invalid\synthetic", reconnect_source_id=None,
                   error="source_eligibility_unverified")
-        internal = Path(os.environ["LOCALAPPDATA"]) / f"MomentiaPersonalTestDesktop-{args.namespace}"
+        internal = Path(os.environ["LOCALAPPDATA"]) / f"LoomentPersonalTestDesktop-{args.namespace}"
         for denied in (synchronized, internal):
             proposed = prepare(host, denied)
             confirm(host, proposed, "source_eligibility_unverified")

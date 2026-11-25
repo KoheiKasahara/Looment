@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Momentia desktop protocol v1",
+  "title": "Looment desktop protocol v1",
   "description": "Single local JSON-lines record. Validate successful response data against x-operations[op].reply.",
   "oneOf": [{"$ref":"#/$defs/Request"},{"$ref":"#/$defs/Response"}],
   "x-limits": {"request_bytes":65536,"reply_bytes":1048576,"page_items":100,"thumbnail_png_bytes":524288},
