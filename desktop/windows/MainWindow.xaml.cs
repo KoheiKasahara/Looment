@@ -44,14 +44,18 @@ public partial class MainWindow : Window
     private bool _exportedOnce;
     private readonly string _expectedMode;
     private bool _personalLocal => _expectedMode == "personal_local";
+    private readonly bool _showWelcomeOnLaunch;
+    private readonly UiPreferences _preferences;
     private long? _projectsNext;
     private readonly HashSet<long> _knownEdited = [];
 
     internal MainWindow(IHostSession? testHost = null, Func<string?>? chooseExportDestination = null,
-        string expectedMode = "synthetic_only")
+        string expectedMode = "synthetic_only", bool showWelcomeOnLaunch = false, UiPreferences? preferences = null)
     {
         _host = testHost;
         _expectedMode = expectedMode;
+        _showWelcomeOnLaunch = showWelcomeOnLaunch;
+        _preferences = preferences ?? UiPreferences.Default();
         _chooseExportDestination = chooseExportDestination ?? ChooseExportDestination;
         InitializeComponent();
         if (_personalLocal)
@@ -103,7 +107,29 @@ public partial class MainWindow : Window
         }
         _loaded = true;
         ShowScreen(Screen.Home);
+        if (_showWelcomeOnLaunch && _preferences.ShouldShowWelcomeGuide())
+        {
+            _ = Dispatcher.BeginInvoke(() => ShowWelcomeGuide(isStartup: true), DispatcherPriority.Loaded);
+        }
         await RunAsync(ConnectAsync);
+    }
+
+    private void OpenGuideClicked(object sender, RoutedEventArgs args) => ShowWelcomeGuide(isStartup: false);
+
+    internal void ShowWelcomeGuide(bool isStartup)
+    {
+        if (_closing || !IsLoaded)
+        {
+            return;
+        }
+        UiPreferencesData current = _preferences.Load();
+        var dialog = new WelcomeDialog(this, hideOnStartup: current.HideWelcomeGuide, isStartup: isStartup);
+        dialog.ShowDialog();
+        bool hideNextTime = dialog.DontShowAgain;
+        if (hideNextTime != current.HideWelcomeGuide)
+        {
+            _preferences.Save(current with { HideWelcomeGuide = hideNextTime });
+        }
     }
 
     private async Task ConnectAsync()

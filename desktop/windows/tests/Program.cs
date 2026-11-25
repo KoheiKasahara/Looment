@@ -25,6 +25,11 @@ internal static partial class Program
         }
         try
         {
+            CheckWelcomePreferences();
+            if (args.SequenceEqual(["--welcome-guide"]))
+            {
+                return RunWelcomeGuideAcceptance(new Fixtures());
+            }
             Fixtures fixtures = new();
             CheckContract(fixtures);
             CheckNativeDialogPolicy();
