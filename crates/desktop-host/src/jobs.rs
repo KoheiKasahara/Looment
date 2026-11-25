@@ -2,11 +2,11 @@ use crate::{
     core::{Core, RevisionArgs},
     protocol::{Fault, Request, Result},
 };
-use momentia_catalog::{
+use looment_catalog::{
     ExactContent, JobId, JobState, MediaId, MediaWorker, RevisionId, SourceId, SourceKind,
 };
-use momentia_projects as projects;
-use momentia_renderer as renderer;
+use looment_projects as projects;
+use looment_renderer as renderer;
 use projects::{ManifestSeed, OutputLayout};
 use renderer::{
     Control, Phase, ProtectedRoot, RenderPlan, Renderer, RootKind, Soundtrack, VerifiedEncoder, SoundtrackOptions};
@@ -207,7 +207,7 @@ enum Work {
     Scan {
         source: SourceId,
     },
-    Analyze(momentia_catalog::LocalAnalysisApproval),
+    Analyze(looment_catalog::LocalAnalysisApproval),
     Export {
         output: PathBuf,
         plan: Box<RenderPlan>,
@@ -505,7 +505,7 @@ impl Host {
                         .core()?
                         .catalog
                         .revision_format(RevisionId(slot.source.revision_id))?
-                        == Some(momentia_catalog::MediaFormat::Video)
+                        == Some(looment_catalog::MediaFormat::Video)
                     {
                         slot.kind = renderer::SlotKind::Video;
                     }
@@ -909,7 +909,7 @@ fn run_catalog_job(
     id: JobId,
     deadline: Instant,
     signal: &Signal,
-) -> Result<momentia_catalog::JobRow> {
+) -> Result<looment_catalog::JobRow> {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if signal.cancelled() || remaining.is_zero() {
         core.catalog.cancel_queued(id)?;
@@ -975,7 +975,7 @@ fn scan(core: &mut Core, worker: &MediaWorker, source: &SourceId, signal: &Signa
 fn analyze(
     core: &mut Core,
     worker: &MediaWorker,
-    approval: &momentia_catalog::LocalAnalysisApproval,
+    approval: &looment_catalog::LocalAnalysisApproval,
     signal: &Signal,
 ) -> Result<()> {
     let total = approval.count();

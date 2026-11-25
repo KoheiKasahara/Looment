@@ -67,7 +67,7 @@ foreach ($name in $Artifacts) {
     }
 }
 
-$settings = [Diagnostics.ProcessStartInfo]::new((Join-Path $app 'Momentia.Desktop.exe'))
+$settings = [Diagnostics.ProcessStartInfo]::new((Join-Path $app 'Looment.Desktop.exe'))
 $settings.UseShellExecute = $false
 $settings.WorkingDirectory = $app
 $settings.Environment.Clear()
@@ -84,10 +84,10 @@ $settings.Environment['DOTNET_EnableDiagnostics'] = '0'
 $settings.Environment['DOTNET_DbgEnableMiniDump'] = '0'
 $settings.Environment['COMPlus_DbgEnableMiniDump'] = '0'
 # Older personal stages read this variable at startup.
-$settings.Environment['MOMENTIA_DESKTOP_EXPECTED_MODE'] = 'personal_local'
+$settings.Environment['LOOMENT_DESKTOP_EXPECTED_MODE'] = 'personal_local'
 $process = [Diagnostics.Process]::Start($settings)
 if ($PassThru) { Write-Output $process }
 if ($Wait) {
     $process.WaitForExit()
-    if ($process.ExitCode -ne 0) { throw "Momentia exited with code $($process.ExitCode)." }
+    if ($process.ExitCode -ne 0) { throw "Looment exited with code $($process.ExitCode)." }
 }

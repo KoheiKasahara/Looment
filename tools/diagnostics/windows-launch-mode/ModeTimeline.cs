@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace Momentia.Diagnostics;
+namespace Looment.Diagnostics;
 
 // A diagnostic-only sampler. It keeps bounded timestamps and mode bits, never paths or payloads.
 internal sealed class ModeTimeline : IDisposable

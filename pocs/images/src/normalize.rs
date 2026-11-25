@@ -6,9 +6,9 @@ use image_hasher::{BitOrder, FilterType, HashAlg, HasherConfig};
 
 use crate::Skip;
 
-pub const NORMALIZATION_VERSION: &str = "momentia-srgb8-fit256-v1";
-pub const HASH_VERSION: &str = "momentia-image-hash64-v1";
-pub const RENDER_NORMALIZATION_VERSION: &str = "momentia-srgb8-fit1080-area-v1";
+pub const NORMALIZATION_VERSION: &str = "looment-srgb8-fit256-v1";
+pub const HASH_VERSION: &str = "looment-image-hash64-v1";
+pub const RENDER_NORMALIZATION_VERSION: &str = "looment-srgb8-fit1080-area-v1";
 const THUMBNAIL_SIDE: u32 = 256;
 
 pub(crate) fn oriented_dimensions((width, height): (u32, u32), orientation: u8) -> (u32, u32) {
@@ -86,8 +86,8 @@ impl Fit {
     pub fn render_normalization(self) -> &'static str {
         match self {
             Self::Letterbox => RENDER_NORMALIZATION_VERSION,
-            Self::BlurredBackground => "momentia-srgb8-fit1080-area-blurbg-v1",
-            Self::Fill => "momentia-srgb8-fill1080-area-v1",
+            Self::BlurredBackground => "looment-srgb8-fit1080-area-blurbg-v1",
+            Self::Fill => "looment-srgb8-fill1080-area-v1",
         }
     }
 }

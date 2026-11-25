@@ -4,9 +4,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
-using Momentia.Desktop;
+using Looment.Desktop;
 
-namespace Momentia.Desktop.Tests;
+namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
@@ -15,7 +15,7 @@ internal static partial class Program
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ja-JP");
         CultureInfo.CurrentUICulture = CultureInfo.CurrentCulture;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow { Title = "Momentia 合成キー試験 — 準備中" };
+        var window = new MainWindow { Title = "Looment 合成キー試験 — 準備中" };
         int status = 1;
         app.Startup += async (_, _) =>
         {
@@ -131,7 +131,7 @@ internal static partial class Program
         window.Activate();
         await Dispatcher.Yield(DispatcherPriority.Input);
         Check(control.Focus() && control.IsKeyboardFocusWithin, "keyboard acceptance focus");
-        window.Title = "Momentia 合成キー試験 — " + prompt;
+        window.Title = "Looment 合成キー試験 — " + prompt;
         Console.WriteLine($"keyboard_waiting={prompt}");
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         while (!done())

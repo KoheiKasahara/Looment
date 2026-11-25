@@ -1,6 +1,6 @@
 using System.Windows;
 
-namespace Momentia.Desktop;
+namespace Looment.Desktop;
 
 internal static class UiHints
 {

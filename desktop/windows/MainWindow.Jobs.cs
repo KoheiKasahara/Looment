@@ -6,7 +6,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
-namespace Momentia.Desktop;
+namespace Looment.Desktop;
 
 public partial class MainWindow
 {
@@ -425,7 +425,7 @@ public partial class MainWindow
             AddExtension = true,
             DefaultExt = ".mp4",
             Filter = "MP4 動画 (*.mp4)|*.mp4",
-            FileName = "Momentia.mp4",
+            FileName = "Looment.mp4",
             OverwritePrompt = false,
             CheckPathExists = true,
             ValidateNames = true,

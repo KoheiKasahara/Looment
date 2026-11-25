@@ -6,13 +6,13 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
-namespace Momentia.NativePreview;
+namespace Looment.NativePreview;
 
 internal static class Program
 {
-    private const string AppName = "Momentia.NativePreview.Poc.exe";
-    private const string TrialConsent = "MOMENTIA_SYNTHETIC_CRASH_TRIAL";
-    private const string Ready = "Momentia native preview ready";
+    private const string AppName = "Looment.NativePreview.Poc.exe";
+    private const string TrialConsent = "LOOMENT_SYNTHETIC_CRASH_TRIAL";
+    private const string Ready = "Looment native preview ready";
     private const int PolicyUnavailable = 20;
     private const int InvalidTrial = 21;
     private const int WorkerFailed = 22;
@@ -71,7 +71,7 @@ internal static class Program
 
         var window = new Window
         {
-            Title = "Momentia WPF PoC",
+            Title = "Looment WPF PoC",
             Width = 480,
             Height = 400,
             WindowStartupLocation = WindowStartupLocation.CenterScreen,

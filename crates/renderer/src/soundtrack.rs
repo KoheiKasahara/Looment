@@ -124,8 +124,8 @@ impl Default for SoundtrackOptions {
 }
 
 impl SoundtrackOptions {
-    pub(crate) fn frames(self) -> momentia_frames::audio::AudioOptions {
-        momentia_frames::audio::AudioOptions {
+    pub(crate) fn frames(self) -> looment_frames::audio::AudioOptions {
+        looment_frames::audio::AudioOptions {
             start_ms: self.start_ms,
             volume_percent: self.volume_percent,
             loop_music: self.loop_music,

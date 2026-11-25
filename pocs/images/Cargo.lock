@@ -183,7 +183,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-image-poc"
+name = "looment-image-poc"
 version = "0.1.0"
 dependencies = [
  "crc32fast",

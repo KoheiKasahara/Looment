@@ -4,8 +4,8 @@ use crate::{
     protocol::{Fault, Result},
     reserved_namespace,
 };
-use momentia_catalog::{Catalog, SyntheticWorkspace};
-use momentia_projects::{self as projects, ProjectId};
+use looment_catalog::{Catalog, SyntheticWorkspace};
+use looment_projects::{self as projects, ProjectId};
 use rusqlite::params;
 use std::os::windows::ffi::OsStrExt;
 

@@ -7,7 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows.Media.Imaging;
 
-namespace Momentia.Desktop;
+namespace Looment.Desktop;
 
 internal sealed record AssetKey(long MediaId, long RevisionId)
 {

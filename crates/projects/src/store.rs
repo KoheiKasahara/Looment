@@ -56,15 +56,15 @@ pub(crate) fn atomic<T>(
     tx: &Transaction<'_>,
     action: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
-    tx.execute_batch("SAVEPOINT momentia_project_operation")?;
+    tx.execute_batch("SAVEPOINT looment_project_operation")?;
     match action() {
         Ok(value) => {
-            tx.execute_batch("RELEASE momentia_project_operation")?;
+            tx.execute_batch("RELEASE looment_project_operation")?;
             Ok(value)
         }
         Err(error) => {
             tx.execute_batch(
-                "ROLLBACK TO momentia_project_operation; RELEASE momentia_project_operation",
+                "ROLLBACK TO looment_project_operation; RELEASE looment_project_operation",
             )?;
             Err(error)
         }

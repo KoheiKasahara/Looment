@@ -5,7 +5,7 @@ import "./preview.css";
 
 declare global {
   interface Window {
-    __MOMENTIA_SELF_CHECK__?: boolean;
+    __LOOMENT_SELF_CHECK__?: boolean;
   }
 }
 
@@ -39,7 +39,7 @@ function App() {
       const url = await invoke<string>("preview", { id: PREVIEW_ID });
       await verifyPreview(url);
       setPreview(url);
-      if (window.__MOMENTIA_SELF_CHECK__) {
+      if (window.__LOOMENT_SELF_CHECK__) {
         for (const id of ["unknown-id", "../outside.png", "C:\\outside.png", "https://invalid.invalid/"]) {
           await mustReject("preview", { id });
         }
@@ -54,16 +54,16 @@ function App() {
         if (window.location.origin !== "https://tauri.localhost") {
           throw new Error("Top-level navigation left the local origin");
         }
-        document.title = "Momentia check passed";
+        document.title = "Looment check passed";
       }
     } catch {
       setFailed(true);
-      document.title = "Momentia check failed";
+      document.title = "Looment check failed";
     }
   }
 
   useEffect(() => {
-    if (window.__MOMENTIA_SELF_CHECK__) {
+    if (window.__LOOMENT_SELF_CHECK__) {
       void loadPreview();
     }
   }, []);

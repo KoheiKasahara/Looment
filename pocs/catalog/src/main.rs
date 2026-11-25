@@ -1,6 +1,6 @@
 #[cfg(feature = "decode-benchmark")]
-use momentia_catalog_poc::MAX_PAGE;
-use momentia_catalog_poc::{Catalog, ScanMode, ScanStats, new_id};
+use looment_catalog_poc::MAX_PAGE;
+use looment_catalog_poc::{Catalog, ScanMode, ScanStats, new_id};
 use std::error::Error;
 use std::io::{self, Write};
 use std::path::Path;
@@ -107,7 +107,7 @@ fn print_phase(
 
 #[cfg(feature = "decode-benchmark")]
 fn decode_fixture(catalog: &Catalog, source: &str, root: &Path) -> Result<(u64, u64, u64)> {
-    let budget = momentia_image_poc::WorkerBudget::default();
+    let budget = looment_image_poc::WorkerBudget::default();
     let (mut cursor, mut decoded, mut bytes) = (0, 0, 0);
     loop {
         let page = catalog.page(source, cursor, MAX_PAGE)?;
@@ -115,7 +115,7 @@ fn decode_fixture(catalog: &Catalog, source: &str, root: &Path) -> Result<(u64, 
             break;
         }
         for item in page {
-            let result = momentia_image_poc::analyze(&root.join(&item.relative), &budget)
+            let result = looment_image_poc::analyze(&root.join(&item.relative), &budget)
                 .map_err(|skip| io::Error::other(format!("fixture decode failed: {skip:?}")))?;
             if result.encoded_dimensions != (4000, 3000)
                 || item.sha256.as_deref() != Some(result.sha256.as_slice())
@@ -146,7 +146,7 @@ fn benchmark(root: &Path, fixture: &str) -> Result<()> {
     let source = catalog.register_local(root)?;
     // Only generated fixtures have this marker. The standalone analysis path
     // is used here for measurement. Production workers need a held snapshot.
-    let marker = std::fs::symlink_metadata(root.join("momentia-generated-fixtures"))?;
+    let marker = std::fs::symlink_metadata(root.join("looment-generated-fixtures"))?;
     if !marker.is_file() || marker.len() != 0 {
         return Err(io::Error::other("synthetic fixture marker missing").into());
     }

@@ -5,8 +5,8 @@ use crate::storage;
 use crate::synthetic::{SyntheticFile, SyntheticWorkspace, validate_files};
 use crate::windows::{self, Identity, Root, path_bytes};
 use crate::worker::{self, Analysis, MediaWorker, Observation, Request, Response, SourceRef};
-use momentia_image_poc::{HASH_VERSION, NORMALIZATION_VERSION};
-use momentia_selection_poc::FEATURE_VERSION;
+use looment_image_poc::{HASH_VERSION, NORMALIZATION_VERSION};
+use looment_selection_poc::FEATURE_VERSION;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use std::fs::File;
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -53,7 +53,7 @@ impl ProgressReader {
 
 impl Catalog {
     pub fn open() -> Result<Self> {
-        Self::open_at(storage::app_directory("Momentia")?, cache::CACHE_BYTES)
+        Self::open_at(storage::app_directory("Looment")?, cache::CACHE_BYTES)
     }
 
     /// A separately named catalog for generated demonstration fixtures.
@@ -62,7 +62,7 @@ impl Catalog {
             return Err(CatalogError::InvalidRequest);
         }
         Self::open_at(
-            storage::app_directory(&format!("MomentiaCatalogSandbox-{namespace}"))?,
+            storage::app_directory(&format!("LoomentCatalogSandbox-{namespace}"))?,
             cache::CACHE_BYTES,
         )
     }
@@ -78,7 +78,7 @@ impl Catalog {
             return Err(CatalogError::InvalidRequest);
         }
         Self::open_at(
-            storage::app_directory(&format!("MomentiaPersonalTestCatalog-{namespace}"))?,
+            storage::app_directory(&format!("LoomentPersonalTestCatalog-{namespace}"))?,
             cache::CACHE_BYTES,
         )?
         .desktop_only()
@@ -127,8 +127,8 @@ impl Catalog {
 
     fn open_at(app: Root, cache_limit: u64) -> Result<Self> {
         let storage = storage::subdirectory(&app, "catalog")?;
-        let writer = storage::writer(&storage, "momentia-catalog")?;
-        let database = storage.path.join("momentia-catalog.sqlite");
+        let writer = storage::writer(&storage, "looment-catalog")?;
+        let database = storage.path.join("looment-catalog.sqlite");
         storage::verify_database_files(&database)?;
         if database.is_file() {
             let previous = Connection::open_with_flags(
@@ -538,14 +538,14 @@ impl Catalog {
                 .strip_prefix(local.as_slice())
                 .and_then(|rest| rest.first())
                 .is_some_and(|name| {
-                    name == "momentia"
-                        || name == "momentiadesktopscratch"
-                        || name.starts_with("momentiacatalogsandbox-")
-                        || name.starts_with("momentiadesktopdemo-")
-                        || name.starts_with("momentiapersonaltestcatalog-")
-                        || name.starts_with("momentiapersonaltestdesktop-")
+                    name == "looment"
+                        || name == "loomentdesktopscratch"
+                        || name.starts_with("loomentcatalogsandbox-")
+                        || name.starts_with("loomentdesktopdemo-")
+                        || name.starts_with("loomentpersonaltestcatalog-")
+                        || name.starts_with("loomentpersonaltestdesktop-")
                 });
-            let synchronized = momentia_windows_privacy::SYNC_ROOTS
+            let synchronized = looment_windows_privacy::SYNC_ROOTS
                 .into_iter()
                 .filter_map(std::env::var_os)
                 .any(|root| overlaps_lexically(&lexical(Path::new(&root)), &proposed));
@@ -907,7 +907,7 @@ impl Catalog {
     }
 
     pub fn progress_reader(&self) -> Result<ProgressReader> {
-        let path = self.storage.path.join("momentia-catalog.sqlite");
+        let path = self.storage.path.join("looment-catalog.sqlite");
         storage::verify_database_files(&path)?;
         let db = Connection::open_with_flags(
             path,

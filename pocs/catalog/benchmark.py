@@ -24,7 +24,7 @@ def jpeg(size, *, rgb=False):
 
 def write_fixture(folder, data, count):
     folder.mkdir()
-    (folder / "momentia-generated-fixtures").touch()
+    (folder / "looment-generated-fixtures").touch()
     for start in range(0, count, 250):
         batch = folder / f"{start // 250:03d}"
         batch.mkdir()

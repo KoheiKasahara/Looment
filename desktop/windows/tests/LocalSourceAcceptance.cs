@@ -2,11 +2,11 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using Momentia.Desktop;
-using Momentia.NativePreview;
+using Looment.Desktop;
+using Looment.NativePreview;
 using Microsoft.Win32;
 
-namespace Momentia.Desktop.Tests;
+namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
@@ -17,7 +17,7 @@ internal static partial class Program
 
     private static void CheckNativeDialogPolicy()
     {
-        const string testExe = "Momentia.Desktop.Tests.exe";
+        const string testExe = "Looment.Desktop.Tests.exe";
         uint original = GetErrorMode();
         string? originalOneDrive = Environment.GetEnvironmentVariable("OneDrive");
         try
@@ -56,7 +56,7 @@ internal static partial class Program
     {
         Check(Path.GetFileName(fixture) == "external-fixture" && HostProcess.IsLocalAppDirectory(fixture), "probe fixture");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var owner = new Window { Title = "Momentia 合成ダイアログ診断", Height = 520, Width = 780, Topmost = true };
+        var owner = new Window { Title = "Looment 合成ダイアログ診断", Height = 520, Width = 780, Topmost = true };
         int status = 1;
         app.Startup += (_, _) =>
         {
@@ -103,7 +103,7 @@ internal static partial class Program
                 Console.WriteLine($"{kind}_modal_sample=0x{current:x}");
             }
         }, null, Timeout.Infinite, Timeout.Infinite);
-        Check(ProcessPrivacy.TryRunNativeDialog("Momentia.Desktop.Tests.exe", () =>
+        Check(ProcessPrivacy.TryRunNativeDialog("Looment.Desktop.Tests.exe", () =>
         {
             timer.Change(10, 10);
             T result = action();
@@ -123,7 +123,7 @@ internal static partial class Program
                 HostProcess.IsLocalAppDirectory(fixture), "dedicated local generated fixture container");
         }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow { Title = "Momentia 合成保存元試験", SourceDialogDirectory = fixture };
+        var window = new MainWindow { Title = "Looment 合成保存元試験", SourceDialogDirectory = fixture };
         int status = 1;
         app.Startup += async (_, _) =>
         {

@@ -1,15 +1,15 @@
 using System.Windows;
 using System.Windows.Controls;
-using Momentia.Desktop;
+using Looment.Desktop;
 
-namespace Momentia.Desktop.Tests;
+namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
     private static int RunJobHistoryAcceptance()
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow { Title = "Momentia — 保存済み合成ジョブの受入" };
+        var window = new MainWindow { Title = "Looment — 保存済み合成ジョブの受入" };
         int status = 1;
         app.Startup += async (_, _) =>
         {

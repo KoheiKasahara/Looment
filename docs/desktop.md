@@ -1,6 +1,6 @@
-# Momentia デスクトップ
+# Looment デスクトップ
 
-[Issue #8](https://github.com/KoheiKasahara/Momentia/issues/8) の日本語WPFクライアント。プロジェクト、保存元・索引、期間・仕上がり、候補レビュー、タイムライン、完了・回復の6画面を提供する。利用者が登録したローカルフォルダーの写真を扱う。
+[Issue #8](https://github.com/KoheiKasahara/Looment/issues/8) の日本語WPFクライアント。プロジェクト、保存元・索引、期間・仕上がり、候補レビュー、タイムライン、完了・回復の6画面を提供する。利用者が登録したローカルフォルダーの写真を扱う。
 
 ## Windowsで起動
 
@@ -9,15 +9,15 @@
 ```powershell
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
-dotnet build desktop/windows/Momentia.Desktop.csproj -c Release -p:RestoreLockedMode=true
+dotnet build desktop/windows/Looment.Desktop.csproj -c Release -p:RestoreLockedMode=true
 $desktop = 'desktop/windows/bin/Release/net10.0-windows'
-# momentia-desktop-host.exe と momentia-media-worker.exe を $desktop に配置
-& "$desktop/Momentia.Desktop.exe"
+# looment-desktop-host.exe と looment-media-worker.exe を $desktop に配置
+& "$desktop/Looment.Desktop.exe"
 ```
 
 配備済みの検証用ランタイムを使う場合は、起動シェルの `DOTNET_ROOT_X64` をCoreとWindows Desktopを含むルートに設定する。プロジェクトの作成や選別は個人用ホストへの接続後に有効になる。
 
-デスクトップ起動時に診断用のエラーモードを設定する。ホストの起動と再接続では現在のモードを読み取り、ローカルのダンプ先と実行環境を確認した後、子プロセス生成の直前にも必要なビットを確認する。失われた場合はウィンドウを閉じてMomentiaを起動し直す。ホスト自身も入力を受け付ける前に診断ポリシーを確認する。合成試験用のホストを隣接配置した `Momentia.Desktop.Tests.exe --host-launch-policy` で、モード不足での拒否と正常時の接続を確認できる。
+デスクトップ起動時に診断用のエラーモードを設定する。ホストの起動と再接続では現在のモードを読み取り、ローカルのダンプ先と実行環境を確認した後、子プロセス生成の直前にも必要なビットを確認する。失われた場合はウィンドウを閉じてLoomentを起動し直す。ホスト自身も入力を受け付ける前に診断ポリシーを確認する。合成試験用のホストを隣接配置した `Looment.Desktop.Tests.exe --host-launch-policy` で、モード不足での拒否と正常時の接続を確認できる。
 
 ## 操作
 
@@ -39,21 +39,21 @@ $desktop = 'desktop/windows/bin/Release/net10.0-windows'
 
 ## 境界と検証
 
-- ホストは同じフォルダーの `momentia-desktop-host.exe` だけを絶対パスで起動。引数やshellは使わず、OS情報・System32・ローカル一時ディレクトリと、ダンプ先の照合に使うユーザー既知フォルダー・OneDriveルートだけを環境に渡す。起動時の WER モードと、実行ファイルごとの読み取り専用 `LocalDumps` 検査は [ネイティブ検証](poc-native-preview.md) を参照。
+- ホストは同じフォルダーの `looment-desktop-host.exe` だけを絶対パスで起動。引数やshellは使わず、OS情報・System32・ローカル一時ディレクトリと、ダンプ先の照合に使うユーザー既知フォルダー・OneDriveルートだけを環境に渡す。起動時の WER モードと、実行ファイルごとの読み取り専用 `LocalDumps` 検査は [ネイティブ検証](poc-native-preview.md) を参照。
 - 通信は [デスクトップ契約v1](../desktop/protocol/README.md) の有界JSON-lines。同期I/OでUIを待たせず、入力の版が変わったときは最新の状態を読み直す。手動編集を自動で再送しない。子のstderrは表示や保存をせず排出し、画面には型付きの状態と固定のエラーを表示する。
 - 通常の一覧表示は40件ずつとし、WPFの表示領域を仮想化する。サムネイルはホストとの接続確認後、表示対象の承認済みキーで取得する。受信後にPNGサイズと画像寸法を確認する。転送と画像の処理を制限し、プロジェクトを切り替えたときは前の画像要求を取り消す。
 - 保存前の容量表示はドライブ全体を対象とする。同期表示は設定済みOneDriveの環境変数と選択パスの比較に限る。出力先フォルダーの事前走査は行わない。
 
 ```powershell
-dotnet build desktop/windows/tests/Momentia.Desktop.Tests.csproj -c Release -p:RestoreLockedMode=true
+dotnet build desktop/windows/tests/Looment.Desktop.Tests.csproj -c Release -p:RestoreLockedMode=true
 $test = 'desktop/windows/tests/bin/Release/net10.0-windows'
-& "$test/Momentia.Desktop.Tests.exe"
+& "$test/Looment.Desktop.Tests.exe"
 # 実ホストとworkerを $test に配置すると、永続化と連写入れ替えも検証可能
-& "$test/Momentia.Desktop.Tests.exe" --host
+& "$test/Looment.Desktop.Tests.exe" --host
 # 検証対象のFFmpeg一式を明示して、書き出し中止と再試行を検証
-& "$test/Momentia.Desktop.Tests.exe" --host-export $verifiedEncoderDirectory
+& "$test/Looment.Desktop.Tests.exe" --host-export $verifiedEncoderDirectory
 # 実ウィンドウから合成デモを編集し、候補レビューのクライアント領域だけをローカル保存
-& "$test/Momentia.Desktop.Tests.exe" --capture
+& "$test/Looment.Desktop.Tests.exe" --capture
 ```
 
 契約fixtureの全26例、行上限・文字コード・応答IDの拒否、2ページ目の終了後に操作が再開できることを確認した。実ウィンドウで起動時の接続待ちとAlt+4の画面切替を確認し、ロードされたCore CLRとWPFグラフィックスの両方が10.0.15であることを確認した。

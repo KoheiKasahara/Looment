@@ -28,7 +28,7 @@ def run(executable, namespace):
     try:
         demo = host.call("demo_create")
         project = demo["project"]["project"]
-        root = Path(os.environ["LOCALAPPDATA"]) / f"MomentiaDesktopDemo-{namespace}"
+        root = Path(os.environ["LOCALAPPDATA"]) / f"LoomentDesktopDemo-{namespace}"
         source, = [d for d in root.iterdir() if d.is_dir() and (d / "coast-a.jpg").is_file()]
         before = photo_stats(source)
         assert len(before) == 11

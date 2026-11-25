@@ -13,7 +13,7 @@ pub struct Fault {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_revision: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub current_asset: Option<momentia_projects::AssetKey>,
+    pub current_asset: Option<looment_projects::AssetKey>,
 }
 
 impl Fault {
@@ -26,14 +26,14 @@ impl Fault {
     }
 }
 
-impl From<momentia_projects::Error> for Fault {
-    fn from(error: momentia_projects::Error) -> Self {
+impl From<looment_projects::Error> for Fault {
+    fn from(error: looment_projects::Error) -> Self {
         let mut fault = Self::new(error.to_string());
         match error {
-            momentia_projects::Error::ProjectChanged { current } => {
+            looment_projects::Error::ProjectChanged { current } => {
                 fault.current_revision = Some(current.0);
             }
-            momentia_projects::Error::AssetChanged { current } => {
+            looment_projects::Error::AssetChanged { current } => {
                 fault.current_asset = Some(current);
             }
             _ => (),
@@ -42,8 +42,8 @@ impl From<momentia_projects::Error> for Fault {
     }
 }
 
-impl From<momentia_catalog::CatalogError> for Fault {
-    fn from(error: momentia_catalog::CatalogError) -> Self {
+impl From<looment_catalog::CatalogError> for Fault {
+    fn from(error: looment_catalog::CatalogError) -> Self {
         Self::new(error.to_string())
     }
 }

@@ -3,8 +3,8 @@ use image::{
     ImageEncoder,
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
 };
-use momentia_catalog::{SyntheticFile, SyntheticWorkspace};
-use momentia_projects::{LocalDay, ProjectSettings};
+use looment_catalog::{SyntheticFile, SyntheticWorkspace};
+use looment_projects::{LocalDay, ProjectSettings};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -67,7 +67,7 @@ pub fn create(workspace: &SyntheticWorkspace, directory: &str) -> Result<Vec<Syn
     fixtures.extend([
         ("unknown-date.png", png),
         ("damaged.jpg", b"\xff\xd8\xff\xe0\x00\x00".to_vec()),
-        // Formats Momentia does not read (HEIC and MP4/MOV now are).
+        // Formats Looment does not read (HEIC and MP4/MOV now are).
         ("unsupported.webp", b"RIFF\x0c\0\0\0WEBPVP8 ".to_vec()),
         (
             "unsupported.avif",
@@ -78,8 +78,8 @@ pub fn create(workspace: &SyntheticWorkspace, directory: &str) -> Result<Vec<Syn
         .into_iter()
         .map(|(name, bytes)| Ok(workspace.create_file(directory, name, &bytes)?))
         .collect::<Result<Vec<_>>>()?;
-    if option_env!("MOMENTIA_SYNTHETIC_TEST_NAMESPACE").is_some()
-        && option_env!("MOMENTIA_SYNTHETIC_TEST_WIDE").is_some()
+    if option_env!("LOOMENT_SYNTHETIC_TEST_NAMESPACE").is_some()
+        && option_env!("LOOMENT_SYNTHETIC_TEST_WIDE").is_some()
     {
         for index in 0..50 {
             let month = 4 + index / 25;

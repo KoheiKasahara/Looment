@@ -1,6 +1,6 @@
 # P0-E ローカル索引・差分走査の検証
 
-2026-11-23 / [Issue #5](https://github.com/KoheiKasahara/Momentia/issues/5) / [技術決定](architecture-decision.md)
+2026-11-23 / [Issue #5](https://github.com/KoheiKasahara/Looment/issues/5) / [技術決定](architecture-decision.md)
 
 Windows 11 Home x64 26H2（26300.9974）、AMD Ryzen AI 5 340、内蔵 NVMe SSD の NTFS で合成素材を使った。ローカル索引の復旧試験5件、100〜50,000件のメタデータ走査、12MP RGB JPEG 100枚の実デコードを確認した。今回の対象はローカル合成試験で、外付けHDDと実際の Google Drive の検証は残る。
 
@@ -63,7 +63,7 @@ $dlltool = Join-Path $kit 'dlltool.exe'
 $env:CARGO_ENCODED_RUSTFLAGS = @('-C', 'link-self-contained=yes', '-C', "dlltool=$dlltool") -join [char]0x1f
 cargo +1.100.0-x86_64-pc-windows-gnu test --locked --release --features decode-benchmark --manifest-path pocs/catalog/Cargo.toml -- --test-threads=1
 cargo +1.100.0-x86_64-pc-windows-gnu build --locked --release --features decode-benchmark --manifest-path pocs/catalog/Cargo.toml
-& $python -B pocs/catalog/benchmark.py --exe pocs/catalog/target/release/momentia-catalog-poc.exe
+& $python -B pocs/catalog/benchmark.py --exe pocs/catalog/target/release/looment-catalog-poc.exe
 ```
 
 測定用のDBと合成素材は LocalAppData の専用ディレクトリに作成する。12MPのみを測り直す場合は `--only-12mp` を使う。外付けHDDの途中抜去・ドライブ文字変更・復帰、実Google Driveでの全モードと無断取得の観測、真のcold cache、UI/workerを含めたメモリ、ファイル移動と手動編集の結合は残るゲートとして扱う。

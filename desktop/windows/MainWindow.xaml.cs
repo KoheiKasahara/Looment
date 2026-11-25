@@ -6,9 +6,9 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Momentia.NativePreview;
+using Looment.NativePreview;
 
-namespace Momentia.Desktop;
+namespace Looment.Desktop;
 
 public partial class MainWindow : Window
 {
@@ -159,7 +159,7 @@ public partial class MainWindow : Window
 
     private static T RunNativeDialog<T>(Func<T> show)
     {
-        if (!ProcessPrivacy.TryRunNativeDialog("Momentia.Desktop.exe", show, out T result))
+        if (!ProcessPrivacy.TryRunNativeDialog("Looment.Desktop.exe", show, out T result))
         {
             throw new HostFault("privacy_policy");
         }

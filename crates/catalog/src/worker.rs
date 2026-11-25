@@ -5,14 +5,14 @@ use crate::model::{
     MediaFormat, MediaIssue, Result, TrustedCapture,
 };
 use crate::windows::{self, Guard, Identity, Root, WalkItem, blocked, path_bytes, stored_path};
-use momentia_image_poc::{
+use looment_image_poc::{
     CaptureTime, ExifSource, Format, HASH_VERSION, NORMALIZATION_VERSION,
     OffsetStatus, Skip, WORKER_BUDGET_BYTES, WorkerBudget,
 };
-use momentia_selection_poc::{Capture, FEATURE_VERSION, Features};
+use looment_selection_poc::{Capture, FEATURE_VERSION, Features};
 #[cfg(test)]
-use momentia_windows_privacy::DumpEnvironment;
-use momentia_windows_privacy::{Image, SYNC_ROOTS, check_local_dumps};
+use looment_windows_privacy::DumpEnvironment;
+use looment_windows_privacy::{Image, SYNC_ROOTS, check_local_dumps};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -110,19 +110,19 @@ pub struct MediaWorker {
 
 impl MediaWorker {
     pub fn installed() -> Result<Self> {
-        Self::new(&std::env::current_exe()?.with_file_name("momentia-media-worker.exe"))
+        Self::new(&std::env::current_exe()?.with_file_name("looment-media-worker.exe"))
     }
 
     pub fn new(executable: &Path) -> Result<Self> {
         if !executable.is_absolute()
             || executable
                 .file_name()
-                .is_none_or(|x| x != "momentia-media-worker.exe")
+                .is_none_or(|x| x != "looment-media-worker.exe")
         {
             return Err(Error::InvalidRequest);
         }
         let parent = Root::local(executable.parent().ok_or(Error::InvalidRequest)?, true)?;
-        let executable = parent.path.join("momentia-media-worker.exe");
+        let executable = parent.path.join("looment-media-worker.exe");
         let file = Guard::at(&executable, false, true)?;
         Ok(Self {
             executable,
@@ -599,10 +599,10 @@ fn verify_work_directory() -> Result<Root> {
         .next()
         .and_then(|part| part.as_os_str().to_str())
         .ok_or(Error::IneligibleSource)?;
-    if app != "Momentia"
+    if app != "Looment"
         && !app
-            .strip_prefix("MomentiaCatalogSandbox-")
-            .or_else(|| app.strip_prefix("MomentiaPersonalTestCatalog-"))
+            .strip_prefix("LoomentCatalogSandbox-")
+            .or_else(|| app.strip_prefix("LoomentPersonalTestCatalog-"))
             .is_some_and(crate::storage::is_id)
     {
         return Err(Error::IneligibleSource);
@@ -637,13 +637,13 @@ fn observe(relative: Vec<u8>, format: MediaFormat, guard: &Guard) -> Result<Obse
 fn analyze_video_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
     let mut head = [0_u8; 12];
     File::open(SNAPSHOT)?.read_exact(&mut head)?;
-    let Some(extension) = momentia_image_poc::video_extension(&head) else {
+    let Some(extension) = looment_image_poc::video_extension(&head) else {
         return Ok(skipped(digest, source_mtime, MediaIssue::UnsupportedFormat));
     };
     let link = std::env::current_dir()?.join(format!("video.{extension}"));
     fs::hard_link(SNAPSHOT, &link)?;
     let budget = WorkerBudget::default();
-    let outcome = momentia_image_poc::analyze_video(&link, digest, &budget);
+    let outcome = looment_image_poc::analyze_video(&link, digest, &budget);
     fs::remove_file(&link)?;
     match outcome {
         Ok(analysis) => finish_analysis(analysis, digest, source_mtime),
@@ -665,7 +665,7 @@ fn skipped(digest: [u8; 32], source_mtime: i64, issue: MediaIssue) -> Analysis {
 
 fn analyze_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
     let budget = WorkerBudget::default();
-    let analysis = match momentia_image_poc::analyze(Path::new(SNAPSHOT), &budget) {
+    let analysis = match looment_image_poc::analyze(Path::new(SNAPSHOT), &budget) {
         Ok(analysis) => analysis,
         Err(reason) => {
             return Ok(Analysis {
@@ -683,7 +683,7 @@ fn analyze_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
 }
 
 fn finish_analysis(
-    analysis: momentia_image_poc::Analysis<'_>,
+    analysis: looment_image_poc::Analysis<'_>,
     digest: [u8; 32],
     source_mtime: i64,
 ) -> Result<Analysis> {

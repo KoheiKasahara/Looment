@@ -1,6 +1,6 @@
 # P0-B FFmpeg の静的ランタイム照合
 
-2026-11-23 に [P0-B の8ファイル](../pocs/encoder/binary-sha256.json) を照合した。Windows x64 の w64devkit v2.11.0 に同梱された GCC 16.2.0 と MinGW-w64 14.0.0 が対象。Momentia の Rust ホストとワーカーに静的に入る GCC 14.2.0／MinGW-w64 RT v12 は [製品側の監査](release-audit.md) に記録した。
+2026-11-23 に [P0-B の8ファイル](../pocs/encoder/binary-sha256.json) を照合した。Windows x64 の w64devkit v2.11.0 に同梱された GCC 16.2.0 と MinGW-w64 14.0.0 が対象。Looment の Rust ホストとワーカーに静的に入る GCC 14.2.0／MinGW-w64 RT v12 は [製品側の監査](release-audit.md) に記録した。
 
 ## 実ファイルの照合
 

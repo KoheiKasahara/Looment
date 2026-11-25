@@ -17,16 +17,16 @@ Windows x64のWPF Release、SDK 10.0.404、Core／Windows Desktop 10.0.15で、�
 
 ## 再現
 
-[Rustホストの手順](desktop-host.md)どおり、新しい `MOMENTIA_SYNTHETIC_TEST_NAMESPACE` でReleaseホストをビルドする。そのホストと同じ版のworkerをテスト実行ファイルの隣に置く。`$verifiedEncoderDirectory` にはP0-Bで検証したFFmpeg一式のフォルダーを指定する。
+[Rustホストの手順](desktop-host.md)どおり、新しい `LOOMENT_SYNTHETIC_TEST_NAMESPACE` でReleaseホストをビルドする。そのホストと同じ版のworkerをテスト実行ファイルの隣に置く。`$verifiedEncoderDirectory` にはP0-Bで検証したFFmpeg一式のフォルダーを指定する。
 
 ```powershell
-dotnet build desktop/windows/tests/Momentia.Desktop.Tests.csproj -c Release -p:RestoreLockedMode=true
+dotnet build desktop/windows/tests/Looment.Desktop.Tests.csproj -c Release -p:RestoreLockedMode=true
 $test = 'desktop/windows/tests/bin/Release/net10.0-windows'
 # GUID指定でビルドしたホストと同じ版のworkerを $test に配置
-& "$test/Momentia.Desktop.Tests.exe" --native-export $verifiedEncoderDirectory
+& "$test/Looment.Desktop.Tests.exe" --native-export $verifiedEncoderDirectory
 ```
 
-試験で作った合成MP4は `%LOCALAPPDATA%\MomentiaDesktopSmokeExport-<GUID>` に残る。
+試験で作った合成MP4は `%LOCALAPPDATA%\LoomentDesktopSmokeExport-<GUID>` に残る。
 
 ## 標準ダイアログ
 
@@ -54,7 +54,7 @@ $test = 'desktop/windows/tests/bin/Release/net10.0-windows'
 
 表示前にモードとローカルのWERダンプ先を確認し、復帰後に元のビットを復元してダンプ先とモードを読み返す。確認に失敗すると選択結果は破棄する。必要なビットがない状態でのダイアログ実行と固定子の起動を拒否し、ダンプ先が同期対象に変わる試験では結果を破棄した。再接続した実ホストは従来どおり継承値を確認した。
 
-標準ファイルダイアログの表示中は、観測したモードから `SEM_NOGPFAULTERRORBOX` が外れた。復帰後の復元は表示中のクラッシュ時の挙動を保証しない。この検証の範囲は合成データと通常終了。表示中のクラッシュとWindows側の転送は [Issue #1](https://github.com/KoheiKasahara/Momentia/issues/1) の受入に残る。
+標準ファイルダイアログの表示中は、観測したモードから `SEM_NOGPFAULTERRORBOX` が外れた。復帰後の復元は表示中のクラッシュ時の挙動を保証しない。この検証の範囲は合成データと通常終了。表示中のクラッシュとWindows側の転送は [Issue #1](https://github.com/KoheiKasahara/Looment/issues/1) の受入に残る。
 
 ## 実索引5万件の候補レビュー
 
@@ -80,8 +80,8 @@ Windows x64、SDK 10.0.404、Core／Windows Desktop 10.0.15のReleaseを900×620
 隣接するホストとworkerには、[実索引の再現手順](desktop-index-scale.md)に従ってシードした読み取り専用の試験構成を使う。専用のGUIDで個人用と他の合成試験から領域を分ける。
 
 ```powershell
-dotnet build desktop/windows/tests/Momentia.Desktop.Tests.csproj -c Release -p:RestoreLockedMode=true
+dotnet build desktop/windows/tests/Looment.Desktop.Tests.csproj -c Release -p:RestoreLockedMode=true
 $test = 'desktop/windows/tests/bin/Release/net10.0-windows'
 # 試験用ホストとworkerを $test に配置
-& "$test/Momentia.Desktop.Tests.exe" --candidate-host-scale
+& "$test/Looment.Desktop.Tests.exe" --candidate-host-scale
 ```

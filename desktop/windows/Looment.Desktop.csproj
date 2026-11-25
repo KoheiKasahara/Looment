@@ -11,11 +11,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <ApplicationIcon>Assets\Looment.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\pocs\native-preview\ProcessPrivacy.cs" Link="ProcessPrivacy.cs" />
     <Compile Remove="tests\**\*.cs" />
-    <EmbeddedResource Include="..\protocol\v1.schema.json" LogicalName="Momentia.Desktop.Protocol.v1.json" />
-    <InternalsVisibleTo Include="Momentia.Desktop.Tests" />
+    <Resource Include="Assets\Looment.ico" />
+    <Resource Include="Assets\Looment.png" />
+    <EmbeddedResource Include="..\protocol\v1.schema.json" LogicalName="Looment.Desktop.Protocol.v1.json" />
+    <InternalsVisibleTo Include="Looment.Desktop.Tests" />
   </ItemGroup>
 </Project>

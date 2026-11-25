@@ -27,9 +27,9 @@ fn candidate(id: i64) -> CatalogItem {
             offset_minutes: None,
         }),
         features: Some(FeatureRecord {
-            normalization_version: "momentia-srgb8-fit256-v1".into(),
-            image_hash_version: "momentia-image-hash64-v1".into(),
-            feature_version: "momentia-selection-metrics-v1-poc".into(),
+            normalization_version: "looment-srgb8-fit256-v1".into(),
+            image_hash_version: "looment-image-hash64-v1".into(),
+            feature_version: "looment-selection-metrics-v1-poc".into(),
             configuration_version: 1,
             dhash: [id as u8; 8],
             phash: [id as u8; 8],
@@ -54,7 +54,7 @@ fn open_fixture(namespace: &str, project: ProjectId) -> Result<Core> {
     };
     // Only catalog rows are exercised; the fictitious NTFS path is never opened.
     let proof = serde_json::from_value(json!({
-        "container": r"C:\MomentiaSyntheticPaging\container", "root": identity(2),
+        "container": r"C:\LoomentSyntheticPaging\container", "root": identity(2),
         "scope": { "container": identity(8), "files": [{ "identity": identity(9), "bytes": 5 }] }
     }))?;
     let enrollment = LocalSourceEnrollment::generated_test(proof, &mut catalog)?;

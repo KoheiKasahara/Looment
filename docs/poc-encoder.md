@@ -1,6 +1,6 @@
 # P0-B Windows H.264エンコード検証
 
-2026-11-23 / [Issue #2](https://github.com/KoheiKasahara/Momentia/issues/2) / [ADR-005](architecture-decision.md#6-adr-005-ffmpegによるmp4生成)
+2026-11-23 / [Issue #2](https://github.com/KoheiKasahara/Looment/issues/2) / [ADR-005](architecture-decision.md#6-adr-005-ffmpegによるmp4生成)
 
 ## Windows実測
 
@@ -19,7 +19,7 @@ FFmpeg が一時MP4を作成し、実行を続けている間にキャンセル�
 
 ## 検証方法
 
-[PoC](../pocs/encoder/run.py) は合成 JPEG/PNG 30枚を生成し、Windows の `h264_mf` を使って縦横の MP4 を作る。画像正規化の製品実装は [#3](https://github.com/KoheiKasahara/Momentia/issues/3) の Rust 側で検証する。
+[PoC](../pocs/encoder/run.py) は合成 JPEG/PNG 30枚を生成し、Windows の `h264_mf` を使って縦横の MP4 を作る。画像正規化の製品実装は [#3](https://github.com/KoheiKasahara/Looment/issues/3) の Rust 側で検証する。
 
 合成素材の生成・検査には Windows 上の Python 3.14.7（PSF License 2）と Pillow 13.0.0（MIT-CMU）を使用する。初期試走で使った Pillow 12.3.0 には CVE-2026-128066 などの既知の問題があり、修正版 13.0.0 を隔離した venv に導入した。検証用の Python、Pillow と wheel 内依存を製品の FFmpeg ビルドに含めない。[Python ライセンス](https://docs.python.org/3.14/license.html)・[Pillow の配布メタデータ](https://pypi.org/project/pillow/13.0.0/)・[Pillow の EXIF advisory](https://github.com/python-pillow/Pillow/security/advisories/GHSA-wqgw-9xfh-qf2g)
 
@@ -59,7 +59,7 @@ PE の直接 import は FFmpeg の共有DLL 6個と、Windows 提供の `KERNEL3
 `$scratch` には短い既存のローカルディレクトリを指定する。合成検証も行う場合は、同じディレクトリに PyPI の `pillow-13.0.0-cp314-cp314-win_amd64.whl` を取得する。wheel の SHA-256 は `f7cbb7a64e7ec664775195e4f81923bc8a93d9451b963f844e59118f63147a7a`。[PyPI の配布ファイル](https://pypi.org/project/pillow/13.0.0/#files)
 
 ```powershell
-$scratch = Join-Path $env:LOCALAPPDATA 'MomentiaEncoderPoc'
+$scratch = Join-Path $env:LOCALAPPDATA 'LoomentEncoderPoc'
 $bin = Join-Path $scratch 'ffmpeg-rebuilt'
 pwsh -NoProfile -File pocs/encoder/Build-VerifiedSuite.ps1 `
     -SourceArchive (Join-Path $scratch 'ffmpeg-9.1.tar.xz') `
@@ -110,7 +110,7 @@ BGM は P0-B と別の一式にする。[build-bgm.sh](../pocs/encoder/build-bgm
 
 ## 家族への配布条件
 
-将来の家族向け配布で FFmpeg を同梱する場合、受領者に対する FFmpeg とランタイムのライセンス、著作権表示、免責、対応ソース提供を配布物に含める。FFmpeg 9.1 は主に LGPL-2.1-or-later で、一部の MIT/X11/BSD 系ファイルは各表示も確認する。共有DLLの差し替えを妨げず、対応ソース一式に正確なソース、変更点、ビルド手順・ツールチェーン情報を添える。FFmpeg CLIとDLLの配布義務、Momentia本体のライセンス、Windowsの Media Foundation 利用条件と H.264 の特許条件はそれぞれ判定する。家族への提供も Q08 の配布ゲートで扱う。[FFmpegの固定版ライセンス](https://github.com/FFmpeg/FFmpeg/blob/74e4393595cf2b5857f0da925c4e0dd74ea306e5/LICENSE.md)・[FFmpeg公式チェックリスト](https://ffmpeg.org/legal.html)・[既存ライセンス表](oss-license-matrix.md#6-ffmpegのビルド使用配布)
+将来の家族向け配布で FFmpeg を同梱する場合、受領者に対する FFmpeg とランタイムのライセンス、著作権表示、免責、対応ソース提供を配布物に含める。FFmpeg 9.1 は主に LGPL-2.1-or-later で、一部の MIT/X11/BSD 系ファイルは各表示も確認する。共有DLLの差し替えを妨げず、対応ソース一式に正確なソース、変更点、ビルド手順・ツールチェーン情報を添える。FFmpeg CLIとDLLの配布義務、Looment本体のライセンス、Windowsの Media Foundation 利用条件と H.264 の特許条件はそれぞれ判定する。家族への提供も Q08 の配布ゲートで扱う。[FFmpegの固定版ライセンス](https://github.com/FFmpeg/FFmpeg/blob/74e4393595cf2b5857f0da925c4e0dd74ea306e5/LICENSE.md)・[FFmpeg公式チェックリスト](https://ffmpeg.org/legal.html)・[既存ライセンス表](oss-license-matrix.md#6-ffmpegのビルド使用配布)
 
 個人 PoC では、実行者が別途用意したローカルの FFmpeg ビルドを明示指定する。検証用Python環境は製品配布の候補から外し、検証用のツールチェーンと実行時のFFmpeg DLL/Windows依存を分ける。MinGW-w64 のスタティックランタイムを使用する場合は w64devkit の `COPYING.MinGW-w64-runtime.txt` と該当ソースを確認し、GCC サポートコードは適用される runtime exception を記録する。`libx264` の自動フォールバックは実装していない。同梱は実際に配る一式の対応ソース・表示・ライセンス・脆弱性と対象Windowsでの検証が揃ってから判断する。[MinGW-w64 ランタイム通知](https://github.com/mingw-w64/mingw-w64/blob/v14.0.0/COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt)・[GCC runtime exception](https://www.gnu.org/licenses/gcc-exception.html)
 

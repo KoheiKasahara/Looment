@@ -298,12 +298,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-catalog"
+name = "looment-catalog"
 version = "0.1.0"
 dependencies = [
- "momentia-image-poc",
- "momentia-selection-poc",
- "momentia-windows-privacy",
+ "looment-image-poc",
+ "looment-selection-poc",
+ "looment-windows-privacy",
  "rusqlite",
  "serde",
  "serde_json",
@@ -312,15 +312,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-desktop-host"
+name = "looment-desktop-host"
 version = "0.1.0"
 dependencies = [
  "base64",
  "image",
- "momentia-catalog",
- "momentia-projects",
- "momentia-renderer",
- "momentia-windows-privacy",
+ "looment-catalog",
+ "looment-projects",
+ "looment-renderer",
+ "looment-windows-privacy",
  "rusqlite",
  "serde",
  "serde_json",
@@ -329,11 +329,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-frames"
+name = "looment-frames"
 version = "0.1.0"
 
 [[package]]
-name = "momentia-image-poc"
+name = "looment-image-poc"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
@@ -346,10 +346,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-projects"
+name = "looment-projects"
 version = "0.1.0"
 dependencies = [
- "momentia-selection-poc",
+ "looment-selection-poc",
  "rusqlite",
  "serde",
  "serde_json",
@@ -357,13 +357,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-renderer"
+name = "looment-renderer"
 version = "0.1.0"
 dependencies = [
  "image",
- "momentia-frames",
- "momentia-image-poc",
- "momentia-windows-privacy",
+ "looment-frames",
+ "looment-image-poc",
+ "looment-windows-privacy",
  "serde",
  "serde_json",
  "sha2",
@@ -372,16 +372,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-selection-poc"
+name = "looment-selection-poc"
 version = "0.1.0"
 dependencies = [
  "image",
- "momentia-image-poc",
+ "looment-image-poc",
  "sha2",
 ]
 
 [[package]]
-name = "momentia-windows-privacy"
+name = "looment-windows-privacy"
 version = "0.1.0"
 dependencies = [
  "windows-sys",

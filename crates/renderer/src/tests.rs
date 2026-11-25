@@ -76,7 +76,7 @@ struct Scratch {
 impl Scratch {
     fn new(count: usize) -> Self {
         let root = tempfile::Builder::new()
-            .prefix("momentia-render-test-")
+            .prefix("looment-render-test-")
             .tempdir()
             .unwrap();
         let source = root.path().join("source");
@@ -220,7 +220,7 @@ fn refuses_unverified_suite() {
 
 fn verified_renderer(scratch: &Scratch) -> Renderer {
     let suite =
-        std::env::var_os("MOMENTIA_ENCODER_DIRECTORY").expect("set the verified external suite");
+        std::env::var_os("LOOMENT_ENCODER_DIRECTORY").expect("set the verified external suite");
     Renderer::new(
         &scratch.work,
         VerifiedEncoder::open(Path::new(&suite)).unwrap(),
@@ -235,7 +235,7 @@ fn unsafe_encoder_dump_destination_stops_before_image_resolution() {
     let mut renderer = verified_renderer(&scratch);
     renderer.dump_policy = Some(|image| match image {
         Image::Ffprobe => Err(io::ErrorKind::PermissionDenied.into()),
-        Image::Ffmpeg => Ok(momentia_windows_privacy::DumpEnvironment {
+        Image::Ffmpeg => Ok(looment_windows_privacy::DumpEnvironment {
             local_app_data: r"C:\Synthetic\Local".into(),
             user_profile: r"C:\Synthetic".into(),
         }),

@@ -211,7 +211,7 @@ def run(args, output_dir):
         demo = host.call("demo_create")
         project = demo["project"]["project"]
         assert host.call("demo_create")["project"]["project"] == project
-        app = Path(os.environ["LOCALAPPDATA"]) / f"MomentiaDesktopDemo-{args.namespace}"
+        app = Path(os.environ["LOCALAPPDATA"]) / f"LoomentDesktopDemo-{args.namespace}"
         dirs = [p for p in app.iterdir() if p.is_dir() and (p / "coast-a.jpg").is_file()]
         assert len(dirs) == 1, dirs
         source = dirs[0]
@@ -316,7 +316,7 @@ def run(args, output_dir):
             # Model a crash after renderer publication and before the host
             # records the terminal state. All paths and rows belong to this test.
             host.close()
-            db = Path(os.environ["LOCALAPPDATA"]) / f"MomentiaCatalogSandbox-{args.namespace}" / "catalog" / "momentia-catalog.sqlite"
+            db = Path(os.environ["LOCALAPPDATA"]) / f"LoomentCatalogSandbox-{args.namespace}" / "catalog" / "looment-catalog.sqlite"
             with sqlite3.connect(db) as connection:
                 connection.execute("UPDATE desktop_jobs SET state='running',completed=0 WHERE id=?",
                                    (job["job_id"],))
@@ -364,5 +364,5 @@ if __name__ == "__main__":
     parser.add_argument("--namespace", required=True, help="Exact compile-time synthetic test namespace")
     parser.add_argument("--encoder", type=lambda path: Path(path).resolve(strict=True))
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="momentia-host-test-") as temp:
+    with tempfile.TemporaryDirectory(prefix="looment-host-test-") as temp:
         run(args, Path(temp))

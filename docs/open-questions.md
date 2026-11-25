@@ -1,4 +1,4 @@
-# Momentia 未解決事項・採用ゲート
+# Looment 未解決事項・採用ゲート
 
 更新: 2026-11-23（日本時間）
 
@@ -25,7 +25,7 @@ Q01の根拠: [WebView2プライバシー](https://learn.microsoft.com/en-us/mic
 | ID | 未解決事項 | 初期方針と必要な判断 |
 |---|---|---|
 | Q08 | 個人専用か、家族への配布か、一般公開か | まず個人用PoC。公開repository/一般配布を今回勝手に有効化しない。配布範囲に応じFFmpeg/codec/署名/更新の条件を確認 |
-| Q09 | Momentia自身のライセンス | 既存repoにLICENSEなし。今回の調査では新規LICENSEを追加しない。外部OSSの許諾とMomentia自身の公開方針は別。MIT等を選ぶ場合も依存条件は保持 |
+| Q09 | Looment自身のライセンス | 既存repoにLICENSEなし。今回の調査では新規LICENSEを追加しない。外部OSSの許諾とLooment自身の公開方針は別。MIT等を選ぶ場合も依存条件は保持 |
 | Q10 | 固定する安定依存版・最低Rust/Windows要件 | 監査HEADを製品versionにしない。P0でrelease/lock/toolchainを固定、直接/推移依存SBOMとadvisoryを確認。監査対象SHAは調査の証拠として保持 |
 | Q11 | 色管理・HDRの対応水準 | 初期はSDR/sRGBを基準。非sRGB ICC/HDRを無言で同一扱いにせず、変換可否を判定。JPEG/PNGでもprofileによって追加対応が必要。HEIC/MOV HDRは別ゲート |
 | Q12 | 日付不明・旅行・手動上書きのUX | raw日時/offset/source/confidenceを保存。unknownを勝手にUTC扱いしない。日付修正はDBのみ、EXIFは変更しない |

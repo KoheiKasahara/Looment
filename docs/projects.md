@@ -1,6 +1,6 @@
 # プロジェクトと選別履歴
 
-[Issue #7](https://github.com/KoheiKasahara/Momentia/issues/7) の実装。 `crates/projects` は、SQLiteの保護されたwriter transactionにプロジェクト設定・手動編集・選別結果を保存する。 [選別ルールと合成評価](poc-selection.md)
+[Issue #7](https://github.com/KoheiKasahara/Looment/issues/7) の実装。 `crates/projects` は、SQLiteの保護されたwriter transactionにプロジェクト設定・手動編集・選別結果を保存する。 [選別ルールと合成評価](poc-selection.md)
 
 ## トランザクションと履歴
 

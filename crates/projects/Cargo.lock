@@ -234,7 +234,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-image-poc"
+name = "looment-image-poc"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
@@ -247,10 +247,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-projects"
+name = "looment-projects"
 version = "0.1.0"
 dependencies = [
- "momentia-selection-poc",
+ "looment-selection-poc",
  "rusqlite",
  "serde",
  "serde_json",
@@ -258,11 +258,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-selection-poc"
+name = "looment-selection-poc"
 version = "0.1.0"
 dependencies = [
  "image",
- "momentia-image-poc",
+ "looment-image-poc",
  "sha2",
 ]
 

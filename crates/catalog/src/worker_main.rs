@@ -2,7 +2,7 @@
 
 fn main() -> std::process::ExitCode {
     std::panic::set_hook(Box::new(|_| {}));
-    match momentia_catalog::worker_stdio() {
+    match looment_catalog::worker_stdio() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(_) => std::process::ExitCode::FAILURE,
     }

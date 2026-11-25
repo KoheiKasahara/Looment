@@ -1,4 +1,4 @@
-namespace Momentia.Desktop;
+namespace Looment.Desktop;
 
 internal static class Labels
 {
@@ -101,7 +101,7 @@ internal static class Labels
         "host_missing" => "アプリの実行ファイルが不足しています。アプリを入れ直してください。",
         "host_unavailable" or "host_disconnected" => "内部プログラムとの接続が切れました。左下の「接続をやり直す」を押してください。",
         "host_timeout" => "応答に時間がかかっています。少し待ってから「接続をやり直す」を試してください。",
-        "host_restart_required" => "安全設定を確認できなくなりました。Momentiaを一度閉じて、起動し直してください。",
+        "host_restart_required" => "安全設定を確認できなくなりました。Loomentを一度閉じて、起動し直してください。",
         "host_busy" => "いま別の処理を実行中です。「処理の進捗・履歴」で完了をお待ちください。",
         "host_restarted" => "前回の処理は中断されました。「再試行する」を押すとやり直せます。",
         "job_cancelled" => "処理を中止しました。",
@@ -143,7 +143,7 @@ internal static class Labels
         "project_redo_empty" => "これ以上「やり直す」操作はありません。",
         "project_settings_invalid" => "期間（開始日・終了日）や枚数の入力を確認してください。",
         "host_database_error" or "catalog_database_error" or "project_database_error" =>
-            "保存データの読み書きに失敗しました。PCの空き容量を確認し、Momentiaを起動し直してください。",
+            "保存データの読み書きに失敗しました。PCの空き容量を確認し、Loomentを起動し直してください。",
         "thumbnail_unavailable" => "サムネイルを表示できません。",
         "export_path_unsafe" => "この場所には保存できません。PC本体の通常フォルダー（元の写真フォルダー以外）を選んでください。",
         "export_slot_limit" => "書き出せる写真は最大120枚までです。「期間と枚数」で枚数を減らしてください。",

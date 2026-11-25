@@ -5,7 +5,7 @@ param(
     [switch] $AllowSyntheticCrash,
     [ValidateRange(0, 300)]
     [int] $DwellSeconds = 0,
-    [string] $Executable = (Join-Path $PSScriptRoot 'bin\Release\net10.0-windows\Momentia.NativePreview.Poc.exe')
+    [string] $Executable = (Join-Path $PSScriptRoot 'bin\Release\net10.0-windows\Looment.NativePreview.Poc.exe')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,7 +26,7 @@ if ($drive.Length -ne 3 -or [IO.DriveInfo]::new($drive).DriveType -ne 'Fixed') {
     throw 'Run the PoC from a fixed local drive.'
 }
 $file = Get-Item -LiteralPath $path
-if ($file.Name -ne 'Momentia.NativePreview.Poc.exe' -or $file.PSIsContainer) {
+if ($file.Name -ne 'Looment.NativePreview.Poc.exe' -or $file.PSIsContainer) {
     throw 'The executable must be the built native preview PoC.'
 }
 
@@ -54,7 +54,7 @@ $start.Environment['DOTNET_EnableDiagnostics'] = '0'
 $start.Environment['DOTNET_DbgEnableMiniDump'] = '0'
 $start.Environment['COMPlus_DbgEnableMiniDump'] = '0'
 if ($AllowSyntheticCrash) {
-    $start.Environment['MOMENTIA_SYNTHETIC_CRASH_TRIAL'] = '1'
+    $start.Environment['LOOMENT_SYNTHETIC_CRASH_TRIAL'] = '1'
 }
 $argument = @{
     Normal = '--check'
@@ -73,7 +73,7 @@ try {
     while ($timer.Elapsed.TotalSeconds -lt 20) {
         $app.Refresh()
         if ($app.HasExited) { break }
-        if ($app.MainWindowTitle -match '^Momentia native preview ready\|worker=(\d+)$') {
+        if ($app.MainWindowTitle -match '^Looment native preview ready\|worker=(\d+)$') {
             $workerPid = [int] $Matches[1]
             $readyMs = [int] $timer.ElapsedMilliseconds
             break

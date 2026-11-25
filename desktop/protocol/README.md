@@ -1,4 +1,4 @@
-# Momentia ローカルデスクトップ通信 v1
+# Looment ローカルデスクトップ通信 v1
 
 WPFとRustホストが共用する契約は [v1.schema.json](v1.schema.json)。操作の `args` と正常な `data` の型は `x-operations`、共有上限は `x-limits` にある。[v1.fixtures.json](v1.fixtures.json) には全操作の合成例と版競合・書き出し拒否の例がある。実装のテストは同じファイルを参照する。
 

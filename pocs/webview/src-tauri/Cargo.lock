@@ -1834,7 +1834,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-webview-poc"
+name = "looment-webview-poc"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",

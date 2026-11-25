@@ -1,6 +1,6 @@
 # P0-C Windows画像解析PoC
 
-対象は [Issue #3](https://github.com/KoheiKasahara/Momentia/issues/3) と [Q03・Q04・Q10・Q11](open-questions.md)。`pocs/images` のライブラリとCLIで、JPEG/PNGの読み取り、日時と向き、SHA-256・dHash・pHash、正規化済みサムネイル、拡張子集計を検証した。試験データはすべて合成データ。
+対象は [Issue #3](https://github.com/KoheiKasahara/Looment/issues/3) と [Q03・Q04・Q10・Q11](open-questions.md)。`pocs/images` のライブラリとCLIで、JPEG/PNGの読み取り、日時と向き、SHA-256・dHash・pHash、正規化済みサムネイル、拡張子集計を検証した。試験データはすべて合成データ。
 
 ## 実行
 
@@ -9,8 +9,8 @@
 ```powershell
 cargo +1.100.0 test --manifest-path pocs/images/Cargo.toml --locked
 cargo +1.100.0 build --manifest-path pocs/images/Cargo.toml --release --locked
-& pocs/images/target/release/momentia-image-poc.exe analyze 'C:\temp\synthetic.jpg' 'C:\temp\thumb.png'
-& pocs/images/target/release/momentia-image-poc.exe inventory 'D:\Photos'
+& pocs/images/target/release/looment-image-poc.exe analyze 'C:\temp\synthetic.jpg' 'C:\temp\thumb.png'
+& pocs/images/target/release/looment-image-poc.exe inventory 'D:\Photos'
 ```
 
 `analyze` の出力先は任意で、新規パスのみ作成する。既存ファイル、ハードリンク、Windowsの代替データストリームへの書き込みを拒否する。ハッシュが必要なローカル実験では `--show-hashes` を付ける。既定出力は形式・寸法・バージョン・状態等のみで、パス、ファイル名、実際の日時、GPS、ハッシュの出力やファイルへのログ保存は行わない。エラーは固定の `skip=理由` と終了値2、使い方の誤りは終了値64。書込中に障害が起きた場合は新規の出力に部分データが残り得るため、本体では一時ファイルからキャッシュを確定する。
@@ -25,7 +25,7 @@ cargo +1.100.0 build --manifest-path pocs/images/Cargo.toml --release --locked
 
 ## 正規化とハッシュ契約
 
-Phase 1 は Rust API `analyze(path, &budget)` の結果を参照できる。キャッシュとfeature rowに `momentia-srgb8-fit256-v1` と `momentia-image-hash64-v1` を保存し、契約やデコーダを変える場合はgoldenを再検証し、バージョンを更新する。
+Phase 1 は Rust API `analyze(path, &budget)` の結果を参照できる。キャッシュとfeature rowに `looment-srgb8-fit256-v1` と `looment-image-hash64-v1` を保存し、契約やデコーダを変える場合はgoldenを再検証し、バージョンを更新する。
 
 1. EXIF orientation 1〜8 を表示座標から元画像座標へ写像する。向き補正後の長辺を最大256pxとし、小さい画像は拡大しない。短辺は最も近い整数に丸めて最低1pxとする。各出力画素は区間境界を `floor(i * 入力辺 / 出力辺)` とする分割内の平均で、端数は四捨五入する。
 2. 平均の前に、ガンマ符号化済みの8bit RGB値を黒背景と `(channel * alpha + 127) / 255` で合成する。RGB8を新規PNGにエンコードし、原本のメタデータは引き継がない。原寸の回転・合成・グレースケール用コピーは発生しない。

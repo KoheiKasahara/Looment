@@ -2,16 +2,16 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
-using Momentia.Desktop;
+using Looment.Desktop;
 
-namespace Momentia.Desktop.Tests;
+namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
     private static int RunConnectedCandidatePaging()
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow { Title = "Momentia — 採用候補の実ホスト試験" };
+        var window = new MainWindow { Title = "Looment — 採用候補の実ホスト試験" };
         int status = 1;
         app.Startup += async (_, _) =>
         {
@@ -71,7 +71,7 @@ internal static partial class Program
     {
         const int candidateCount = 50_000;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow(new FixtureHost(fixtures, candidateCount)) { Title = "Momentia — 5万件のページ試験" };
+        var window = new MainWindow(new FixtureHost(fixtures, candidateCount)) { Title = "Looment — 5万件のページ試験" };
         int status = 1;
         app.Startup += async (_, _) =>
         {

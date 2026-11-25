@@ -183,7 +183,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-image-poc"
+name = "looment-image-poc"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
@@ -196,11 +196,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "momentia-selection-poc"
+name = "looment-selection-poc"
 version = "0.1.0"
 dependencies = [
  "image",
- "momentia-image-poc",
+ "looment-image-poc",
  "sha2",
 ]
 

@@ -1,13 +1,13 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using Momentia.NativePreview;
+using Looment.NativePreview;
 
-namespace Momentia.Desktop;
+namespace Looment.Desktop;
 
 internal sealed class HostProcess : IHostSession
 {
-    internal const string Executable = "momentia-desktop-host.exe";
+    internal const string Executable = "looment-desktop-host.exe";
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
     // These run synchronously in the host: hashing the encoder suite or replanning a
     // large catalog can pass 15 s on a slow disk, and a timeout restarts the host.
@@ -88,7 +88,7 @@ internal sealed class HostProcess : IHostSession
         {
             throw new HostFault("privacy_policy");
         }
-        string scratch = Path.Combine(local, "MomentiaDesktopScratch");
+        string scratch = Path.Combine(local, "LoomentDesktopScratch");
         Directory.CreateDirectory(scratch);
         if (!IsLocalAppDirectory(scratch))
         {

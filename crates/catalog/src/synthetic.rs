@@ -48,9 +48,9 @@ impl SyntheticWorkspace {
             return Err(CatalogError::InvalidRequest);
         }
         let prefix = if personal_test {
-            "MomentiaPersonalTestDesktop"
+            "LoomentPersonalTestDesktop"
         } else {
-            "MomentiaDesktopDemo"
+            "LoomentDesktopDemo"
         };
         let app = storage::app_directory(&format!("{prefix}-{namespace}"))?;
         let render = storage::subdirectory(&app, "render")?;
@@ -66,7 +66,7 @@ impl SyntheticWorkspace {
     }
 
     pub fn live_catalog_path(&self) -> Result<PathBuf> {
-        Ok(windows::local_app_data()?.join("Momentia"))
+        Ok(windows::local_app_data()?.join("Looment"))
     }
 
     pub fn catalog_sandbox_path(&self, namespace: &str) -> Result<PathBuf> {
@@ -74,9 +74,9 @@ impl SyntheticWorkspace {
             return Err(CatalogError::InvalidRequest);
         }
         let prefix = if self.personal_test {
-            "MomentiaPersonalTestCatalog"
+            "LoomentPersonalTestCatalog"
         } else {
-            "MomentiaCatalogSandbox"
+            "LoomentCatalogSandbox"
         };
         Ok(windows::local_app_data()?.join(format!("{prefix}-{namespace}")))
     }

@@ -1,9 +1,9 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using Momentia.Desktop;
+using Looment.Desktop;
 
-namespace Momentia.Desktop.Tests;
+namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
@@ -52,7 +52,7 @@ internal static partial class Program
                 }
 
                 window = new MainWindow(host, chooseExportDestination: () => output, expectedMode: mode)
-                { Title = "Momentia 合成画像解析試験" };
+                { Title = "Looment 合成画像解析試験" };
                 window.Width = window.MinWidth;
                 window.Height = window.MinHeight;
                 window.Show();

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use momentia_selection_poc as engine;
+use looment_selection_poc as engine;
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -143,7 +143,7 @@ impl CatalogSnapshot {
 
     fn digest(&self) -> Result<[u8; 32], Error> {
         let mut hash = Sha256::new();
-        hash.update(b"momentia-catalog-snapshot-v1\0");
+        hash.update(b"looment-catalog-snapshot-v1\0");
         for item in self.items.values() {
             let payload = serde_json::to_vec(item)?;
             hash.update((payload.len() as u64).to_le_bytes());
@@ -171,7 +171,7 @@ pub fn regenerate(
         let hash_gate = settings.hash_gate();
         let settings_payload = serde_json::to_vec(&(settings, hash_gate))?;
         let mut settings_hash = Sha256::new();
-        settings_hash.update(b"momentia-project-settings-v1\0");
+        settings_hash.update(b"looment-project-settings-v1\0");
         settings_hash.update(settings_payload);
         let header = PlanHeader {
             project,

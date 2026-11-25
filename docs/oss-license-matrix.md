@@ -1,8 +1,8 @@
-# Momentia OSSライセンス・配布条件一覧
+# Looment OSSライセンス・配布条件一覧
 
 確認日: **2026-11-23（日本時間）** / 状態: **構成設計のための範囲限定調査。配布物の適合確認は未完了**
 
-採用方針は [architecture-decision.md](architecture-decision.md)、実装・配布ゲートは [mvp-plan.md](mvp-plan.md)、実コードの調査は [research-report.md](research-report.md) を参照する。今回は資料のみを追加し、第三者コードやバイナリをMomentiaへ取り込んでいない。
+採用方針は [architecture-decision.md](architecture-decision.md)、実装・配布ゲートは [mvp-plan.md](mvp-plan.md)、実コードの調査は [research-report.md](research-report.md) を参照する。今回は資料のみを追加し、第三者コードやバイナリをLoomentへ取り込んでいない。
 
 ## 1. 判断の前提と確認範囲
 
@@ -29,14 +29,14 @@ GNUの[FAQ: リンク・単なる同梱の区別](https://www.gnu.org/licenses/g
 
 ## 3. 指定された6件のOSS
 
-| 対象・一次情報 | 確認したライセンスと流用範囲 | 配布・依存上の注意 | Momentiaでの判定 |
+| 対象・一次情報 | 確認したライセンスと流用範囲 | 配布・依存上の注意 | Loomentでの判定 |
 |---|---|---|---|
 | **qarmin/czkawka Core** — [core LICENSE](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/LICENSE_MIT)、[manifest](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/Cargo.toml) | CoreはMIT。BK-tree等の独立ロジックは表示保持のうえ部分流用可能 | 完成GUI/バイナリまでMIT一式とは扱わない。coreの[test assets](https://github.com/qarmin/czkawka/blob/1cdc6a4373b6a626c3a306e455b79576357a0b41/czkawka_core/LICENSE_CC_BY_4_TEST_FILES)には別条件。BK-treeには別作者由来のMIT表示もあり保持が必要。音声/圧縮/画像等の全依存は未監査 | **設計参考・部分流用候補**。MVPの直接依存にはしない |
 | **feliperun/slideshow** — [LICENSE](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/LICENSE)、[package](https://github.com/feliperun/slideshow/blob/953543c72dcd1ad8fd5a6740bf6765c47b4b4995/package.json) | 本体MIT。整数フレーム配分や手動変更保持の小さな独立処理が流用候補 | Copyright 2026 Felipe RunとMIT本文を保持。Remotion、Sharp/native依存、FFmpegの条件は別。MITアプリが依存ライブラリをMITへ変更するわけではない | **設計参考・一部流用候補**。固定1秒MVPではコード取込み不要、可変尺等の段階で再評価 |
 | **danielroehrig/vinutes** — [LICENSE](https://github.com/danielroehrig/vinutes/blob/a10095b1e71813800d7c7302b1eea3dd80d682c6/LICENSE)、[package](https://github.com/danielroehrig/vinutes/blob/a10095b1e71813800d7c7302b1eea3dd80d682c6/package.json) | 本体MIT、Copyright 2020 Daniel Röhrig。コードを流用するなら表示を保持 | repoに同梱FFmpegバイナリがあり、そのbuild/license/sourceは別確認が必要。旧Electron/Vue/native依存もそのまま持ち込まない | **UI・操作フローの設計参考**。バイナリ流用なし |
 | **yukimomo/weekly-slideshow-engine** — [固定tree](https://github.com/yukimomo/weekly-slideshow-engine/tree/d7b46bdb68f2d7d3f4afa0d3a5487aa36ea67d1d)、[manifest](https://github.com/yukimomo/weekly-slideshow-engine/blob/d7b46bdb68f2d7d3f4afa0d3a5487aa36ea67d1d/pyproject.toml) | 確認treeにLICENSE/COPYING/NOTICEなし。README/manifestにも十分な再利用許諾を確認できない | Python/MoviePy/Pillow/FFmpegの条件以前に、当該コードの許諾が未解決。Windows CI成功は許諾の証拠ではない | **不採用・コード流用不可**。明示的許諾が得られるまで保留 |
 | **techygeekshome/ReelGeek** — [LICENSE](https://github.com/techygeekshome/ReelGeek/blob/6887abddcafac6ad0e87a1e587a2c59cefd82a85/LICENSE)、[render](https://github.com/techygeekshome/ReelGeek/blob/6887abddcafac6ad0e87a1e587a2c59cefd82a85/reelgeek/render.py) | GPL-3.0表記。`or-later`を根拠なく補わない。直接統合には派生・結合物のGPL適合確認が必要 | UIはFFmpegをLGPLと表示するが、[CI](https://github.com/techygeekshome/ReelGeek/blob/6887abddcafac6ad0e87a1e587a2c59cefd82a85/.github/workflows/build-windows.yml)はGyan essentialsを取得し、renderはlibx264指定。Gyan公式の通常buildはGPLv3。実リリースの適合状況は未検証 | **演出・Windows配布設計の参考のみ**。コード/完成exeは流用しない |
-| **rg422/photoTools** — [固定tree](https://github.com/rg422/photoTools/tree/05eb365cb9060dded9c6ff7ac8f5c85a5f87451c)、[README](https://github.com/rg422/photoTools/blob/05eb365cb9060dded9c6ff7ac8f5c85a5f87451c/README.md) | LICENSE/COPYINGなし、READMEに許諾記載なし、repo metadataのlicenseも未指定 | 品質順位の説明という発想は参考にできるが、実装のコピー・翻訳移植はしない。元写真を改変する機能もMomentiaの要件と異なる | **不採用・コード流用不可** |
+| **rg422/photoTools** — [固定tree](https://github.com/rg422/photoTools/tree/05eb365cb9060dded9c6ff7ac8f5c85a5f87451c)、[README](https://github.com/rg422/photoTools/blob/05eb365cb9060dded9c6ff7ac8f5c85a5f87451c/README.md) | LICENSE/COPYINGなし、READMEに許諾記載なし、repo metadataのlicenseも未指定 | 品質順位の説明という発想は参考にできるが、実装のコピー・翻訳移植はしない。元写真を改変する機能もLoomentの要件と異なる | **不採用・コード流用不可** |
 
 ReelGeekについては、UI表示とコード/取得先の不整合を記録している。公開バイナリを検査せず、ライセンス違反だと断定するものではない。[Gyan公式ビルド説明](https://www.gyan.dev/ffmpeg/builds/)。
 
@@ -66,7 +66,7 @@ SHA-256の実装crate、Windows IPC/Job Object/COM用crate、UI部品、installe
 | **Microsoft Edge WebView2 Runtime** | Microsoftの利用・再配布条件に従うruntime。TauriのOSSライセンスとは別。[公式配布方式](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)、[runtime配布ページ](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) | Evergreen/固定版/オフラインinstallerの方式、取得時のMicrosoft Software License Termsと同梱物を記録。今回runtimeの許諾全文・完成installerは未監査 |
 | **Windows Media Foundation H.264 encoder** | FFmpegの`h264_mf`はLGPLのwrapperだが、呼び出すOS encoderはWindows側の部品。[FFmpeg wrapper](https://github.com/FFmpeg/FFmpeg/blob/201bb8737db0f372f190893e3fe837630a302648/libavcodec/mfenc.c)、[Microsoft仕様](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-encoder) | Windows/N版/Media Feature Pack、OS許諾、対象配布形態でのcodec特許論点。OSSのcopyright条件を満たせばこれらがすべて消えるわけではない |
 
-WebView2は独自の診断・クラッシュ送信を持つ。[Microsoft公式プライバシー](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy)に基づき、custom crash設定等をP0で検証する。**無料runtimeであることと、Momentiaの「無断送信なし」を満たすことは別の採用条件**。要件を満たせない場合はWPFへ切り替える。
+WebView2は独自の診断・クラッシュ送信を持つ。[Microsoft公式プライバシー](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy)に基づき、custom crash設定等をP0で検証する。**無料runtimeであることと、Loomentの「無断送信なし」を満たすことは別の採用条件**。要件を満たせない場合はWPFへ切り替える。
 
 ## 5. 追加比較候補
 
@@ -92,13 +92,13 @@ WebView2は独自の診断・クラッシュ送信を持つ。[Microsoft公式�
 
 採用するのはFFmpeg/ffprobeの別プロセスCLI。第一候補は **GPL/nonfreeを有効化しない監査済みビルド + `h264_mf`** とする。これはまだビルドしていない設計方針であり、配布承認済みの実行ファイルはない。
 
-| 構成 | 権利・配布上の扱い | Momentiaでの判定 |
+| 構成 | 権利・配布上の扱い | Loomentでの判定 |
 |---|---|---|
-| LGPL構成のFFmpegをCLI呼出・同梱 | FFmpeg本体と同梱依存の表示・本文・対応ソース等を用意する。Momentiaと別exeでも義務は残る | **第一候補、P0/P1ゲート付き** |
-| GPL構成 + libx264をCLI呼出・同梱 | FFmpeg自体がGPL条件。Corresponding Source等が必要。Momentiaとの独立性/結合性を通信と配布形態も含め検討 | 明示的な代替候補。MVPで黙ってfallbackしない |
-| GPL構成のlibav*をMomentiaへリンク | 結合物の範囲・GPL適合性の問題が増える。単にDLL化して解決するとは限らない | MVP不採用 |
+| LGPL構成のFFmpegをCLI呼出・同梱 | FFmpeg本体と同梱依存の表示・本文・対応ソース等を用意する。Loomentと別exeでも義務は残る | **第一候補、P0/P1ゲート付き** |
+| GPL構成 + libx264をCLI呼出・同梱 | FFmpeg自体がGPL条件。Corresponding Source等が必要。Loomentとの独立性/結合性を通信と配布形態も含め検討 | 明示的な代替候補。MVPで黙ってfallbackしない |
+| GPL構成のlibav*をLoomentへリンク | 結合物の範囲・GPL適合性の問題が増える。単にDLL化して解決するとは限らない | MVP不採用 |
 | `--enable-nonfree`構成 | 公式LICENSEは生成バイナリを再配布不可とする | **同梱不採用** |
-| ユーザー管理の外部FFmpeg | Momentiaがそのbinaryを配らない個人PoCと、Momentiaによる再配布を分ける。未知のexeや古い構成の安全性まで解決するわけではない | 個人PoCでのみ許容し、絶対パス・hash・buildconfを記録 |
+| ユーザー管理の外部FFmpeg | Loomentがそのbinaryを配らない個人PoCと、Loomentによる再配布を分ける。未知のexeや古い構成の安全性まで解決するわけではない | 個人PoCでのみ許容し、絶対パス・hash・buildconfを記録 |
 
 FFmpegの[公式legal checklist](https://ffmpeg.org/legal.html)は主にライブラリへリンクする場合の推奨手順であり、全項目が独立CLI呼出に同じ形で適用されるとは限らない。一方、バイナリだけを置き、上流トップページへのリンクだけで対応ソース提供義務を満たしたことにもならない。**実際に配るbinaryに対応したソース・patch・build情報と、適法な提供方法を一組で管理する。**
 
@@ -118,7 +118,7 @@ OSSのcopyrightライセンスと、H.264/HEVC/AAC等の特許・OS部品の許�
 
 ### 部分流用の記録
 
-MIT等の小さな処理を移植する場合も、元repo、固定SHA、元path、作者/著作権、選んだlicense、変更内容、Momentia側のpathを記録する。言語を変えて移植しても元コードの許諾が不要になるとは考えない。元にさらに別作者の由来表示がある場合も保持する。今回、この取込みは実施していない。
+MIT等の小さな処理を移植する場合も、元repo、固定SHA、元path、作者/著作権、選んだlicense、変更内容、Looment側のpathを記録する。言語を変えて移植しても元コードの許諾が不要になるとは考えない。元にさらに別作者の由来表示がある場合も保持する。今回、この取込みは実施していない。
 
 ライセンス不明のweekly-slideshow-engine/photoToolsは、許諾の確認前にコードをコピーしない。設計上の一般的な考え方を参考にする場合も、式や構造を機械的に写して独自実装と呼ばない。
 
@@ -126,13 +126,13 @@ MIT等の小さな処理を移植する場合も、元repo、固定SHA、元path
 
 採用版のCargo/npm lockから、実行時、build時、optional feature、テスト素材、配布binary、フォント/BGM等を一覧にする。SBOMと第三者表示を生成し、機械判定でunknown/複数license/例外が残ったものは本文を確認する。`cargo deny`/advisoryやnpm auditは補助であり、出力が通ることだけで配布適合を保証しない。
 
-`LICENSES/`・第三者表示・対応source配布物等の具体的な配置は配布Issueで決める。本書自体は将来installerへ必要な全文を代わりに同梱したものではない。公開OSSのサンプル写真にも別権利があり、ライセンス不明の画像や個人写真をfixtureにしない。MVPは無音とする。BGM は利用者が自分で選んだローカルの音楽だけを使い、Momentia は音源を同梱しない。BGM 用の FFmpeg 一式で追加する部品は LGPL 2.1-or-later の範囲にある。UIフォント等を同梱する場合はその許諾も登録し、外部配信に依存しない。
+`LICENSES/`・第三者表示・対応source配布物等の具体的な配置は配布Issueで決める。本書自体は将来installerへ必要な全文を代わりに同梱したものではない。公開OSSのサンプル写真にも別権利があり、ライセンス不明の画像や個人写真をfixtureにしない。MVPは無音とする。BGM は利用者が自分で選んだローカルの音楽だけを使い、Looment は音源を同梱しない。BGM 用の FFmpeg 一式で追加する部品は LGPL 2.1-or-later の範囲にある。UIフォント等を同梱する場合はその許諾も登録し、外部配信に依存しない。
 
 ## 8. 未解決事項
 
 | 項目 | 現在の扱い | 完了条件 |
 |---|---|---|
-| **Momentia自体のライセンス** | 未選定。依存がMITでも自動的にMomentiaがMITになるわけではない | 個人専用/ソース公開/配布範囲を決め、所有者の方針に沿ってLICENSEを追加。本調査で勝手に選定しない |
+| **Looment自体のライセンス** | 未選定。依存がMITでも自動的にLoomentがMITになるわけではない | 個人専用/ソース公開/配布範囲を決め、所有者の方針に沿ってLICENSEを追加。本調査で勝手に選定しない |
 | 安定版と全依存 | アーキテクチャのみ選択、完全SCA未実施 | 実lock/feature/完成binaryに対してSBOM、license、advisoryを突合 |
 | FFmpeg同梱物 | binary・build方式未確定 | 第6節の証拠とWindows PoCを完了 |
 | WebView2 | OSSとは別のMicrosoft runtime | 配布方式・取得時の使用許諾・プライバシーPoCを完了 |

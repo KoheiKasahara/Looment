@@ -1,5 +1,5 @@
 [package]
-name = "momentia-catalog"
+name = "looment-catalog"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
@@ -8,12 +8,12 @@ publish = false
 [features]
 default = ["runtime"]
 probe = []
-runtime = ["dep:momentia-image-poc", "dep:momentia-selection-poc", "dep:momentia-windows-privacy", "dep:serde", "dep:serde_json", "windows-sys/Win32_System_JobObjects", "windows-sys/Win32_System_Threading"]
+runtime = ["dep:looment-image-poc", "dep:looment-selection-poc", "dep:looment-windows-privacy", "dep:serde", "dep:serde_json", "windows-sys/Win32_System_JobObjects", "windows-sys/Win32_System_Threading"]
 
 [dependencies]
-momentia-image-poc = { path = "../../pocs/images", optional = true }
-momentia-selection-poc = { path = "../../pocs/selection", optional = true }
-momentia-windows-privacy = { path = "../windows-privacy", optional = true }
+looment-image-poc = { path = "../../pocs/images", optional = true }
+looment-selection-poc = { path = "../../pocs/selection", optional = true }
+looment-windows-privacy = { path = "../windows-privacy", optional = true }
 rusqlite = { version = "=0.43.0", default-features = false, features = ["backup", "bundled", "cache"] }
 sha2 = "=0.11.1"
 serde = { version = "=1.0.229", features = ["derive"], optional = true }
@@ -24,6 +24,6 @@ windows-sys = { version = "=0.61.2", features = [
 ] }
 
 [[bin]]
-name = "momentia-media-worker"
+name = "looment-media-worker"
 path = "src/worker_main.rs"
 required-features = ["runtime"]

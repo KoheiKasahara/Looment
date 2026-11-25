@@ -199,7 +199,7 @@ def stage(source, destination, size):
 def publish(validated, destination):
     # Only this directory is owned by the job. A failed rename may mean
     # another exporter just published to the requested destination.
-    with tempfile.TemporaryDirectory(prefix="momentia-", dir=destination.parent) as owned:
+    with tempfile.TemporaryDirectory(prefix="looment-", dir=destination.parent) as owned:
         pending = Path(owned) / "partial.mp4"
         with validated.open("rb") as source, pending.open("xb") as output:
             shutil.copyfileobj(source, output, length=1024 * 1024)

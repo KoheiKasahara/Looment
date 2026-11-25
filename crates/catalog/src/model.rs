@@ -176,9 +176,9 @@ impl MediaFormat {
     #[cfg(feature = "runtime")]
     pub fn byte_limit(self) -> u64 {
         if self == Self::Video {
-            momentia_image_poc::MAX_VIDEO_BYTES
+            looment_image_poc::MAX_VIDEO_BYTES
         } else {
-            momentia_image_poc::MAX_ENCODED_BYTES
+            looment_image_poc::MAX_ENCODED_BYTES
         }
     }
 

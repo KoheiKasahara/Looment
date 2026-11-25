@@ -30,18 +30,18 @@ $testRoot = '<ローカル試験領域の絶対パス>'
 $fixture = Join-Path $testRoot 'external-fixture'
 $grant = Join-Path $testRoot 'scope-proof.json'
 $env:CARGO_TARGET_DIR = Join-Path (Get-Location) 'crates/desktop-host/target'
-$env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
-cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/catalog/Cargo.toml --bin momentia-media-worker
+$env:LOOMENT_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
+cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/catalog/Cargo.toml --bin looment-media-worker
 cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features synthetic-test
-$hostExe = Join-Path $env:CARGO_TARGET_DIR 'release/momentia-desktop-host.exe'
+$hostExe = Join-Path $env:CARGO_TARGET_DIR 'release/looment-desktop-host.exe'
 py -B crates/desktop-host/tests/windows_local_source.py locked --host $hostExe
 py -B crates/desktop-host/tests/windows_local_analysis.py locked --host $hostExe
 
 py -B crates/desktop-host/tests/windows_local_source.py seed --container $fixture --grant $grant
-$env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
-$env:MOMENTIA_LOCAL_SOURCE_TEST_SCOPE_JSON = Get-Content -Raw -Encoding utf8 -LiteralPath $grant
+$env:LOOMENT_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
+$env:LOOMENT_LOCAL_SOURCE_TEST_SCOPE_JSON = Get-Content -Raw -Encoding utf8 -LiteralPath $grant
 cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features local-source-test
-py -B crates/desktop-host/tests/windows_local_source.py run --host $hostExe --namespace $env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE --container $fixture
+py -B crates/desktop-host/tests/windows_local_source.py run --host $hostExe --namespace $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE --container $fixture
 ```
 
 最初のビルドは組込み許可を設定していないシェルで実施する。GNUのローカル環境は[ホスト手順](desktop-host.md)を参照する。試験はUnicodeと複数階層の合成72件を対象とし、確認の再利用・別ルートを拒否する。合成ルート名を移動して利用不能を再現し、別IDの拒否、同じIDの再接続、再走査、原本のSHA-256と更新時刻、画像本文に由来するDB行がないことを確認する。実写真、実機HDD／Drive、公開版への組込みは試験範囲外。WPFの選択・確認とモーダル表示中の診断上の制約は[デスクトップの受入](desktop-acceptance.md#合成保存元の選択と再接続)を参照する。
@@ -49,7 +49,7 @@ py -B crates/desktop-host/tests/windows_local_source.py run --host $hostExe --na
 実解析の試験では、新しい試験ディレクトリとGUIDで `windows_local_analysis.py seed` に同じ `--container`・`--grant` を渡し、SHA256付きのJPEG・PNGおよび未対応HEICを生成する。試験用ホストを上記と同じfeatureで再ビルドし、次を実行する。
 
 ```powershell
-py -B crates/desktop-host/tests/windows_local_analysis.py run --host $hostExe --namespace $env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE --container $fixture --encoder '<検証済みP0-Bの絶対パス>'
+py -B crates/desktop-host/tests/windows_local_analysis.py run --host $hostExe --namespace $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE --container $fixture --encoder '<検証済みP0-Bの絶対パス>'
 ```
 
 試験はメタデータから明示解析へ遷移し、PNGサムネイル、重複のバイト比較、固定と再選別、1080p・90フレームのH.264 MP4のフルデコードを検証する。固定したPNGを改名しても同じ素材ID・revisionを保つ。同一ID・長さ・変更時刻でバイトを変えると、旧計画は再走査前も再解析後も `source_unavailable` で停止する。再選別は固定素材に書き出しを阻止する要確認項目を返す。復元と再解析後は同じ素材ID・revisionが再び候補になり、旧選別版とジョブ履歴を再起動後も読み出せる。
@@ -58,4 +58,4 @@ py -B crates/desktop-host/tests/windows_local_analysis.py run --host $hostExe --
 
 登録済みの合成保存元のメタデータ走査後に「画像解析を確認」を押す。確認画面はホストが返したJPEG・PNGの対象件数と、比較情報・サムネイルの作成を説明する。既定の選択は「取り消す」。開始したジョブを中止した場合は保存元に戻り、新たな確認から再開する。完了画面から候補レビューを開き、再選別と書き出しへ進める。通常ビルドではボタンは無効。
 
-実WPFの受入では、v4ホストとworkerを `Momentia.Desktop.Tests.exe` に隣接配置する。隔離試験ビルドには新しいGUIDと、`windows_local_analysis.py seed` で `external-fixture` に生成した認可情報を使う。`--local-source-analysis <external-fixtureの絶対パス> <検証済みP0-Bの絶対パス>` が事前登録後の実UIを操作し、取消時に解析ジョブ・素材revision・サムネイルが作られないこと、中止後の再承認、レビューとMP4作成を確認する。外部フォルダーの認可がない場合は、`synthetic-test` でビルドした別GUIDのホストを使い、`--local-source-analysis-locked` で確認できる。受入では試験ハーネスが合成出力先を指定する。
+実WPFの受入では、v4ホストとworkerを `Looment.Desktop.Tests.exe` に隣接配置する。隔離試験ビルドには新しいGUIDと、`windows_local_analysis.py seed` で `external-fixture` に生成した認可情報を使う。`--local-source-analysis <external-fixtureの絶対パス> <検証済みP0-Bの絶対パス>` が事前登録後の実UIを操作し、取消時に解析ジョブ・素材revision・サムネイルが作られないこと、中止後の再承認、レビューとMP4作成を確認する。外部フォルダーの認可がない場合は、`synthetic-test` でビルドした別GUIDのホストを使い、`--local-source-analysis-locked` で確認できる。受入では試験ハーネスが合成出力先を指定する。

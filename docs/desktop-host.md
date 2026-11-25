@@ -1,6 +1,6 @@
 # Windows デスクトップホスト
 
-WPF は隣接する `momentia-desktop-host.exe` を引数なしで起動する。ホストは Windows の `SEM_FAILCRITICALERRORS` と `SEM_NOGPFAULTERRORBOX` が親から継承されていることを確認する。標準入出力はローカルの JSON Lines v1 に使う。要求64KiBと応答1MiBの上限、版・引数・ID・ページサイズを検証する。生のパス、例外、SQL は応答に出さない。エンコーダのフォルダーと出力先は画面で明示選択する。[通信仕様](../desktop/protocol/README.md)
+WPF は隣接する `looment-desktop-host.exe` を引数なしで起動する。ホストは Windows の `SEM_FAILCRITICALERRORS` と `SEM_NOGPFAULTERRORBOX` が親から継承されていることを確認する。標準入出力はローカルの JSON Lines v1 に使う。要求64KiBと応答1MiBの上限、版・引数・ID・ページサイズを検証する。生のパス、例外、SQL は応答に出さない。エンコーダのフォルダーと出力先は画面で明示選択する。[通信仕様](../desktop/protocol/README.md)
 
 ## 合成試験の範囲
 
@@ -30,31 +30,31 @@ Windows GNU Rust 1.100.0 と、カタログの既定のビルド設定を使う�
 
 ```powershell
 $env:CARGO_TARGET_DIR = Join-Path (Get-Location) 'crates/desktop-host/target'
-cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/catalog/Cargo.toml --bin momentia-media-worker
+cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/catalog/Cargo.toml --bin looment-media-worker
 cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml
 cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml
 ```
 
-独立した結合試験はビルド時に `MOMENTIA_SYNTHETIC_TEST_NAMESPACE` を新しいGUIDに設定し、`--features synthetic-test` でホストを再ビルドする。次のテストは作成した合成写真とジョブだけを対象とし、既存のホスト利用とは別領域で行う。 `--encoder` を指定すると、設定したエンコーダでの書き出し、衝突、取り消し、回復と、独立したffprobeおよびフレーム連結点の復号まで検証する。
+独立した結合試験はビルド時に `LOOMENT_SYNTHETIC_TEST_NAMESPACE` を新しいGUIDに設定し、`--features synthetic-test` でホストを再ビルドする。次のテストは作成した合成写真とジョブだけを対象とし、既存のホスト利用とは別領域で行う。 `--encoder` を指定すると、設定したエンコーダでの書き出し、衝突、取り消し、回復と、独立したffprobeおよびフレーム連結点の復号まで検証する。
 
 ```powershell
-$env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
+$env:LOOMENT_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
 cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features synthetic-test
-py -B crates/desktop-host/tests/windows_host.py --namespace $env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE --host (Join-Path $env:CARGO_TARGET_DIR 'release/momentia-desktop-host.exe') --encoder '<検証済みのP0-B一式>'
+py -B crates/desktop-host/tests/windows_host.py --namespace $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE --host (Join-Path $env:CARGO_TARGET_DIR 'release/looment-desktop-host.exe') --encoder '<検証済みのP0-B一式>'
 ```
 
 `--encoder` に P0-B を指定すると、BGM 付きの要求が `encoder_soundtrack_required` で拒否されることを確認する。登録済みの BGM 一式を指定すると、合成 WAV を BGM にした書き出し、読めない形式と存在しないファイルの拒否、AAC 48kHz・2ch の音声と全編デコード、エンコード中の取り消し後に元の音楽ファイルを消してからのリトライまでを確認する。
 
-40枠を超える候補ページの試験では、新しい試験用GUIDに加えてビルド時に `MOMENTIA_SYNTHETIC_TEST_WIDE=1` を設定し、ホストをビルドする。生成写真を50枚追加して48採用枠を作り、全候補・採用・不採用の全ページを保存済み枠と照合する。日付・イベント補正とUndo、再起動後の採用状態を同じホストで確認する。
+40枠を超える候補ページの試験では、新しい試験用GUIDに加えてビルド時に `LOOMENT_SYNTHETIC_TEST_WIDE=1` を設定し、ホストをビルドする。生成写真を50枚追加して48採用枠を作り、全候補・採用・不採用の全ページを保存済み枠と照合する。日付・イベント補正とUndo、再起動後の採用状態を同じホストで確認する。
 
 ```powershell
-py -B crates/desktop-host/tests/windows_candidates.py --host (Join-Path $env:CARGO_TARGET_DIR 'release/momentia-desktop-host.exe')
+py -B crates/desktop-host/tests/windows_candidates.py --host (Join-Path $env:CARGO_TARGET_DIR 'release/looment-desktop-host.exe')
 ```
 
-連写の結合試験は新しい試験用GUIDと標準の11件の合成デモを使う。ビルド時に `MOMENTIA_SYNTHETIC_TEST_WIDE` を指定しない。試験は連写2枚の分割、イベント上限、版競合、再起動・再選別、Undo/Redo、原本のSHA-256と変更時刻を確認する。
+連写の結合試験は新しい試験用GUIDと標準の11件の合成デモを使う。ビルド時に `LOOMENT_SYNTHETIC_TEST_WIDE` を指定しない。試験は連写2枚の分割、イベント上限、版競合、再起動・再選別、Undo/Redo、原本のSHA-256と変更時刻を確認する。
 
 ```powershell
-py -B crates/desktop-host/tests/windows_burst_split.py --namespace $env:MOMENTIA_SYNTHETIC_TEST_NAMESPACE --host (Join-Path $env:CARGO_TARGET_DIR 'release/momentia-desktop-host.exe')
+py -B crates/desktop-host/tests/windows_burst_split.py --namespace $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE --host (Join-Path $env:CARGO_TARGET_DIR 'release/looment-desktop-host.exe')
 ```
 
 2026-11-23のローカルWindows GNU試験ではカタログ7件、ホスト2件、通信例26件が通過した。ホストの結合試験では11件の原本を観測し、対応9件を解析して計20件の進捗を記録した。HEIC・動画は未対応、破損JPEGはスキップとなった。連写候補2枚からの差し替え、再起動とUndo/Redo、ホスト強制終了後の走査リトライ、既定5枚でのH.264 1920×1080・150フレームと連結点の復号を確認した。書き出し中の取り消しと再試行、公開後の中断を模したジョブ行からの受領記録回復も確認した。出力衝突時の既存MP4、および走査・復号・書き出しを通した原本のSHA-256と更新時刻は一致した。同じファイルID・長さ・更新時刻でバイト列だけ変えた合成素材は走査で拒否した。

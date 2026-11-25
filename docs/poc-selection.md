@@ -1,6 +1,6 @@
 # P0-D 写真選別PoC
 
-[Issue #4](https://github.com/KoheiKasahara/Momentia/issues/4) と [Q05](open-questions.md) を検証した。初期の連写ルールは、同じ撮影日・時刻区分で **dHashとpHashの距離がともに4以下**のときに候補とする。低texture・候補上限・複数アンカーに一致した画像は別の候補として残す。SSIMは実験用とし、実用時の品質評価はローカルで行う。
+[Issue #4](https://github.com/KoheiKasahara/Looment/issues/4) と [Q05](open-questions.md) を検証した。初期の連写ルールは、同じ撮影日・時刻区分で **dHashとpHashの距離がともに4以下**のときに候補とする。低texture・候補上限・複数アンカーに一致した画像は別の候補として残す。SSIMは実験用とし、実用時の品質評価はローカルで行う。
 
 ## 実行
 

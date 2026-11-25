@@ -9,7 +9,7 @@ use image::{
     ColorType, ExtendedColorType, ImageDecoder, ImageEncoder, Limits,
     codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder},
 };
-use momentia_image_poc::{WorkerBudget, decode_verified};
+use looment_image_poc::{WorkerBudget, decode_verified};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -159,7 +159,7 @@ impl Stage<'_> {
             original_sha256: track.sha256,
             original_bytes: track.byte_length,
             format: track.format,
-            processing: momentia_frames::audio::processing_label(
+            processing: looment_frames::audio::processing_label(
                 SOUNDTRACK_PROCESSING,
                 tracks.len(),
                 options,

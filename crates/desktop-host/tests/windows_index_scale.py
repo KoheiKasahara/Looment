@@ -68,9 +68,9 @@ def run(args):
         host.call("scan_start", error="source_privacy_gate_pending", source_id=source_id)
         host.call("local_source_analysis_prepare", error="source_privacy_gate_pending", source_id=source_id)
         host.call("local_source_prepare", error="source_privacy_gate_pending",
-                  directory=r"C:\MomentiaSyntheticUnknownScaleFixture", reconnect_source_id=None)
+                  directory=r"C:\LoomentSyntheticUnknownScaleFixture", reconnect_source_id=None)
         host.call("export_start", error="source_privacy_gate_pending", project_id=project_id,
-                  expected_revision=plan["revision"], output_path=r"C:\MomentiaSyntheticUnknownScaleFixture\output.mp4")
+                  expected_revision=plan["revision"], output_path=r"C:\LoomentSyntheticUnknownScaleFixture\output.mp4")
         print("scope=one_source_one_project foreign_rows_and_path_ops=denied")
     finally:
         host.close(kill=host.proc.poll() is not None)

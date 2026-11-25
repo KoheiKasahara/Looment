@@ -113,7 +113,7 @@ def verify_failures(renderer, photos, destination, completed):
                 raise
         else:
             raise AssertionError("disk-full failure was not reported")
-    if destination.exists() or list(destination.parent.glob("momentia-*")):
+    if destination.exists() or list(destination.parent.glob("looment-*")):
         raise AssertionError("disk-full left a published output or temporary candidate")
 
     try:
@@ -137,7 +137,7 @@ def verify_failures(renderer, photos, destination, completed):
         raise AssertionError("a completed output changed")
     if original_state != source_state(photos):
         raise AssertionError("a source photo changed")
-    if list(destination.parent.glob("momentia-*")) or list(renderer.work_root.glob("job-*")):
+    if list(destination.parent.glob("looment-*")) or list(renderer.work_root.glob("job-*")):
         raise AssertionError("a temporary candidate or job directory remains")
 
 

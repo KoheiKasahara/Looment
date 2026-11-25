@@ -1,8 +1,8 @@
 use image::imageops::{self, FilterType};
 use image::{GrayImage, Luma};
-use momentia_image_poc::Analysis;
+use looment_image_poc::Analysis;
 
-pub const FEATURE_VERSION: &str = "momentia-selection-metrics-v1-poc";
+pub const FEATURE_VERSION: &str = "looment-selection-metrics-v1-poc";
 const TILE_SIDE: usize = 32;
 const PATCH_SIDE: usize = 8;
 

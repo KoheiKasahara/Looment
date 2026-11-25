@@ -7,7 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 
-namespace Momentia.Desktop;
+namespace Looment.Desktop;
 
 /// One thing shown in the preview, in playback order.
 internal sealed record PreviewItem(
@@ -69,6 +69,7 @@ internal sealed class PreviewWindow : Window
             items.Count > 0 && items[0].Slide is not null, items.Count > 0 && items[^1].Slide is not null);
 
         Title = "プレビュー（仕上がりの確認）";
+        Icon = owner.Icon;
         Width = settings.Output == "Landscape1080p" ? 900 : 620;
         Height = settings.Output == "Portrait1080p" ? 860 : 680;
         MinWidth = 520;

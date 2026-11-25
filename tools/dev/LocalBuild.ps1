@@ -4,9 +4,9 @@ $ErrorActionPreference = 'Stop'
 $Repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $LocalOut = Join-Path $Repo 'out\local-demo'
 $Artifacts = @(
-    'Momentia.Desktop.exe', 'Momentia.Desktop.dll',
-    'Momentia.Desktop.deps.json', 'Momentia.Desktop.runtimeconfig.json',
-    'momentia-desktop-host.exe', 'momentia-media-worker.exe'
+    'Looment.Desktop.exe', 'Looment.Desktop.dll',
+    'Looment.Desktop.deps.json', 'Looment.Desktop.runtimeconfig.json',
+    'looment-desktop-host.exe', 'looment-media-worker.exe'
 )
 $StageName = '^[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$'
 

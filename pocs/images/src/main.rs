@@ -2,7 +2,7 @@ use std::env;
 use std::path::Path;
 use std::process::ExitCode;
 
-use momentia_image_poc::{
+use looment_image_poc::{
     CaptureTime, ExifSource, ExifStatus, HASH_VERSION, NORMALIZATION_VERSION, OffsetStatus,
     WorkerBudget, analyze, count_extensions, write_new_thumbnail,
 };
@@ -117,7 +117,7 @@ fn skipped(reason: &str) -> ExitCode {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("Usage: momentia-image-poc analyze INPUT [NEW_THUMBNAIL_PNG] [--show-hashes]");
-    eprintln!("       momentia-image-poc inventory FOLDER");
+    eprintln!("Usage: looment-image-poc analyze INPUT [NEW_THUMBNAIL_PNG] [--show-hashes]");
+    eprintln!("       looment-image-poc inventory FOLDER");
     ExitCode::from(64)
 }

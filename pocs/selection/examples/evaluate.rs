@@ -6,8 +6,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use image::codecs::{jpeg::JpegEncoder, png::PngEncoder};
 use image::{ExtendedColorType, ImageEncoder, Rgb, RgbImage, imageops};
-use momentia_image_poc::{WorkerBudget, analyze};
-use momentia_selection_poc::*;
+use looment_image_poc::{WorkerBudget, analyze};
+use looment_selection_poc::*;
 
 const TRAIN: &[u64] = &[11, 23, 31, 47, 59, 71, 83, 97];
 const HOLDOUT: &[u64] = &[113, 127, 139, 151, 167, 181, 193, 211, 223, 239, 251, 269];
@@ -126,7 +126,7 @@ impl Scratch {
             .as_nanos();
         let keep = destination.is_some();
         let path = destination.unwrap_or_else(|| {
-            std::env::temp_dir().join(format!("momentia-selection-{}-{nonce}", std::process::id()))
+            std::env::temp_dir().join(format!("looment-selection-{}-{nonce}", std::process::id()))
         });
         fs::create_dir(&path).unwrap();
         Self { path, keep }

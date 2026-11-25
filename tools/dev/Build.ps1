@@ -23,7 +23,7 @@ try {
     $null = Assert-LocalPath $LocalOut
     $hostManifest = Join-Path $Repo 'crates\desktop-host\Cargo.toml'
     $workerManifest = Join-Path $Repo 'crates\catalog\Cargo.toml'
-    $wpfProject = Join-Path $Repo 'desktop\windows\Momentia.Desktop.csproj'
+    $wpfProject = Join-Path $Repo 'desktop\windows\Looment.Desktop.csproj'
     foreach ($sourceFile in @($hostManifest, $workerManifest, $wpfProject)) {
         if (!(Test-Path -LiteralPath $sourceFile -PathType Leaf)) {
             throw "Required source is missing from the checkout: $sourceFile"
@@ -37,10 +37,10 @@ try {
         SQLITE_MAX_VARIABLE_NUMBER = $null
         SQLITE_MAX_EXPR_DEPTH = $null
         SQLITE_MAX_COLUMN = $null
-        MOMENTIA_SYNTHETIC_TEST_NAMESPACE = $null
-        MOMENTIA_PERSONAL_TEST_NAMESPACE = $null
-        MOMENTIA_SYNTHETIC_TEST_WIDE = $null
-        MOMENTIA_LOCAL_SOURCE_TEST_SCOPE_JSON = $null
+        LOOMENT_SYNTHETIC_TEST_NAMESPACE = $null
+        LOOMENT_PERSONAL_TEST_NAMESPACE = $null
+        LOOMENT_SYNTHETIC_TEST_WIDE = $null
+        LOOMENT_LOCAL_SOURCE_TEST_SCOPE_JSON = $null
     }
     if ($CargoHome) {
         $environment.CARGO_HOME = Assert-LocalPath $CargoHome
@@ -100,8 +100,8 @@ try {
         '--self-contained', 'false', '--output', $wpfBuild, "-maxcpucount:$Jobs")
 
     foreach ($binary in @(
-        @{ Name = 'momentia-desktop-host'; Manifest = $hostManifest },
-        @{ Name = 'momentia-media-worker'; Manifest = $workerManifest }
+        @{ Name = 'looment-desktop-host'; Manifest = $hostManifest },
+        @{ Name = 'looment-media-worker'; Manifest = $workerManifest }
     )) {
         $name = $binary.Name
         $command = if ($LinkMaps) { 'rustc' } else { 'build' }
@@ -116,7 +116,7 @@ try {
 
     $hashes = [ordered]@{}
     foreach ($name in $Artifacts) {
-        $source = if ($name.StartsWith('Momentia.Desktop.')) { $wpfBuild } else { Join-Path $cargoBuild 'release' }
+        $source = if ($name.StartsWith('Looment.Desktop.')) { $wpfBuild } else { Join-Path $cargoBuild 'release' }
         $from = Assert-LocalPath (Join-Path $source $name)
         $to = Join-Path $app $name
         [IO.File]::Copy($from, $to, $false)
@@ -137,13 +137,13 @@ try {
     }
     if ($LinkMaps) {
         $origin.gnuMapSha256 = [ordered]@{}
-        foreach ($name in @('momentia-desktop-host.map', 'momentia-media-worker.map')) {
+        foreach ($name in @('looment-desktop-host.map', 'looment-media-worker.map')) {
             $map = Join-Path $stage $name
             $origin.gnuMapSha256[$name] = (Get-FileHash -Algorithm SHA256 -LiteralPath $map).Hash.ToLowerInvariant()
         }
     }
     $files = foreach ($name in $Artifacts) {
-        $role = if ($name.EndsWith('.json')) { 'configuration' } else { 'momentia' }
+        $role = if ($name.EndsWith('.json')) { 'configuration' } else { 'looment' }
         @{ path = $name; role = $role; provenance = "Developer Release build from commit $revision";
             sha256 = $hashes[$name] }
     }

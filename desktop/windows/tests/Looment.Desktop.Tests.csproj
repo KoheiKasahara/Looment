@@ -10,7 +10,7 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\Momentia.Desktop.csproj" />
-    <EmbeddedResource Include="..\..\protocol\v1.fixtures.json" LogicalName="Momentia.Desktop.Tests.Protocol.fixtures.json" />
+    <ProjectReference Include="..\Looment.Desktop.csproj" />
+    <EmbeddedResource Include="..\..\protocol\v1.fixtures.json" LogicalName="Looment.Desktop.Tests.Protocol.fixtures.json" />
   </ItemGroup>
 </Project>

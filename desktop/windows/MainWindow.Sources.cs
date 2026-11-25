@@ -4,7 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
 
-namespace Momentia.Desktop;
+namespace Looment.Desktop;
 
 public partial class MainWindow
 {
@@ -194,7 +194,7 @@ public partial class MainWindow
         }
         string name = string.IsNullOrWhiteSpace(selected.DisplayName) ? "このフォルダー" : $"「{selected.DisplayName}」";
         MessageBoxResult answer = RunNativeDialog(() => MessageBox.Show(this,
-            $"{name}を Momentia の一覧から外しますか？\n\n" +
+            $"{name}を Looment の一覧から外しますか？\n\n" +
             "・フォルダーの中の写真や動画は削除されません（元のファイルはそのままです）。\n" +
             "・外したフォルダーの写真は、次に「写真を選ぶ」ときから使われなくなります。\n" +
             "・同じフォルダーをもう一度追加すると、読み込み済みの情報を引き継げます。",

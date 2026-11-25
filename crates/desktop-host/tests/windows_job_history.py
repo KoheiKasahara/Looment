@@ -84,7 +84,7 @@ def run(args, directory):
     namespace = str(uuid.UUID(args.namespace))
     marker = namespace.encode("ascii")
     assert marker in args.old_host.read_bytes() and marker in args.host.read_bytes(), "isolated test builds required"
-    db = Path(os.environ["LOCALAPPDATA"]) / f"MomentiaCatalogSandbox-{namespace}" / "catalog" / "momentia-catalog.sqlite"
+    db = Path(os.environ["LOCALAPPDATA"]) / f"LoomentCatalogSandbox-{namespace}" / "catalog" / "looment-catalog.sqlite"
     export, (completed, completed_file), (receipt, receipt_file), (interrupted, interrupted_file) = prepare_old_history(args, directory)
     completed_evidence = output_evidence(completed_file)
     receipt_evidence = output_evidence(receipt_file)
@@ -143,6 +143,6 @@ if __name__ == "__main__":
     parser.add_argument("--encoder", required=True, type=existing)
     parser.add_argument("--namespace", required=True)
     args = parser.parse_args()
-    assert args.desktop_test.with_name("momentia-desktop-host.exe").read_bytes() == args.host.read_bytes()
-    with tempfile.TemporaryDirectory(prefix="momentia-job-history-") as scratch:
+    assert args.desktop_test.with_name("looment-desktop-host.exe").read_bytes() == args.host.read_bytes()
+    with tempfile.TemporaryDirectory(prefix="looment-job-history-") as scratch:
         run(args, Path(scratch))

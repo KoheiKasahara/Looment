@@ -1,13 +1,13 @@
 # MP4 書き出しの Windows 受入
 
-[Issue #9](https://github.com/KoheiKasahara/Momentia/issues/9) の追加検証。製品の同じ `Renderer::render` に固定NTFS上の生成PNGを渡す。120枠の受入は書き出し順とエンコーダ異常停止時の復旧を対象とする。入力は小さな合成PNGを使うため、実写真の解析や転送性能には適用しない。書き出し中の一時PPMの画素データは約712MiB。実行前に空き3GiBを要求し、試行と合成原本はテスト専用の一時ディレクトリに置く。
+[Issue #9](https://github.com/KoheiKasahara/Looment/issues/9) の追加検証。製品の同じ `Renderer::render` に固定NTFS上の生成PNGを渡す。120枠の受入は書き出し順とエンコーダ異常停止時の復旧を対象とする。入力は小さな合成PNGを使うため、実写真の解析や転送性能には適用しない。書き出し中の一時PPMの画素データは約712MiB。実行前に空き3GiBを要求し、試行と合成原本はテスト専用の一時ディレクトリに置く。
 
 ## 試験手順
 
 Windows GNU Rust 1.100.0 と [P0-B](poc-encoder.md) のSHA-256一致済みFFmpeg・ffprobe・DLLを使う。既存のWindows GNUツールチェーン設定は [レンダラーの試験手順](renderer.md#ビルドと試験) を参照する。
 
 ```powershell
-$env:MOMENTIA_ENCODER_DIRECTORY = '<検証済みのP0-B一式>'
+$env:LOOMENT_ENCODER_DIRECTORY = '<検証済みのP0-B一式>'
 cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --release --manifest-path crates/renderer/Cargo.toml release_acceptance -- --ignored --test-threads=1 --nocapture
 ```
 
