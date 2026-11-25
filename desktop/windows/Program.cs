@@ -25,7 +25,7 @@ internal static class Program
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ja-JP");
         CultureInfo.CurrentUICulture = CultureInfo.CurrentCulture;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow(expectedMode: "personal_local");
+        var window = new MainWindow(expectedMode: "personal_local", showWelcomeOnLaunch: true);
         var recent = new Queue<long>();
         app.DispatcherUnhandledException += (_, args) =>
         {
