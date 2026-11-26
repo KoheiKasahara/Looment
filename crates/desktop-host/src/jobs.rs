@@ -327,7 +327,15 @@ impl Host {
                 .optional()?
                 .map(PathBuf::from))
         })?;
-        let encoder = Encoder::check(directory);
+        let encoder = Encoder::check(if crate::PERSONAL_LOCAL && !crate::PERSONAL_TEST {
+            Some(
+                std::env::current_exe()
+                    .map_err(|_| Fault::new("encoder_unverified"))?
+                    .with_file_name("encoder"),
+            )
+        } else {
+            directory
+        });
         let protected = vec![
             ProtectedRoot {
                 path: core.workspace.live_catalog_path()?,
@@ -414,6 +422,9 @@ impl Host {
             ),
             "encoder_get" => Ok(self.encoder.state()),
             "encoder_configure" => {
+                if crate::PERSONAL_LOCAL && !crate::PERSONAL_TEST {
+                    return Ok(self.encoder.state());
+                }
                 let arg: DirectoryArg = request.decode()?;
                 self.core()?;
                 validate_native_path(&arg.directory)?;

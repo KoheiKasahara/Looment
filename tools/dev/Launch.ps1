@@ -13,7 +13,7 @@ function Read-StageMetadata([string] $Directory) {
     $marker = Assert-LocalPath (Join-Path $stagePath 'build.json')
     $record = Get-Content -Raw -LiteralPath $marker | ConvertFrom-Json -AsHashtable
     if ($record -isnot [Collections.IDictionary] -or $record['purpose'] -isnot [string] -or
-        $record['purpose'] -cnotin @('synthetic-developer-demo', 'personal-local-preview')) {
+        $record['purpose'] -cne $PackagePurpose) {
         throw 'Unexpected build metadata.'
     }
     return $record
@@ -23,7 +23,7 @@ if (!$IsWindows -or ![Environment]::Is64BitProcess) {
     throw 'Use x64 PowerShell on Windows.'
 }
 $null = Assert-LocalPath $LocalOut
-$purpose = 'personal-local-preview'
+$purpose = $PackagePurpose
 if ($PSBoundParameters.ContainsKey('Build')) {
     if ($Build -notmatch $StageName) { throw 'Name a build directory from out/local-demo with -Build.' }
     $stage = Assert-LocalPath (Join-Path $LocalOut $Build)
@@ -57,8 +57,8 @@ if ($metadata['purpose'] -cne $purpose) {
 if (!$RuntimeRoot) { $RuntimeRoot = $metadata.runtimeRoot }
 $runtime = Find-Runtime $RuntimeRoot
 $app = Assert-LocalPath (Join-Path $stage 'app')
-if (@(Get-ChildItem -LiteralPath $app -Force | Where-Object Name -notin $Artifacts).Count) {
-    throw 'The app folder contains files outside the developer build.'
+if (@(Get-ChildItem -LiteralPath $app -Force | Where-Object { if ($_.PSIsContainer) { $_.Name -cne $EncoderDirectoryName } else { $_.Name -cnotin $Artifacts } }).Count) {
+    throw 'The app folder contains files outside the Looment package.'
 }
 foreach ($name in $Artifacts) {
     $item = Assert-LocalPath (Join-Path $app $name)
@@ -66,6 +66,9 @@ foreach ($name in $Artifacts) {
         throw 'The staged files differ from the developer build. Build again into a new folder.'
     }
 }
+
+$encoder = Get-VerifiedEncoderPackage (Join-Path $app $EncoderDirectoryName) -ExactContents
+if ($encoder.Ledger -cne $metadata.encoderLedger) { throw 'The bundled FFmpeg suite differs from build metadata.' }
 
 $settings = [Diagnostics.ProcessStartInfo]::new((Join-Path $app 'Looment.Desktop.exe'))
 $settings.UseShellExecute = $false

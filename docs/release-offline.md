@@ -1,13 +1,13 @@
 # Windows オフライン導入と受入
 
-家族共有を想定する Windows x64 の手順案。現時点の手順は合成写真で検証する開発用。私的な写真の使用と家族共有は、下の受入を確認してから判断する。JPEG/PNG を対象とする技術 MVP と、HEIC/HEIF が多いライブラリでの実用評価は個別に確認する。[画像入力の検証](archive/poc-images.md)
+家族共有を想定する Windows x64 の手順案。通常ビルドと同じ構成のパッケージを合成写真で検証する。私的な写真の使用と家族共有は、下の受入を確認してから判断する。JPEG/PNG を対象とする技術 MVP と、HEIC/HEIF が多いライブラリでの実用評価は個別に確認する。[画像入力の検証](archive/poc-images.md)
 
 ## 開発者が用意する
 
 1. [README の手順](../README.md) に従い、PowerShell 7.2 以降で `tools/dev/Build.ps1` を実行する。WPF、Rust ホスト、メディアワーカーを、同じリビジョンの固定 lock から Release ビルドする。依存の準備が必要な場合は接続中に済ませる。このスクリプトは NuGet の外部フィードを使わず、Cargo もキャッシュでビルドする。
-2. `out/local-demo/<ビルド>/app/` に WPF の exe と managed DLL、deps.json、runtimeconfig.json、`looment-desktop-host.exe`、`looment-media-worker.exe` の6ファイルを揃える。同じビルドの `artifact-manifest.json` と `app/` を [配布前監査](release-audit.md) に渡す。ネイティブのリンクマップが必要なら `Build.ps1 -LinkMaps` で生成する。マップや `build.json` にはローカルパスが含まれるため手元で扱う。
+2. `out/local-demo/<ビルド>/app/` に WPF の exe と managed DLL、deps.json、runtimeconfig.json、`looment-desktop-host.exe`、`looment-media-worker.exe` の6ファイルと、`encoder/` 内の検証済み FFmpeg 一式を揃える。同じビルドの `artifact-manifest.json` と `app/` を [配布前監査](release-audit.md) に渡す。ネイティブのリンクマップが必要なら `Build.ps1 -LinkMaps` で生成する。マップや `build.json` にはローカルパスが含まれるため手元で扱う。
 3. 受入環境に Microsoft 公式 Windows x64 **.NET Desktop Runtime** の最新サポート中の .NET 10 パッチを用意する。2026-11-23 現在は 10.0.15。オフラインの試験機には外部から取得した公式インストーラーを持ち込み、配布前に公式メタデータの SHA-512 と Microsoft Authenticode を確認する。タスク専用フォルダーでの試験には、対応する Core と Desktop の x64 ZIP を双方検証して同じ `dotnet` ルートに展開し、起動シェルでのみ `DOTNET_ROOT_X64` を指定できる。公開や家族への転送用のランタイム束は用意していない。[.NET 10 ダウンロード](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)・[公式 SHA-512](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)
-4. 変換まで試す場合は [P0-B](archive/poc-encoder.md) と同一の検証済み FFmpeg / ffprobe および DLL 一式を、利用者が用意した別のローカルフォルダーに置く。配布前監査で既知ハッシュと一致を確認する。ソースや DLL が異なる FFmpeg ビルドを使う場合は、そのビルドの出力・プライバシー・ライセンスを確認する。
+4. ビルド時に検証済み FFmpeg を入力し、`app/encoder/` に同梱する。[エンコーダーの準備](encoder.md) を参照。受け取る側のフォルダー指定は不要。配布前監査の `--encoder-dir` には生成した `app/encoder/` を指定し、対応ソースと再配布条件を確認する。
 
 ## オフラインで起動する
 

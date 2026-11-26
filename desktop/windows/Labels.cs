@@ -120,7 +120,7 @@ internal static class Labels
         "waiting_source" or "source_unavailable" or "source_eligibility_unverified" =>
             "このフォルダーは使えないか見つかりません。OneDriveなどの同期フォルダー以外（PC本体のフォルダー）を選んで更新してください。",
         "encoder_unavailable" or "encoder_unconfigured" or "encoder_unverified" =>
-            "動画作成ツール（FFmpeg）が未設定です。「フォルダー指定」から指定してください。",
+            "動画作成ツール（FFmpeg）を確認できません。アプリ一式を確認してください。",
         "export_storage_error" => "保存先の空き容量と書き込み権限を確認してください。",
         "unsupported_format" => "この形式には対応していません（対応：JPEG・PNG・HEIC の写真と、MP4・MOV の動画）。",
         "codec_unavailable" =>
@@ -154,7 +154,7 @@ internal static class Labels
         "export_encoder_failed" => "動画の書き出しに失敗しました。動画作成ツール（FFmpeg）の設定を確認してください。",
         "export_validation_failed" => "作成した動画ファイルを確認できませんでした。もう一度お試しください。",
         "export_manifest_invalid" or "export_manifest_conflict" => "書き出し記録が一致しませんでした。別のファイル名で保存してください。",
-        "encoder_soundtrack_required" => "BGM を付けるには、BGM 対応の FFmpeg フォルダーを指定してください。",
+        "encoder_soundtrack_required" => "BGM 付き書き出しに対応したパッケージが必要です。",
         "export_music_unavailable" => "選んだ音楽ファイルが見つかりません。ドライブを確認するか選び直してください。",
         "export_music_changed" => "選んだ音楽ファイルが変更されています。もう一度選び直してください。",
         "export_music_path_unsafe" => "この音楽ファイルは使えません。PC本体に保存された通常のファイルを選んでください。",
@@ -162,7 +162,7 @@ internal static class Labels
         "export_music_track_limit" => "BGM に使える曲は5曲までです。",
         "export_music_missing" => "BGM の設定がありますが、1曲目が選ばれていません。音楽ファイルを選び直してください。",
         "encoder_extended_required" =>
-            "「ゆっくりズーム」や動画素材を使うには、拡張版の動画作成ツール（FFmpeg）が必要です。「動画を作る」画面でフォルダーを指定し直すか、ズームをオフにしてください。",
+            "「ゆっくりズーム」や動画素材を使うには、拡張版の動画作成ツール（FFmpeg）が必要です。拡張機能に対応したパッケージを使うか、ズームをオフにしてください。",
         "export_video_failed" => "動画素材を読み込めませんでした。動画ファイルが壊れていないか、対応形式（MP4・MOV）か確認してください。",
         _ => $"操作を完了できませんでした（エラーコード: {code}）。"
     };

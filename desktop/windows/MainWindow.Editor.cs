@@ -172,7 +172,7 @@ public partial class MainWindow
         {
             bool extended = _encoder is { State: "verified", Extended: true };
             KenBurnsHint.Text = KenBurnsCheck.IsChecked == true && !extended
-                ? "※ いまの動画作成ツールでは書き出せません。拡張版の FFmpeg を「動画を作る」画面で指定してください（プレビューでは動きを確認できます）。"
+                ? "※ いまの動画作成ツールでは書き出せません。拡張機能に対応したパッケージが必要です（プレビューでは動きを確認できます）。"
                 : "止まった写真に動きがついて、ムービーらしくなります。書き出しには拡張版の動画作成ツールが必要です。";
             KenBurnsHint.Foreground = (Brush)FindResource(KenBurnsCheck.IsChecked == true && !extended ? "WarningInk" : "Muted");
         }

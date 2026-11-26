@@ -1,5 +1,6 @@
 #requires -Version 7.2
 param(
+    [string] $EncoderDirectory,
     [string] $GnuBin,
     [string] $CargoHome,
     [string] $RustupHome,
@@ -21,6 +22,8 @@ $buildLock = $null
 Push-Location -LiteralPath $Repo
 try {
     $null = Assert-LocalPath $LocalOut
+    if (!$EncoderDirectory) { $EncoderDirectory = Join-Path $Repo 'out/encoder' }
+    $encoder = Get-VerifiedEncoderPackage $EncoderDirectory
     $hostManifest = Join-Path $Repo 'crates\desktop-host\Cargo.toml'
     $workerManifest = Join-Path $Repo 'crates\catalog\Cargo.toml'
     $wpfProject = Join-Path $Repo 'desktop\windows\Looment.Desktop.csproj'
@@ -124,9 +127,19 @@ try {
     }
     if ($revision -ne (Invoke-Tool $git @('rev-parse', 'HEAD'))) { throw 'Checkout changed during the build.' }
 
+    $bundledEncoder = Join-Path $app $EncoderDirectoryName
+    $null = New-Item -ItemType Directory -Path $bundledEncoder
+    foreach ($name in $EncoderFiles) {
+        $from = Assert-LocalPath (Join-Path $encoder.Directory $name)
+        [IO.File]::Copy($from, (Join-Path $bundledEncoder $name), $false)
+    }
+    $copy = Get-VerifiedEncoderPackage $bundledEncoder -ExactContents
+    if ($copy.Ledger -cne $encoder.Ledger) { throw 'FFmpeg suite changed while packaging.' }
+
     $cc = Invoke-Tool $environment.CC_x86_64_pc_windows_gnu @('-dumpfullversion')
     $origin = [ordered]@{
-        purpose = 'personal-local-preview'
+        purpose = $PackagePurpose
+        encoderLedger = $copy.Ledger
         revision = $revision
         workingTreeChanges = $changes.Count -gt 0
         target = 'x86_64-pc-windows-gnu'
@@ -147,6 +160,10 @@ try {
         @{ path = $name; role = $role; provenance = "Developer Release build from commit $revision";
             sha256 = $hashes[$name] }
     }
+    $files = @($files) + @(foreach ($name in $EncoderFiles) {
+        @{ path = "$EncoderDirectoryName/$name"; role = 'third-party'; provenance = $copy.Ledger;
+            sha256 = $copy.Sha256[$name] }
+    })
     @{ build = $origin; files = @($files) } | ConvertTo-Json -Depth 4 |
         Set-Content -LiteralPath (Join-Path $stage 'artifact-manifest.json') -Encoding utf8
     $origin + [ordered]@{

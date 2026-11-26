@@ -8,6 +8,39 @@ $Artifacts = @(
     'Looment.Desktop.deps.json', 'Looment.Desktop.runtimeconfig.json',
     'looment-desktop-host.exe', 'looment-media-worker.exe'
 )
+$PackagePurpose = 'looment-windows-package'
+$EncoderDirectoryName = 'encoder'
+$EncoderFiles = @(
+    'ffmpeg.exe', 'ffprobe.exe', 'avcodec-63.dll', 'avfilter-12.dll',
+    'avformat-63.dll', 'avutil-61.dll', 'swresample-7.dll', 'swscale-10.dll'
+)
+
+function Get-VerifiedEncoderPackage([string] $Path, [switch] $ExactContents) {
+    $directory = Assert-LocalPath $Path
+    if (!(Test-Path -LiteralPath $directory -PathType Container)) {
+        throw 'Verified FFmpeg is required. Supply -EncoderDirectory (see docs/encoder.md).'
+    }
+    if ($ExactContents -and @(Get-ChildItem -LiteralPath $directory -Force |
+            Where-Object { $_.PSIsContainer -or $_.Name -cnotin $EncoderFiles }).Count) {
+        throw 'Unexpected file in the bundled FFmpeg directory.'
+    }
+    $sha = [ordered]@{}
+    foreach ($name in $EncoderFiles) {
+        $file = Assert-LocalPath (Join-Path $directory $name)
+        if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing FFmpeg file: $name" }
+        $sha[$name] = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+    }
+    foreach ($ledgerPath in @('binary-sha256-bgm.json', 'binary-sha256.json')) {
+        $ledger = Get-Content -Raw -LiteralPath (Join-Path $Repo "tools/encoder/$ledgerPath") | ConvertFrom-Json -AsHashtable
+        if ($ledger.Keys.Count -ne $EncoderFiles.Count) { continue }
+        $mismatches = @($EncoderFiles | Where-Object { $sha[$_] -cne $ledger[$_] })
+        if ($mismatches.Count -eq 0) {
+            return @{ Directory = $directory; Ledger = $ledgerPath; Sha256 = $sha }
+        }
+    }
+    throw 'FFmpeg files do not match a registered suite. No unverified binaries will be packaged or launched.'
+}
+
 $StageName = '^[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$'
 
 function Assert-LocalPath([string] $Path) {
