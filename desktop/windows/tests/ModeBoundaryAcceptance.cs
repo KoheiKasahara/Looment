@@ -36,7 +36,7 @@ internal static partial class Program
     private static async Task RefusesAsync(string expected, string returned, string gate, string error)
     {
         var host = new ModeProbeHost(returned, gate);
-        var window = new MainWindow(host, expectedMode: expected) { Title = "Looment 合成モード境界試験" };
+        var window = new MainWindow(host, expectedMode: expected, launchHost: () => throw new HostFault(error)) { Title = "Looment 合成モード境界試験" };
         try
         {
             window.Show();

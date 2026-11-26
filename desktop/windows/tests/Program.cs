@@ -85,6 +85,10 @@ internal static partial class Program
             {
                 return RunDialogAcceptance(Path.GetFullPath(dialogEncoderDirectory));
             }
+            if (args.SequenceEqual(["--host-recovery"]))
+            {
+                return RunHostRecoveryAcceptance(fixtures);
+            }
             if (args.SequenceEqual(["--job-history"]))
             {
                 return RunJobHistoryAcceptance();
