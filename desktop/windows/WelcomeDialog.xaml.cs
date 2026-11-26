@@ -6,13 +6,16 @@ namespace Looment.Desktop;
 public partial class WelcomeDialog : Window
 {
     internal bool DontShowAgain => DontShowAgainCheck.IsChecked == true;
+    internal bool SimpleMode => SimpleModeRadio.IsChecked == true;
 
-    internal WelcomeDialog(Window owner, bool hideOnStartup, bool isStartup)
+    internal WelcomeDialog(Window owner, bool hideOnStartup, bool isStartup, bool simpleMode = false)
     {
         Owner = owner;
         InitializeComponent();
         Icon = owner.Icon;
         DontShowAgainCheck.IsChecked = hideOnStartup;
+        SimpleModeRadio.IsChecked = simpleMode;
+        DetailedModeRadio.IsChecked = !simpleMode;
         StartButton.Content = isStartup ? "はじめる" : "閉じる";
         FitToWorkArea();
     }

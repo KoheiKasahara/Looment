@@ -30,6 +30,10 @@ internal static partial class Program
             {
                 return RunWelcomeGuideAcceptance(new Fixtures());
             }
+            if (args.SequenceEqual(["--simple-mode"]))
+            {
+                return RunSimpleModeAcceptance(new Fixtures());
+            }
             Fixtures fixtures = new();
             CheckContract(fixtures);
             CheckNativeDialogPolicy();

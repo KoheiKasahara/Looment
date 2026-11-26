@@ -123,6 +123,7 @@ public partial class MainWindow
             ExportReadinessCard.Background = (Brush)FindResource("SoftMoss");
             ExportReadinessCard.BorderBrush = (Brush)FindResource("SoftMossBorder");
         }
+        UpdateSimpleSaveUi();
     }
 
     private async Task LoadReviewAsync(bool preserveCatalogPage = false)
@@ -262,7 +263,12 @@ public partial class MainWindow
             _slots = [];
             _slotsNext = null;
             TimelineList.ItemsSource = null;
+            if (SimpleSlotsList is not null)
+            {
+                SimpleSlotsList.ItemsSource = null;
+            }
             BurstSlotPicker.ItemsSource = null;
+            UpdateSimpleSaveUi();
             return;
         }
         Page<SelectionSlot> page = await CallAsync<Page<SelectionSlot>>("plan_page", new
@@ -275,7 +281,7 @@ public partial class MainWindow
         _slotsNext = page.NextAfter;
         uint photoMs = _view.Project.Settings.PhotoDurationMs;
         uint openingMs = _view.Project.Settings.OpeningMs;
-        TimelineList.ItemsSource = _slots.Select(slot =>
+        List<PhotoCard> slotCards = _slots.Select(slot =>
         {
             ulong startMs = openingMs + (ulong)slot.Slot * photoMs;
             string subtitle = string.IsNullOrWhiteSpace(slot.Caption)
@@ -289,7 +295,14 @@ public partial class MainWindow
                 cardSubtitle: subtitle,
                 badgeText: $"{pinPrefix}#{slot.Slot + 1} ({DurationFormatting.Clock(startMs)})");
         }).ToList();
+        TimelineList.ItemsSource = slotCards;
         TimelineList.SelectedIndex = _slots.Count > 0 ? 0 : -1;
+        if (SimpleSlotsList is not null)
+        {
+            SimpleSlotsList.ItemsSource = slotCards;
+            SimpleSlotsList.SelectedIndex = _slots.Count > 0 ? 0 : -1;
+        }
+        UpdateSimpleSaveUi();
         int slotStart = _slots.Count > 0 ? _slots[0].Slot + 1 : 0;
         int slotEnd = _slots.Count > 0 ? _slots[^1].Slot + 1 : 0;
         TimelinePageText.Text = _slots.Count == 0
