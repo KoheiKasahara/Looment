@@ -68,6 +68,7 @@ fn open_fixture(namespace: &str, project: ProjectId) -> Result<Core> {
             directory: String::new(),
             files: Vec::new(),
         }),
+        project_ids: std::collections::BTreeSet::from([project.0]),
         enrollment,
     })
 }

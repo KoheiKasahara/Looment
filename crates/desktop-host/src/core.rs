@@ -19,7 +19,7 @@ use projects::{
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -30,6 +30,7 @@ pub struct Core {
     pub catalog: Catalog,
     pub workspace: Arc<SyntheticWorkspace>,
     pub scope: Option<demo::Scope>,
+    project_ids: BTreeSet<i64>,
     enrollment: LocalSourceEnrollment,
 }
 
@@ -42,6 +43,19 @@ struct ProjectView {
 #[derive(Deserialize)]
 pub struct ProjectArgs {
     pub project_id: ProjectId,
+}
+
+#[derive(Deserialize)]
+struct CreateProjectArgs {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DuplicateProjectArgs {
+    project_id: ProjectId,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -198,18 +212,24 @@ impl Core {
             )
         };
         let workspace = Arc::new(workspace);
-        let scope = catalog.project_transaction(|tx| -> Result<Option<demo::Scope>> {
-            projects::migrate(tx)?;
-            tx.execute_batch(include_str!("host.sql"))?;
-            let scope: Option<Vec<u8>> = tx
-                .query_row("SELECT scope FROM desktop_demo WHERE id=1", [], |row| {
-                    row.get(0)
-                })
-                .optional()?;
-            scope
-                .map(|scope| Ok(serde_json::from_slice(&scope)?))
-                .transpose()
-        })?;
+        let (scope, project_ids) = catalog.project_transaction(
+            |tx| -> Result<(Option<demo::Scope>, BTreeSet<i64>)> {
+                projects::migrate(tx)?;
+                tx.execute_batch(include_str!("host.sql"))?;
+                let scope: Option<Vec<u8>> = tx
+                    .query_row("SELECT scope FROM desktop_demo WHERE id=1", [], |row| {
+                        row.get(0)
+                    })
+                    .optional()?;
+                let scope = scope
+                    .map(|scope| serde_json::from_slice::<demo::Scope>(&scope).map_err(Fault::from))
+                    .transpose()?;
+                let mut stmt = tx.prepare("SELECT id FROM project_roots")?;
+                let ids: rusqlite::Result<BTreeSet<i64>> =
+                    stmt.query_map([], |row| row.get(0))?.collect();
+                Ok((scope, ids?))
+            },
+        )?;
         #[cfg(feature = "catalog-scale-test")]
         crate::catalog_scale::check_scope(&mut catalog, &workspace, scope.as_ref())?;
         #[cfg(not(feature = "catalog-scale-test"))]
@@ -237,6 +257,7 @@ impl Core {
             catalog,
             workspace,
             scope,
+            project_ids,
             enrollment,
         })
     }
@@ -278,21 +299,28 @@ impl Core {
     }
 
     pub fn require_project(&self, id: ProjectId) -> Result<()> {
-        if self
-            .scope
-            .as_ref()
-            .is_some_and(|scope| scope.project == id.0)
-        {
+        if self.scope.is_some() && self.project_ids.contains(&id.0) {
             Ok(())
         } else {
             Err(Fault::new("project_missing"))
         }
     }
 
-    fn create_demo(&mut self, worker: &MediaWorker) -> Result<Value> {
-        if let Some(scope) = &self.scope {
-            return self.project_view(ProjectId(scope.project));
+    fn default_project_settings(&self, name: Option<&str>) -> ProjectSettings {
+        let mut settings = if self.personal_local() {
+            demo::personal_settings()
+        } else {
+            demo::settings()
+        };
+        if let Some(custom) = name
+            && !custom.trim().is_empty()
+        {
+            settings.name = custom.trim().to_string();
         }
+        settings
+    }
+
+    fn init_scope(&mut self, worker: &MediaWorker, settings: &ProjectSettings) -> Result<ProjectState> {
         let directory = self.workspace.create_source_directory()?;
         let files = demo::create(&self.workspace, &directory)?;
         let path = self.workspace.source_path(&directory)?;
@@ -301,13 +329,8 @@ impl Core {
             .register_source(worker, SourceKind::NativeLocal, &path)?;
         self.catalog
             .bind_synthetic_source(&source, &self.workspace, &directory, &files)?;
-        let settings = if self.personal_local() {
-            demo::personal_settings()
-        } else {
-            demo::settings()
-        };
         let (scope, project) = self.catalog.project_transaction(|tx| -> Result<_> {
-            let project = projects::create_project(tx, &settings)?;
+            let project = projects::create_project(tx, settings)?;
             let scope = demo::Scope {
                 source: source.0,
                 project: project.project.0,
@@ -320,7 +343,39 @@ impl Core {
             )?;
             Ok((scope, project))
         })?;
+        self.project_ids.insert(project.project.0);
         self.scope = Some(scope);
+        Ok(project)
+    }
+
+    fn create_demo(&mut self, worker: &MediaWorker) -> Result<Value> {
+        if let Some(scope) = &self.scope
+            && self.project_ids.contains(&scope.project)
+        {
+            return self.project_view(ProjectId(scope.project));
+        }
+        if self.scope.is_some() {
+            return self.create_project(worker, None);
+        }
+        let settings = self.default_project_settings(None);
+        let project = self.init_scope(worker, &settings)?;
+        Ok(json!(ProjectView {
+            project,
+            plan: None
+        }))
+    }
+
+    fn create_project(&mut self, worker: &MediaWorker, name: Option<String>) -> Result<Value> {
+        let settings = self.default_project_settings(name.as_deref());
+        let project = if self.scope.is_none() {
+            self.init_scope(worker, &settings)?
+        } else {
+            let project = self
+                .catalog
+                .project_transaction(|tx| projects::create_project(tx, &settings).map_err(Fault::from))?;
+            self.project_ids.insert(project.project.0);
+            project
+        };
         Ok(json!(ProjectView {
             project,
             plan: None
@@ -705,21 +760,41 @@ impl Core {
             }
             "projects_page" => {
                 let args: PageArgs<i64> = request.decode()?;
-                let id = self
-                    .scope
-                    .as_ref()
-                    .map(|scope| scope.project)
-                    .filter(|id| args.after.is_none_or(|after| *id > after));
-                let rows = self
-                    .catalog
-                    .project_transaction(|tx| -> Result<_> {
-                        id.map(|id| projects::current_project(tx, ProjectId(id)))
-                            .transpose()
+                let rows = if self.scope.is_some() {
+                    self.catalog.project_transaction(|tx| {
+                        projects::project_page(tx, args.after.map(ProjectId), args.limit + 1)
                             .map_err(Fault::from)
                     })?
-                    .into_iter()
-                    .collect();
+                } else {
+                    Vec::new()
+                };
                 Ok(page(rows, args.limit, |row| row.project.0))
+            }
+            "project_create" => {
+                let args: CreateProjectArgs = request.decode()?;
+                self.create_project(worker, args.name)
+            }
+            "project_duplicate" => {
+                let args: DuplicateProjectArgs = request.decode()?;
+                self.require_project(args.project_id)?;
+                let project = self.catalog.project_transaction(|tx| {
+                    projects::duplicate_project(tx, args.project_id, args.name.as_deref())
+                        .map_err(Fault::from)
+                })?;
+                self.project_ids.insert(project.project.0);
+                Ok(json!(ProjectView {
+                    project,
+                    plan: None
+                }))
+            }
+            "project_delete" => {
+                let args: ProjectArgs = request.decode()?;
+                self.require_project(args.project_id)?;
+                self.catalog.project_transaction(|tx| {
+                    projects::delete_project(tx, args.project_id).map_err(Fault::from)
+                })?;
+                self.project_ids.remove(&args.project_id.0);
+                Ok(json!({ "deleted": true }))
             }
             "project_get" => {
                 let args: ProjectArgs = request.decode()?;

@@ -123,6 +123,67 @@ pub fn update_settings(
     })
 }
 
+pub fn duplicate_project(
+    tx: &Transaction<'_>,
+    source: ProjectId,
+    name: Option<&str>,
+) -> Result<ProjectState, Error> {
+    let mut settings = current_project(tx, source)?.settings;
+    settings.name = match name {
+        Some(custom) if !custom.trim().is_empty() => custom.trim().to_string(),
+        _ => format!("{} のコピー", settings.name),
+    };
+    create_project(tx, &settings)
+}
+
+pub fn delete_project(tx: &Transaction<'_>, project: ProjectId) -> Result<(), Error> {
+    atomic(tx, || {
+        let _ = current_revision(tx, project)?;
+        tx.execute(
+            "DELETE FROM project_burst_members WHERE project_id = ?1",
+            [project.0],
+        )?;
+        tx.execute(
+            "DELETE FROM project_notices WHERE project_id = ?1",
+            [project.0],
+        )?;
+        tx.execute(
+            "DELETE FROM project_slots WHERE project_id = ?1",
+            [project.0],
+        )?;
+        tx.execute(
+            "DELETE FROM project_plans WHERE project_id = ?1",
+            [project.0],
+        )?;
+        tx.execute(
+            "UPDATE project_revisions SET edit_head = NULL, redo_head = NULL WHERE project_id = ?1",
+            [project.0],
+        )?;
+        tx.execute(
+            "UPDATE project_redo_frames SET next_frame = NULL WHERE project_id = ?1",
+            [project.0],
+        )?;
+        tx.execute(
+            "DELETE FROM project_redo_frames WHERE project_id = ?1",
+            [project.0],
+        )?;
+        tx.execute(
+            "UPDATE project_edit_batches SET parent_edit = NULL WHERE project_id = ?1",
+            [project.0],
+        )?;
+        tx.execute(
+            "DELETE FROM project_edit_batches WHERE project_id = ?1",
+            [project.0],
+        )?;
+        tx.execute(
+            "DELETE FROM project_revisions WHERE project_id = ?1",
+            [project.0],
+        )?;
+        tx.execute("DELETE FROM project_roots WHERE id = ?1", [project.0])?;
+        Ok(())
+    })
+}
+
 pub(crate) fn mutate<T>(
     tx: &Transaction<'_>,
     project: ProjectId,

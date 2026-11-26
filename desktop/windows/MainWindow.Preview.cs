@@ -7,6 +7,10 @@ public partial class MainWindow
 {
     private async void OpenPreview(object sender, RoutedEventArgs args)
     {
+        if (!await ConfirmApplyUnsavedVideoEditsAsync("プレビューを再生"))
+        {
+            return;
+        }
         if (_view is not { Plan: { SlotCount: > 0 } plan, Project.Settings: { } settings })
         {
             ShowStatus("プレビューするには、先に「写真を選ぶ」で写真を選んでください。", warning: true);

@@ -215,6 +215,11 @@ internal static partial class Program
             case "local_sources_get": Protocol.Decode<LocalSourcesState>(raw, id); break;
             case "local_source_prepare": Protocol.Decode<LocalSourceProposal>(raw, id); break;
             case "local_source_confirm": Protocol.Decode<LocalSourceResult>(raw, id); break;
+            case "local_source_remove": Protocol.Decode<LocalSourceRemoved>(raw, id); break;
+            case "project_delete":
+                Check(Protocol.Decode<ProjectDeleted>(raw, id).Deleted, "project_delete response");
+                break;
+            case "preview_frame": Protocol.Decode<PreviewFrameReply>(raw, id); break;
             case "local_source_analysis_prepare":
                 Check(Protocol.Decode<LocalSourceAnalysisProposal>(raw, id).EligibleCount == 3, "analysis confirmation count");
                 break;

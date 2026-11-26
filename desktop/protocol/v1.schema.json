@@ -13,6 +13,36 @@
       "args": {"type":"object","properties":{},"required":[],"additionalProperties":false},
       "reply": {"$ref":"#/$defs/ProjectView"}
     },
+    "project_create": {
+      "args": {
+        "type": "object",
+        "properties": {"name":{"anyOf":[{"type":"string","minLength":1,"maxLength":120},{"type":"null"}]}},
+        "required": [],
+        "additionalProperties": false
+      },
+      "reply": {"$ref":"#/$defs/ProjectView"}
+    },
+    "project_duplicate": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "project_id": {"type":"integer","minimum":1},
+          "name": {"anyOf":[{"type":"string","minLength":1,"maxLength":120},{"type":"null"}]}
+        },
+        "required": ["project_id"],
+        "additionalProperties": false
+      },
+      "reply": {"$ref":"#/$defs/ProjectView"}
+    },
+    "project_delete": {
+      "args": {
+        "type": "object",
+        "properties": {"project_id":{"type":"integer","minimum":1}},
+        "required": ["project_id"],
+        "additionalProperties": false
+      },
+      "reply": {"$ref":"#/$defs/ProjectDeleted"}
+    },
     "projects_page": {
       "args": {
         "type": "object",
@@ -967,6 +997,9 @@
           "enum": [
             "hello",
             "demo_create",
+            "project_create",
+            "project_duplicate",
+            "project_delete",
             "projects_page",
             "project_get",
             "project_settings",
@@ -1012,6 +1045,18 @@
         {
           "if": {"properties":{"op":{"const":"demo_create"}}},
           "then": {"properties":{"args":{"$ref":"#/x-operations/demo_create/args"}}}
+        },
+        {
+          "if": {"properties":{"op":{"const":"project_create"}}},
+          "then": {"properties":{"args":{"$ref":"#/x-operations/project_create/args"}}}
+        },
+        {
+          "if": {"properties":{"op":{"const":"project_duplicate"}}},
+          "then": {"properties":{"args":{"$ref":"#/x-operations/project_duplicate/args"}}}
+        },
+        {
+          "if": {"properties":{"op":{"const":"project_delete"}}},
+          "then": {"properties":{"args":{"$ref":"#/x-operations/project_delete/args"}}}
         },
         {
           "if": {"properties":{"op":{"const":"projects_page"}}},
@@ -1219,6 +1264,12 @@
         "next_after": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]}
       },
       "required": ["items","next_after"],
+      "additionalProperties": false
+    },
+    "ProjectDeleted": {
+      "type": "object",
+      "properties": {"deleted":{"type":"boolean"}},
+      "required": ["deleted"],
       "additionalProperties": false
     }
   }

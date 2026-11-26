@@ -1068,3 +1068,53 @@ fn video_editing_settings_captions_and_manifest_seed_persist_and_undo() {
         settings(4)
     );
 }
+
+#[test]
+fn duplicate_and_delete_project_preserve_other_projects_and_clean_up_fk() {
+    let (_scratch, mut db) = fixture_database();
+    let original = with_project(&mut db, settings(4));
+    let photos = [
+        item(1, 1, Some(capture(5, 1, 1000))),
+        item(2, 1, Some(capture(5, 2, 1000))),
+    ];
+    let snapshot = CatalogSnapshot::new(photos.clone()).unwrap();
+    let edited = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            original.project,
+            original.revision,
+            &[media_edit(
+                &photos[0],
+                MediaEdit::Decision(Some(Decision::Pin)),
+            )],
+            &snapshot,
+        )
+    })
+    .unwrap();
+    let undone = transact(&mut db, |tx| undo(tx, original.project, edited.revision)).unwrap();
+    let _plan = transact(&mut db, |tx| {
+        regenerate(tx, original.project, undone.revision, &snapshot)
+    })
+    .unwrap();
+
+    let copy = transact(&mut db, |tx| {
+        duplicate_project(tx, original.project, Some("複製テスト"))
+    })
+    .unwrap();
+    assert_ne!(copy.project, original.project);
+    assert_eq!(copy.settings.name, "複製テスト");
+    assert_eq!(copy.settings.target, original.settings.target);
+
+    let list = transact(&mut db, |tx| project_page(tx, None, 10)).unwrap();
+    assert_eq!(list.len(), 2);
+
+    // Deleting a project with plans, slots, edits, and redo frames succeeds cleanly.
+    transact(&mut db, |tx| delete_project(tx, original.project)).unwrap();
+    assert!(matches!(
+        transact(&mut db, |tx| current_project(tx, original.project)),
+        Err(Error::MissingProject)
+    ));
+    let remaining = transact(&mut db, |tx| project_page(tx, None, 10)).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].project, copy.project);
+}
