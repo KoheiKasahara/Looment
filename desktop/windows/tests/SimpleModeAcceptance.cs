@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media.Imaging;
 using Looment.Desktop;
 
 namespace Looment.Desktop.Tests;
@@ -27,7 +28,7 @@ internal static partial class Program
             MainWindow? window = null;
             try
             {
-                var host = new FixtureHost(fixtures);
+                var host = new FixtureHost(fixtures, editableUnselected: true);
                 window = new MainWindow(host, showWelcomeOnLaunch: true, preferences: prefs)
                 {
                     Title = "Looment — かんたんモード試験"
@@ -71,11 +72,11 @@ internal static partial class Program
                 simpleCount.Text = "30";
                 simpleLayout.SelectedIndex = 1; // Portrait1080p
 
-                // 5. Auto-select and advance to Step 3 (Save & Quick Check).
+                // 5. Auto-select and advance to Step 3 (Save & Photo Selection).
                 Click(window, "SimpleCreateMovieButton");
                 await UntilAsync(() =>
                     Element<FrameworkElement>(window, "SimpleSavePane").Visibility == Visibility.Visible &&
-                    Element<ListBox>(window, "SimpleSlotsList").Items.Count > 0);
+                    Element<ListBox>(window, "SimpleSlotsList").Items.Count == 2);
                 Check(host.LastSettings?["settings"]?["output"]?.GetValue<string>() == "Portrait1080p",
                     "simple mode sends chosen orientation to host");
                 Check(host.LastSettings?["settings"]?["target"]?.GetValue<uint>() == 30,
@@ -84,16 +85,45 @@ internal static partial class Program
                     "step badge shows 3 / 3");
                 Check(Element<Button>(window, "SimplePreviewButton").IsEnabled,
                     "preview button is enabled after auto-selection");
-                Check(Element<Button>(window, "SimpleExcludePhotoButton").IsEnabled,
-                    "exclude photo button is enabled when a slot is selected");
 
-                // 6. Exclude selected photo from Step 3 and verify plan stays valid.
+                // 6. Verify all-photos view distinguishes selected vs unselected and allows both exclude and re-include.
+                var simpleList = Element<ListBox>(window, "SimpleSlotsList");
+                var includeBtn = Element<Button>(window, "SimpleIncludePhotoButton");
+                var excludeBtn = Element<Button>(window, "SimpleExcludePhotoButton");
+                // Item 0 is selected (slot 0) -> exclude enabled, include disabled.
+                simpleList.SelectedIndex = 0;
+                await UntilAsync(() => excludeBtn.IsEnabled && !includeBtn.IsEnabled);
                 Click(window, "SimpleExcludePhotoButton");
                 await UntilAsync(() =>
-                    Element<Button>(window, "SimpleReselectButton").IsEnabled &&
-                    Element<ListBox>(window, "SimpleSlotsList").Items.Count > 0);
+                    host.LastEdits?["edits"]?[0]?["Media"]?["change"]?["Decision"]?.GetValue<string>() == "Exclude" &&
+                    Element<Button>(window, "SimpleReselectButton").IsEnabled);
 
-                // 7. Switch to Detailed Mode via sidebar toggle and confirm state carries over.
+                // Item 1 is unselected -> include enabled, exclude disabled; clicking re-includes with Pin.
+                simpleList.SelectedIndex = 1;
+                await UntilAsync(() => includeBtn.IsEnabled && !excludeBtn.IsEnabled);
+                Click(window, "SimpleIncludePhotoButton");
+                await UntilAsync(() =>
+                    host.LastEdits?["edits"]?[0]?["Media"]?["change"]?["Decision"]?.GetValue<string>() == "Pin" &&
+                    Element<Button>(window, "SimpleReselectButton").IsEnabled);
+
+                // Filter switching: selected only (1 item), unselected only (1 item), back to all (2 items).
+                Click(window, "SimpleFilterSelectedButton");
+                await UntilAsync(() => simpleList.Items.Count == 1);
+                Click(window, "SimpleFilterUnselectedButton");
+                await UntilAsync(() => simpleList.Items.Count == 1);
+                Click(window, "SimpleFilterAllButton");
+                await UntilAsync(() => simpleList.Items.Count == 2);
+
+                // 7. Verify PreviewWindow loads Theme.xaml so its buttons use the refreshed UI style.
+                var previewSettings = new ProjectSettings("テスト", new WireDay(2026, 1, 1), new WireDay(2026, 1, 2),
+                    1, null, 1, 1, true, "Landscape1080p");
+                var previewWindow = new PreviewWindow(window, previewSettings,
+                    [new PreviewItem("Slide", null, null, null, null, new TitleSlide("テスト"), 0)],
+                    (_, _) => Task.FromResult<BitmapSource?>(null), [], null);
+                Check(previewWindow.Resources.MergedDictionaries.Count > 0, "preview window loads Theme.xaml");
+                Check(previewWindow.TryFindResource("Primary") is Style, "preview window resolves Primary button style");
+
+                // 8. Switch to Detailed Mode via sidebar toggle and confirm state carries over.
                 Click(window, "DetailedModeButton");
                 await UntilAsync(() => !window.IsSimpleMode && detailedNav.Visibility == Visibility.Visible);
                 Check(simpleNav.Visibility == Visibility.Collapsed, "simple navigation collapses in detailed mode");

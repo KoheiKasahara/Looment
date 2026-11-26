@@ -61,32 +61,37 @@
                         <Setter TargetName="BadgePill" Property="BorderBrush" Value="{StaticResource SoftMossBorder}"/>
                         <Setter TargetName="BadgeLabel" Property="Foreground" Value="{StaticResource Moss}"/>
                     </DataTrigger>
+                    <DataTrigger Binding="{Binding IsExcludedBadge}" Value="True">
+                        <Setter TargetName="BadgePill" Property="Background" Value="{StaticResource SoftDanger}"/>
+                        <Setter TargetName="BadgePill" Property="BorderBrush" Value="{StaticResource SoftDangerBorder}"/>
+                        <Setter TargetName="BadgeLabel" Property="Foreground" Value="{StaticResource DangerInk}"/>
+                    </DataTrigger>
                 </DataTemplate.Triggers>
             </DataTemplate>
 
             <!-- Grid Tile Template for Photo Review Catalog -->
             <DataTemplate x:Key="PhotoGridTemplate">
-                <Border Width="116" Padding="4" CornerRadius="8" Background="Transparent">
+                <Border x:Name="GridTileRoot" Width="118" Padding="4" CornerRadius="8" Background="Transparent">
                     <StackPanel>
-                        <Grid Width="108" Height="82">
-                            <Border CornerRadius="7" Background="{StaticResource ImageWell}"
+                        <Grid Width="110" Height="82">
+                            <Border x:Name="GridImageFrame" CornerRadius="7" Background="{StaticResource ImageWell}"
                                     BorderBrush="{StaticResource Line}" BorderThickness="1">
-                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" Loaded="ThumbnailLoaded"
+                                <Image x:Name="GridThumbImage" Source="{Binding Thumbnail}" Stretch="UniformToFill" Loaded="ThumbnailLoaded"
                                        DataContextChanged="ThumbnailRebound" IsVisibleChanged="ThumbnailRebound">
                                     <Image.Clip>
-                                        <RectangleGeometry Rect="0,0,106,80" RadiusX="6" RadiusY="6"/>
+                                        <RectangleGeometry Rect="0,0,106,78" RadiusX="6" RadiusY="6"/>
                                     </Image.Clip>
                                 </Image>
                             </Border>
                             <Border x:Name="GridBadgePill" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                    Margin="0,4,4,0" Padding="5,1" CornerRadius="8"
+                                    Margin="0,4,4,0" Padding="5,1.5" CornerRadius="8"
                                     Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}"
                                     Background="#CC252A26">
                                 <TextBlock x:Name="GridBadgeLabel" Text="{Binding BadgeText}" FontSize="10"
                                            FontWeight="SemiBold" Foreground="#FFFFFF"/>
                             </Border>
                         </Grid>
-                        <TextBlock Text="{Binding CardTitle}" FontSize="11" FontWeight="SemiBold"
+                        <TextBlock x:Name="GridTitleText" Text="{Binding CardTitle}" FontSize="11" FontWeight="SemiBold"
                                    TextTrimming="CharacterEllipsis" Margin="1,4,1,0"/>
                         <TextBlock Text="{Binding CardSubtitle}" Style="{StaticResource Caption}" FontSize="10"
                                    TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="1,1,1,0"/>
@@ -95,6 +100,18 @@
                 <DataTemplate.Triggers>
                     <DataTrigger Binding="{Binding IsSelectedBadge}" Value="True">
                         <Setter TargetName="GridBadgePill" Property="Background" Value="{StaticResource Moss}"/>
+                        <Setter TargetName="GridImageFrame" Property="BorderBrush" Value="{StaticResource Moss}"/>
+                        <Setter TargetName="GridImageFrame" Property="BorderThickness" Value="2"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding IsUnselectedDim}" Value="True">
+                        <Setter TargetName="GridThumbImage" Property="Opacity" Value="0.58"/>
+                        <Setter TargetName="GridTitleText" Property="Foreground" Value="{StaticResource Muted}"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding IsExcludedBadge}" Value="True">
+                        <Setter TargetName="GridBadgePill" Property="Background" Value="#D9B03A2E"/>
+                        <Setter TargetName="GridImageFrame" Property="BorderBrush" Value="{StaticResource SoftDangerBorder}"/>
+                        <Setter TargetName="GridThumbImage" Property="Opacity" Value="0.40"/>
+                        <Setter TargetName="GridTitleText" Property="Foreground" Value="{StaticResource DangerInk}"/>
                     </DataTrigger>
                 </DataTemplate.Triggers>
             </DataTemplate>
@@ -1860,41 +1877,58 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Bottom: Quick Photo Confirmation & Exclude Card -->
+                        <!-- Bottom: Photo Selection & Confirmation Card -->
                         <Border Grid.Row="1" Style="{StaticResource Surface}" Padding="16,14">
                             <Grid>
                                 <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="*"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
 
-                                <Grid Margin="0,0,0,8">
+                                <Grid Margin="0,0,0,6">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock Text="動画に入る写真（確認・外したい写真があれば選べます）"
+                                        <TextBlock Text="写真の確認・入れ替え"
                                                    Style="{StaticResource SubSection}" Margin="0"/>
                                         <TextBlock x:Name="SimpleSlotsHint"
-                                                   Text="そのまま保存しても大丈夫です。気に入らない写真を選んで「この写真を外す」と、別の写真が自動で入ります。"
+                                                   Text="全体を見ながら、動画に入れる写真・外す写真を選べます。外した写真も「動画に入れる」でいつでも戻せます。"
                                                    Style="{StaticResource Caption}" Margin="0,2,0,0"/>
                                     </StackPanel>
                                     <WrapPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,0,0">
+                                        <Button x:Name="SimpleUndoButton" Content="元に戻す"
+                                                Style="{StaticResource GhostButton}" MinHeight="30" Padding="8,3"
+                                                Click="SimpleUndoClicked" ToolTip="直前の変更を取り消します（Ctrl+Z）"/>
                                         <Button x:Name="SimpleReselectButton" Content="自動で選び直す"
-                                                Style="{StaticResource GhostButton}" MinHeight="32" Padding="10,4"
+                                                Style="{StaticResource GhostButton}" MinHeight="30" Padding="9,3"
                                                 Click="SimpleReselectClicked"/>
+                                        <TextBlock x:Name="SimplePhotosPageText" Style="{StaticResource Caption}"
+                                                   VerticalAlignment="Center" Margin="6,0,6,4"/>
                                         <Button x:Name="SimplePrevSlotsButton" Content="← 前" Style="{StaticResource GhostButton}"
-                                                MinHeight="32" Padding="8,4" Click="PrevSlots"/>
+                                                MinHeight="30" Padding="8,3" Click="SimplePrevPhotos"/>
                                         <Button x:Name="SimpleNextSlotsButton" Content="次 →" Style="{StaticResource GhostButton}"
-                                                MinHeight="32" Padding="8,4" Margin="0" Click="NextSlots"/>
+                                                MinHeight="30" Padding="8,3" Margin="0,0,0,4" Click="SimpleNextPhotos"/>
                                     </WrapPanel>
                                 </Grid>
 
-                                <ListBox x:Name="SimpleSlotsList" Grid.Row="1" ItemTemplate="{StaticResource PhotoGridTemplate}"
+                                <!-- Filter Chips Row -->
+                                <WrapPanel Grid.Row="1" Margin="0,0,0,8" VerticalAlignment="Center">
+                                    <TextBlock Text="表示：" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,6,4"/>
+                                    <Button x:Name="SimpleFilterAllButton" Content="すべて" Style="{StaticResource ChipButton}"
+                                            Click="SimpleFilterAll" AutomationProperties.Name="すべての写真を表示"/>
+                                    <Button x:Name="SimpleFilterSelectedButton" Content="動画に入る" Style="{StaticResource ChipButton}"
+                                            Click="SimpleFilterSelected" AutomationProperties.Name="動画に入る写真だけ表示"/>
+                                    <Button x:Name="SimpleFilterUnselectedButton" Content="入らない・外した" Style="{StaticResource ChipButton}"
+                                            Click="SimpleFilterUnselected" AutomationProperties.Name="入らない写真や外した写真だけ表示"/>
+                                </WrapPanel>
+
+                                <ListBox x:Name="SimpleSlotsList" Grid.Row="2" ItemTemplate="{StaticResource PhotoGridTemplate}"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                         AutomationProperties.Name="かんたんモードの採用写真"
+                                         AutomationProperties.Name="かんたんモードの写真一覧"
                                          SelectionChanged="SimpleSlotSelected"
                                          MouseDoubleClick="SimpleSlotDoubleClicked">
                                     <ListBox.ItemsPanel>
@@ -1904,24 +1938,32 @@
                                     </ListBox.ItemsPanel>
                                 </ListBox>
 
-                                <TextBlock x:Name="SimpleSlotsEmpty" Grid.Row="1"
+                                <TextBlock x:Name="SimpleSlotsEmpty" Grid.Row="2"
                                            Text="まだ写真が選ばれていません。「② 期間と枚数」から写真を自動で選んでください。"
                                            Style="{StaticResource Body}" HorizontalAlignment="Center" VerticalAlignment="Center"
                                            IsHitTestVisible="False"/>
 
                                 <!-- Selected Photo Action Bar & Detailed Mode Link -->
-                                <Grid Grid.Row="2" Margin="0,10,0,0">
+                                <Grid Grid.Row="3" Margin="0,10,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <WrapPanel VerticalAlignment="Center">
-                                        <TextBlock x:Name="SimpleSelectedPhotoText" Text="写真を選ぶと、ここで外したり大きく見たりできます。"
+                                        <TextBlock x:Name="SimpleSelectedPhotoText" Text="写真を選ぶと、動画に入れる・外す・大きく見るができます。"
                                                    Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,10,4"/>
+                                        <Button x:Name="SimpleIncludePhotoButton" Content="＋ 動画に入れる"
+                                                Style="{StaticResource SoftButton}" MinHeight="32" Padding="12,4"
+                                                Click="SimpleIncludeSelectedPhoto"
+                                                ToolTip="選んだ写真を動画に入れます（外した写真もここから戻せます）"/>
                                         <Button x:Name="SimpleExcludePhotoButton" Content="この写真を外す"
                                                 Style="{StaticResource DangerSubtleButton}" MinHeight="32" Padding="12,4"
                                                 Click="SimpleExcludeSelectedPhoto"
                                                 ToolTip="選んだ写真を動画から外し、別の写真を自動で入れます"/>
+                                        <Button x:Name="SimpleResetPhotoButton" Content="自動に戻す"
+                                                Style="{StaticResource GhostButton}" MinHeight="32" Padding="10,4"
+                                                Click="SimpleResetSelectedPhoto"
+                                                ToolTip="手動で入れた・外した指定を取り消しておまかせに戻します"/>
                                         <Button x:Name="SimpleZoomPhotoButton" Content="大きく見る"
                                                 Style="{StaticResource GhostButton}" MinHeight="32" Padding="10,4"
                                                 Click="SimpleZoomSelectedPhoto"/>

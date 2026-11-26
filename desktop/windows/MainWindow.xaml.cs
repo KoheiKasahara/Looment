@@ -48,6 +48,7 @@ public partial class MainWindow : Window
     private readonly UiPreferences _preferences;
     private long? _projectsNext;
     private readonly HashSet<long> _knownEdited = [];
+    private readonly Dictionary<long, string> _manualDecisions = [];
 
     internal MainWindow(IHostSession? testHost = null, Func<string?>? chooseExportDestination = null,
         string expectedMode = "synthetic_only", bool showWelcomeOnLaunch = false, UiPreferences? preferences = null)
@@ -61,6 +62,7 @@ public partial class MainWindow : Window
         if (_personalLocal)
         {
             EncoderButton.Visibility = Visibility.Collapsed;
+            SimpleEncoderButton.Visibility = Visibility.Collapsed;
             ModeCaption.Text = "個人用プレビュー";
             PrivacyPreviewNotice.Visibility = Visibility.Visible;
             DemoButton.Content = "＋ 新しいムービーを作る";
@@ -837,6 +839,15 @@ public partial class MainWindow : Window
         if (switchedProject)
         {
             _knownEdited.Clear();
+            _manualDecisions.Clear();
+            _simpleFilter = "all";
+            _simpleCatalogBack.Clear();
+            _simpleCatalogNext = _simpleCatalogAfter = null;
+            _simpleCards = [];
+            if (SimpleSlotsList is not null)
+            {
+                SimpleSlotsList.ItemsSource = null;
+            }
             CatalogFilter.SelectedIndex = 0;
             CatalogList.ItemsSource = null;
             _catalogBack.Clear();

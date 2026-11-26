@@ -100,6 +100,7 @@ internal static class Labels
     {
         "host_missing" => "アプリの実行ファイルが不足しています。アプリを入れ直してください。",
         "host_unavailable" or "host_disconnected" => "内部プログラムとの接続が切れました。左下の「接続をやり直す」を押してください。",
+        "host_catalog_in_use" => "別の Looment が保存済みのプロジェクトを使用中です。先に開いた Looment を閉じてから、左下の「接続をやり直す」を押してください。",
         "host_timeout" => "応答に時間がかかっています。少し待ってから「接続をやり直す」を試してください。",
         "host_restart_required" => "安全設定を確認できなくなりました。Loomentを一度閉じて、起動し直してください。",
         "host_busy" => "いま別の処理を実行中です。「処理の進捗・履歴」で完了をお待ちください。",

@@ -727,7 +727,7 @@ internal static partial class Program
             Cases.First(node => node["name"]!.GetValue<string>() == operation)["response"]!["data"]!.DeepClone().AsObject();
     }
 
-    private sealed class FixtureHost(Fixtures fixtures, int candidateCount = 0) : IHostSession
+    private sealed class FixtureHost(Fixtures fixtures, int candidateCount = 0, bool editableUnselected = false) : IHostSession
     {
         internal JsonObject? LastEdits { get; set; }
         internal JsonObject? LastSettings { get; set; }
@@ -749,11 +749,28 @@ internal static partial class Program
                 Check(request["limit"]!.GetValue<int>() == 40, "catalog page size");
                 if (operation == "project_candidates_page")
                 {
-                    Check(request["filter"]!.GetValue<string>() == "all", "default candidate filter");
+                    string filter = request["filter"]!.GetValue<string>();
+                    Check(filter is "all" or "selected" or "not_selected", "candidate filter value");
                     data["items"]![0]!["selected"] = true;
                     data["items"]![0]!["slot"] = 0;
                     data["items"]![1]!["selected"] = false;
                     data["items"]![1]!["slot"] = null;
+                    if (editableUnselected)
+                    {
+                        data["items"]![1]!["revision_id"] = 11;
+                        data["items"]![1]!["available"] = true;
+                        data["items"]![1]!["pending_analysis"] = false;
+                        data["items"]![1]!["thumbnail_ready"] = true;
+                        data["items"]![1]!["format"] = "jpeg";
+                    }
+                    if (filter == "selected")
+                    {
+                        data["items"]!.AsArray().RemoveAt(1);
+                    }
+                    else if (filter == "not_selected")
+                    {
+                        data["items"]!.AsArray().RemoveAt(0);
+                    }
                 }
                 if (request["after"] is JsonNode after)
                 {

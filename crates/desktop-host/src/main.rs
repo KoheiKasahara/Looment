@@ -48,6 +48,16 @@ fn main() -> std::process::ExitCode {
     }
     let mut host = match jobs::Host::open(NAMESPACE) {
         Ok(host) => host,
+        Err(error) if error.code == "catalog_busy" => {
+            // Reply to the handshake so the desktop can distinguish a catalog
+            // held by another instance from a broken connection.
+            let _ = protocol::serve(
+                BufReader::new(io::stdin().lock()),
+                io::stdout().lock(),
+                |_| Err(protocol::Fault::new("host_catalog_in_use")),
+            );
+            return std::process::ExitCode::FAILURE;
+        }
         Err(error) => {
             eprintln!("{}", error.code);
             return std::process::ExitCode::FAILURE;

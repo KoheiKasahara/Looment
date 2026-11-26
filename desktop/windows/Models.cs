@@ -350,13 +350,16 @@ internal sealed record ThumbnailReply(AssetKey Asset, string Mime, int Width, in
 internal sealed class PhotoCard(
     AssetKey? asset, AssetKey? thumbnailKey, string label, string description,
     bool selected = false, Quality? quality = null, int? selectionSlot = null,
-    string? cardTitle = null, string? cardSubtitle = null, string? badgeText = null) : INotifyPropertyChanged
+    string? cardTitle = null, string? cardSubtitle = null, string? badgeText = null,
+    bool excluded = false, bool hasSelectionState = false) : INotifyPropertyChanged
 {
     private BitmapSource? _thumbnail;
     internal AssetKey? Asset { get; } = asset;
     internal AssetKey? ThumbnailKey { get; } = thumbnailKey;
     internal Quality? Quality { get; } = quality;
     internal bool Selected { get; } = selected;
+    internal bool Excluded { get; } = excluded;
+    internal bool HasSelectionState { get; } = hasSelectionState;
     internal int? SelectionSlot { get; } = selectionSlot;
     public string Label { get; } = label;
     public string Description { get; } = description;
@@ -365,6 +368,8 @@ internal sealed class PhotoCard(
     public string BadgeText { get; } = badgeText ?? "";
     public bool HasBadge => !string.IsNullOrEmpty(BadgeText);
     public bool IsSelectedBadge => Selected;
+    public bool IsExcludedBadge => Excluded;
+    public bool IsUnselectedDim => HasSelectionState && !Selected;
     public BitmapSource? Thumbnail
     {
         get => _thumbnail;
