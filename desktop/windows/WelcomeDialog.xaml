@@ -129,37 +129,53 @@
                     </Border>
                 </UniformGrid>
 
+                <!-- Mode Selection Card -->
+                <Border Style="{StaticResource InsetCard}" Padding="14,12" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="使い方のモードを選ぶ（あとからいつでも切替できます）" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{StaticResource Ink}" Margin="0,0,0,8"/>
+                        <UniformGrid Columns="2">
+                            <Border Background="{StaticResource Paper}" BorderBrush="{StaticResource SoftMossBorder}"
+                                    BorderThickness="1.5" CornerRadius="9" Padding="12,10" Margin="0,0,6,0">
+                                <RadioButton x:Name="SimpleModeRadio" GroupName="LaunchMode"
+                                             AutomationProperties.Name="かんたんモード"
+                                             VerticalContentAlignment="Top">
+                                    <StackPanel Margin="2,0,0,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="かんたんモード" FontWeight="Bold" FontSize="13.5" Foreground="{StaticResource Ink}"/>
+                                            <Border Background="{StaticResource SoftMoss}" BorderBrush="{StaticResource SoftMossBorder}"
+                                                    BorderThickness="1" CornerRadius="7" Padding="6,1" Margin="6,0,0,0">
+                                                <TextBlock Text="おすすめ" Foreground="{StaticResource Moss}" FontSize="10.5" FontWeight="SemiBold"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock Style="{StaticResource Caption}" FontSize="11.5" Margin="0,4,0,0"
+                                                   Text="①写真フォルダー → ②期間と枚数 → ③確認して保存 の3ステップ。標準設定で迷わず作れます。"/>
+                                    </StackPanel>
+                                </RadioButton>
+                            </Border>
+                            <Border Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}"
+                                    BorderThickness="1" CornerRadius="9" Padding="12,10" Margin="6,0,0,0">
+                                <RadioButton x:Name="DetailedModeRadio" GroupName="LaunchMode"
+                                             AutomationProperties.Name="詳細モード"
+                                             VerticalContentAlignment="Top">
+                                    <StackPanel Margin="2,0,0,0">
+                                        <TextBlock Text="詳細モード" FontWeight="Bold" FontSize="13.5" Foreground="{StaticResource Ink}"/>
+                                        <TextBlock Style="{StaticResource Caption}" FontSize="11.5" Margin="0,4,0,0"
+                                                   Text="5ステップで切替効果・文字入れ・連写入替・BGM詳細など、こだわり編集ができます。"/>
+                                    </StackPanel>
+                                </RadioButton>
+                            </Border>
+                        </UniformGrid>
+                    </StackPanel>
+                </Border>
+
                 <!-- Step Flow Card -->
                 <Border Style="{StaticResource InsetCard}" Padding="14,12">
                     <StackPanel>
-                        <TextBlock Text="かんたん 5 ステップの流れ" FontSize="13" FontWeight="SemiBold"
-                                   Foreground="{StaticResource InkSecondary}" Margin="0,0,0,8"/>
-                        <WrapPanel>
-                            <Border Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                    CornerRadius="7" Padding="8,4" Margin="0,0,6,6">
-                                <TextBlock Text="① ムービー作成" FontSize="12" FontWeight="Medium" Foreground="{StaticResource Ink}"/>
-                            </Border>
-                            <TextBlock Text="→" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,6,6"/>
-                            <Border Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                    CornerRadius="7" Padding="8,4" Margin="0,0,6,6">
-                                <TextBlock Text="② 写真フォルダー読込" FontSize="12" FontWeight="Medium" Foreground="{StaticResource Ink}"/>
-                            </Border>
-                            <TextBlock Text="→" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,6,6"/>
-                            <Border Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                    CornerRadius="7" Padding="8,4" Margin="0,0,6,6">
-                                <TextBlock Text="③ 期間・枚数" FontSize="12" FontWeight="Medium" Foreground="{StaticResource Ink}"/>
-                            </Border>
-                            <TextBlock Text="→" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,6,6"/>
-                            <Border Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                    CornerRadius="7" Padding="8,4" Margin="0,0,6,6">
-                                <TextBlock Text="④ 写真を確認・入替" FontSize="12" FontWeight="Medium" Foreground="{StaticResource Ink}"/>
-                            </Border>
-                            <TextBlock Text="→" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,6,6"/>
-                            <Border Background="{StaticResource SoftMoss}" BorderBrush="{StaticResource SoftMossBorder}" BorderThickness="1"
-                                    CornerRadius="7" Padding="8,4" Margin="0,0,0,6">
-                                <TextBlock Text="⑤ 演出・MP4保存" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Moss}"/>
-                            </Border>
-                        </WrapPanel>
+                        <TextBlock Text="かんたん 3 ステップ ／ 詳細 5 ステップ" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{StaticResource InkSecondary}" Margin="0,0,0,6"/>
+                        <TextBlock Text="※ 左メニュー上部の「かんたん / 詳細」ボタンから、いつでもモードを切り替えられます。作成したプロジェクトはそのまま引き継がれます。"
+                                   Style="{StaticResource Caption}" FontSize="11.5" Margin="0,0,0,2"/>
                         <TextBlock Text="※ 左下の「使い方ガイド」ボタンから、いつでもこの案内を開き直せます。"
                                    Style="{StaticResource Caption}" FontSize="11.5" Margin="0,2,0,0"/>
                     </StackPanel>

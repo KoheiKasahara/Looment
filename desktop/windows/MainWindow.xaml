@@ -98,6 +98,88 @@
                     </DataTrigger>
                 </DataTemplate.Triggers>
             </DataTemplate>
+
+            <!-- Shared Sidebar Step Item Style -->
+            <Style x:Key="SidebarNavItemStyle" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                <Setter Property="Foreground" Value="{StaticResource RailText}"/>
+                <Setter Property="FontSize" Value="13.5"/>
+                <Setter Property="Margin" Value="0,1"/>
+                <Setter Property="Padding" Value="8,6.5"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                            <Border x:Name="NavRow" Padding="{TemplateBinding Padding}" Background="Transparent"
+                                    BorderThickness="1" BorderBrush="Transparent" CornerRadius="9">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border x:Name="StepCircle" Width="24" Height="24" CornerRadius="12"
+                                            Background="{StaticResource RailStepBg}" VerticalAlignment="Center" Margin="0,0,10,0">
+                                        <Grid>
+                                            <TextBlock x:Name="StepNumText"
+                                                       Text="{Binding Path=(local:UiHints.StepNumber), RelativeSource={RelativeSource TemplatedParent}}"
+                                                       Foreground="{StaticResource RailText}" FontSize="12" FontWeight="SemiBold"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <Path x:Name="StepCheck" Data="M 6.5 12.2 L 10.2 15.8 L 17.5 8.5"
+                                                  Stroke="#FFFFFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                  StrokeLineJoin="Round" Visibility="Collapsed"/>
+                                            <Path x:Name="HistoryIcon" Data="M 12 7 L 12 12 L 15.5 14 M 12 5.5 A 6.5 6.5 0 1 1 6.5 15.5"
+                                                  Stroke="{StaticResource RailMuted}" StrokeThickness="1.5" StrokeStartLineCap="Round"
+                                                  StrokeEndLineCap="Round" Visibility="Collapsed"/>
+                                        </Grid>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <ContentPresenter/>
+                                        <TextBlock x:Name="SubText"
+                                                   Text="{Binding Path=(local:UiHints.StepSubtitle), RelativeSource={RelativeSource TemplatedParent}}"
+                                                   Foreground="{StaticResource RailMuted}" FontSize="11"
+                                                   TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                    <Border x:Name="NavBadge" Grid.Column="2" Margin="6,0,0,0" Padding="6,2" CornerRadius="9"
+                                            Background="#354C3E" VerticalAlignment="Center" Visibility="Visible">
+                                        <TextBlock x:Name="NavBadgeText"
+                                                   Text="{Binding Path=(local:UiHints.StepBadge), RelativeSource={RelativeSource TemplatedParent}}"
+                                                   Foreground="{StaticResource RailText}" FontSize="10.5" FontWeight="SemiBold"/>
+                                    </Border>
+                                </Grid>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="local:UiHints.StepBadge" Value="">
+                                    <Setter TargetName="NavBadge" Property="Visibility" Value="Collapsed"/>
+                                </Trigger>
+                                <Trigger Property="local:UiHints.StepAlert" Value="True">
+                                    <Setter TargetName="NavBadge" Property="Background" Value="#B97B18"/>
+                                    <Setter TargetName="NavBadgeText" Property="Foreground" Value="#FFFFFF"/>
+                                </Trigger>
+                                <Trigger Property="local:UiHints.StepNumber" Value="">
+                                    <Setter TargetName="StepNumText" Property="Visibility" Value="Collapsed"/>
+                                    <Setter TargetName="HistoryIcon" Property="Visibility" Value="Visible"/>
+                                    <Setter TargetName="StepCircle" Property="Background" Value="Transparent"/>
+                                </Trigger>
+                                <Trigger Property="local:UiHints.StepDone" Value="True">
+                                    <Setter TargetName="StepCircle" Property="Background" Value="{StaticResource RailStepDoneBg}"/>
+                                    <Setter TargetName="StepNumText" Property="Visibility" Value="Collapsed"/>
+                                    <Setter TargetName="StepCheck" Property="Visibility" Value="Visible"/>
+                                </Trigger>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter TargetName="NavRow" Property="Background" Value="{StaticResource RailActive}"/>
+                                    <Setter TargetName="NavRow" Property="BorderBrush" Value="#4C6D59"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                </Trigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="NavRow" Property="Background" Value="{StaticResource RailHover}"/>
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                    <Setter TargetName="NavRow" Property="BorderBrush" Value="#9CC7B0"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
         </ResourceDictionary>
     </Window.Resources>
 
@@ -137,99 +219,39 @@
                                        FontSize="11.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Border>
+
+                    <!-- Simple / Detailed Mode Switcher -->
+                    <Border Background="#16211B" BorderBrush="#2C3E33" BorderThickness="1" CornerRadius="8" Padding="3" Margin="0,9,0,0">
+                        <UniformGrid Columns="2">
+                            <Button x:Name="SimpleModeButton" Content="かんたん" Style="{StaticResource RailButton}"
+                                    Click="SwitchToSimpleMode" Margin="0,0,2,0" Padding="6,4" MinHeight="26" FontSize="12"
+                                    ToolTip="3ステップの簡易モードに切り替えます" AutomationProperties.Name="かんたんモード"/>
+                            <Button x:Name="DetailedModeButton" Content="詳細" Style="{StaticResource RailButton}"
+                                    Click="SwitchToDetailedMode" Margin="2,0,0,0" Padding="6,4" MinHeight="26" FontSize="12"
+                                    ToolTip="すべての編集機能を使う詳細モードに切り替えます" AutomationProperties.Name="詳細モード"/>
+                        </UniformGrid>
+                    </Border>
                 </StackPanel>
 
-                <!-- Step Navigation List -->
+                <!-- Step Navigation List (Detailed Mode) -->
                 <ListBox x:Name="Navigation" Grid.Row="1" Margin="8,0,8,2" SelectedIndex="0"
+                         ItemContainerStyle="{StaticResource SidebarNavItemStyle}"
                          AutomationProperties.Name="画面切替" SelectionChanged="OnNavigation">
-                    <ListBox.ItemContainerStyle>
-                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-                            <Setter Property="Foreground" Value="{StaticResource RailText}"/>
-                            <Setter Property="FontSize" Value="13.5"/>
-                            <Setter Property="Margin" Value="0,1"/>
-                            <Setter Property="Padding" Value="8,6.5"/>
-                            <Setter Property="Template">
-                                <Setter.Value>
-                                    <ControlTemplate TargetType="ListBoxItem">
-                                        <Border x:Name="NavRow" Padding="{TemplateBinding Padding}" Background="Transparent"
-                                                BorderThickness="1" BorderBrush="Transparent" CornerRadius="9">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Border x:Name="StepCircle" Width="24" Height="24" CornerRadius="12"
-                                                        Background="{StaticResource RailStepBg}" VerticalAlignment="Center" Margin="0,0,10,0">
-                                                    <Grid>
-                                                        <TextBlock x:Name="StepNumText"
-                                                                   Text="{Binding Path=(local:UiHints.StepNumber), RelativeSource={RelativeSource TemplatedParent}}"
-                                                                   Foreground="{StaticResource RailText}" FontSize="12" FontWeight="SemiBold"
-                                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                        <Path x:Name="StepCheck" Data="M 6.5 12.2 L 10.2 15.8 L 17.5 8.5"
-                                                              Stroke="#FFFFFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                                              StrokeLineJoin="Round" Visibility="Collapsed"/>
-                                                        <Path x:Name="HistoryIcon" Data="M 12 7 L 12 12 L 15.5 14 M 12 5.5 A 6.5 6.5 0 1 1 6.5 15.5"
-                                                              Stroke="{StaticResource RailMuted}" StrokeThickness="1.5" StrokeStartLineCap="Round"
-                                                              StrokeEndLineCap="Round" Visibility="Collapsed"/>
-                                                    </Grid>
-                                                </Border>
-                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                    <ContentPresenter/>
-                                                    <TextBlock x:Name="SubText"
-                                                               Text="{Binding Path=(local:UiHints.StepSubtitle), RelativeSource={RelativeSource TemplatedParent}}"
-                                                               Foreground="{StaticResource RailMuted}" FontSize="11"
-                                                               TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
-                                                </StackPanel>
-                                                <Border x:Name="NavBadge" Grid.Column="2" Margin="6,0,0,0" Padding="6,2" CornerRadius="9"
-                                                        Background="#354C3E" VerticalAlignment="Center" Visibility="Visible">
-                                                    <TextBlock x:Name="NavBadgeText"
-                                                               Text="{Binding Path=(local:UiHints.StepBadge), RelativeSource={RelativeSource TemplatedParent}}"
-                                                               Foreground="{StaticResource RailText}" FontSize="10.5" FontWeight="SemiBold"/>
-                                                </Border>
-                                            </Grid>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="local:UiHints.StepBadge" Value="">
-                                                <Setter TargetName="NavBadge" Property="Visibility" Value="Collapsed"/>
-                                            </Trigger>
-                                            <Trigger Property="local:UiHints.StepAlert" Value="True">
-                                                <Setter TargetName="NavBadge" Property="Background" Value="#B97B18"/>
-                                                <Setter TargetName="NavBadgeText" Property="Foreground" Value="#FFFFFF"/>
-                                            </Trigger>
-                                            <Trigger Property="local:UiHints.StepNumber" Value="">
-                                                <Setter TargetName="StepNumText" Property="Visibility" Value="Collapsed"/>
-                                                <Setter TargetName="HistoryIcon" Property="Visibility" Value="Visible"/>
-                                                <Setter TargetName="StepCircle" Property="Background" Value="Transparent"/>
-                                            </Trigger>
-                                            <Trigger Property="local:UiHints.StepDone" Value="True">
-                                                <Setter TargetName="StepCircle" Property="Background" Value="{StaticResource RailStepDoneBg}"/>
-                                                <Setter TargetName="StepNumText" Property="Visibility" Value="Collapsed"/>
-                                                <Setter TargetName="StepCheck" Property="Visibility" Value="Visible"/>
-                                            </Trigger>
-                                            <Trigger Property="IsSelected" Value="True">
-                                                <Setter TargetName="NavRow" Property="Background" Value="{StaticResource RailActive}"/>
-                                                <Setter TargetName="NavRow" Property="BorderBrush" Value="#4C6D59"/>
-                                                <Setter Property="FontWeight" Value="SemiBold"/>
-                                            </Trigger>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="NavRow" Property="Background" Value="{StaticResource RailHover}"/>
-                                            </Trigger>
-                                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                                <Setter TargetName="NavRow" Property="BorderBrush" Value="#9CC7B0"/>
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </ListBox.ItemContainerStyle>
                     <ListBoxItem x:Name="NavHome" Content="はじめに" local:UiHints.StepNumber="1" local:UiHints.StepSubtitle="ムービーを作成・開く"/>
                     <ListBoxItem x:Name="NavSources" Content="写真を読み込む" local:UiHints.StepNumber="2" local:UiHints.StepSubtitle="フォルダーの登録・読込"/>
                     <ListBoxItem x:Name="NavSettings" Content="期間と枚数" local:UiHints.StepNumber="3" local:UiHints.StepSubtitle="日付・長さ・向き"/>
                     <ListBoxItem x:Name="NavReview" Content="写真を選ぶ" local:UiHints.StepNumber="4" local:UiHints.StepSubtitle="確認・入れ替え"/>
                     <ListBoxItem x:Name="NavTimeline" Content="動画を作る" local:UiHints.StepNumber="5" local:UiHints.StepSubtitle="並べ替え・MP4保存"/>
                     <ListBoxItem x:Name="NavRecovery" Content="処理の進捗・履歴" Margin="0,6,0,1" local:UiHints.StepNumber="" local:UiHints.StepSubtitle="進行状況・やり直し"/>
+                </ListBox>
+
+                <!-- Step Navigation List (Simple Mode: 3 Steps) -->
+                <ListBox x:Name="SimpleNavigation" Grid.Row="1" Margin="8,0,8,2" SelectedIndex="0" Visibility="Collapsed"
+                         ItemContainerStyle="{StaticResource SidebarNavItemStyle}"
+                         AutomationProperties.Name="かんたんモード画面切替" SelectionChanged="OnSimpleNavigation">
+                    <ListBoxItem x:Name="SimpleNavFolder" Content="写真を選ぶ" local:UiHints.StepNumber="1" local:UiHints.StepSubtitle="フォルダーの登録・読込"/>
+                    <ListBoxItem x:Name="SimpleNavSettings" Content="期間と枚数" local:UiHints.StepNumber="2" local:UiHints.StepSubtitle="日付・長さ・向き・BGM"/>
+                    <ListBoxItem x:Name="SimpleNavSave" Content="確認して保存" local:UiHints.StepNumber="3" local:UiHints.StepSubtitle="プレビュー・MP4保存"/>
                 </ListBox>
 
                 <!-- Quiet Sidebar Footer -->
@@ -1491,6 +1513,425 @@
                                     </WrapPanel>
                                 </StackPanel>
                             </ScrollViewer>
+                        </Border>
+                    </Grid>
+
+                    <!-- ========================================================= -->
+                    <!-- SIMPLE MODE STEP 1: PHOTO FOLDER                          -->
+                    <!-- ========================================================= -->
+                    <ScrollViewer x:Name="SimpleFolderPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <StackPanel MaxWidth="780" HorizontalAlignment="Stretch">
+                            <!-- Quiet Project Bar -->
+                            <Border Style="{StaticResource Surface}" Padding="16,12" Margin="0,0,0,12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="ムービー：" Style="{StaticResource Caption}" FontWeight="SemiBold"
+                                               VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <ComboBox x:Name="SimpleProjectPicker" Grid.Column="1" DisplayMemberPath="Name"
+                                              Margin="0,0,8,0" MinHeight="34"
+                                              AutomationProperties.Name="かんたんモードのプロジェクト選択"
+                                              SelectionChanged="SimpleProjectSelected"/>
+                                    <Button x:Name="SimpleNewProjectButton" Grid.Column="2" Content="＋ 新しいムービー"
+                                            Style="{StaticResource SoftButton}" MinHeight="34" Padding="12,4" Margin="0"
+                                            Click="SimpleCreateNewProject"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- Main Folder Action Card -->
+                            <Border Style="{StaticResource Surface}" Padding="24,22" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock x:Name="SimpleFolderTitle" Text="写真が入っているフォルダーを選んでください"
+                                               FontSize="20" FontWeight="Bold" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="SimpleFolderDesc"
+                                               Text="PCの中の写真や動画（JPEG・PNG・HEIC・MP4・MOV）を自動で読み込みます。元のファイルが変更・削除されることはありません。"
+                                               Style="{StaticResource Body}" Margin="0,6,0,14"/>
+
+                                    <!-- Inline Progress Card (shown during scan / analysis) -->
+                                    <Border x:Name="SimpleFolderProgressCard" Style="{StaticResource InsetCard}"
+                                            Visibility="Collapsed" Padding="14,12" Margin="0,0,0,14">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="SimpleFolderProgressTitle" Text="写真を読み込んでいます..."
+                                                           FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+                                                <Button x:Name="SimpleFolderCancelJobButton" Grid.Column="1" Content="中止"
+                                                        Style="{StaticResource GhostButton}" MinHeight="28" Padding="10,2" Margin="8,0,0,0"
+                                                        Click="CancelJob"/>
+                                            </Grid>
+                                            <TextBlock x:Name="SimpleFolderProgressDetail" Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+                                            <ProgressBar x:Name="SimpleFolderProgress" Height="9" Minimum="0" Maximum="100"
+                                                         AutomationProperties.Name="写真読み込みの進み具合"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Primary Guided Action -->
+                                    <WrapPanel Margin="0,2,0,0">
+                                        <Button x:Name="SimpleFolderPrimaryButton" Content="写真フォルダーを選ぶ"
+                                                Style="{StaticResource Primary}" MinHeight="44" Padding="24,9" FontSize="14.5"
+                                                Click="SimpleFolderPrimaryAction"/>
+                                        <Button x:Name="SimpleAddMoreFolderButton" Content="＋ 別のフォルダーも追加"
+                                                Style="{StaticResource SoftButton}" MinHeight="44" Padding="16,9"
+                                                Visibility="Collapsed" Click="SimpleAddLocalSource"/>
+                                        <Button x:Name="SimpleRefreshFolderButton" Content="再読み込み"
+                                                Style="{StaticResource GhostButton}" MinHeight="44"
+                                                Visibility="Collapsed" Click="SimpleRescanSelectedSource"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Registered Folders Summary Card -->
+                            <Border x:Name="SimpleFoldersCard" Style="{StaticResource Surface}" Padding="18,14" Visibility="Collapsed">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="登録済みの写真フォルダー" Style="{StaticResource SubSection}" Margin="0" VerticalAlignment="Center"/>
+                                        <Button x:Name="SimpleRemoveFolderButton" Grid.Column="1" Content="選んだフォルダーを外す"
+                                                Style="{StaticResource GhostButton}" MinHeight="28" Padding="8,2" Margin="0"
+                                                Visibility="Collapsed" Click="SimpleRemoveSelectedSource"/>
+                                    </Grid>
+                                    <ListBox x:Name="SimpleSourcesList" MaxHeight="160"
+                                             AutomationProperties.Name="登録済みの写真フォルダー"
+                                             SelectionChanged="SimpleSourceSelected">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="13.5"/>
+                                                        <TextBlock Text="{Binding Counts}" Style="{StaticResource Caption}" FontSize="11.5"/>
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Status}" Style="{StaticResource Caption}"
+                                                               VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- ========================================================= -->
+                    <!-- SIMPLE MODE STEP 2: PERIOD, COUNT, LAYOUT & BGM           -->
+                    <!-- ========================================================= -->
+                    <ScrollViewer x:Name="SimpleSettingsPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <Border Style="{StaticResource Surface}" MaxWidth="780" HorizontalAlignment="Stretch" Padding="24,20">
+                            <StackPanel>
+                                <TextBlock Text="期間と動画の長さを決めましょう" FontSize="19" FontWeight="Bold"/>
+                                <TextBlock Text="標準設定（1枚1秒・連写の自動選別）で、ちょうどよいムービーを自動で組み立てます。"
+                                           Style="{StaticResource Body}" Margin="0,4,0,16"/>
+
+                                <!-- 1. Date Range -->
+                                <Label Content="① 振り返る期間（撮影日）"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="開始日" Style="{StaticResource Caption}" Margin="0,0,0,3"/>
+                                        <DatePicker x:Name="SimpleFirstDate" AutomationProperties.Name="かんたんモード開始日"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="〜" VerticalAlignment="Center" Margin="12,14,12,0"
+                                               FontSize="16" Foreground="{StaticResource Muted}"/>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="終了日" Style="{StaticResource Caption}" Margin="0,0,0,3"/>
+                                        <DatePicker x:Name="SimpleLastDate" AutomationProperties.Name="かんたんモード終了日"/>
+                                    </StackPanel>
+                                </Grid>
+                                <WrapPanel Margin="0,0,0,14">
+                                    <TextBlock Text="かんたん指定：" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,6,6"/>
+                                    <Button Content="今月" Style="{StaticResource ChipButton}" Click="SimplePresetThisMonth"/>
+                                    <Button Content="先月" Style="{StaticResource ChipButton}" Click="SimplePresetLastMonth"/>
+                                    <Button Content="直近3か月" Style="{StaticResource ChipButton}" Click="SimplePresetLast3Months"/>
+                                    <Button Content="今年" Style="{StaticResource ChipButton}" Click="SimplePresetThisYear"/>
+                                    <Button Content="去年1年間" Style="{StaticResource ChipButton}" Click="SimplePresetLastYear"/>
+                                </WrapPanel>
+
+                                <!-- 2. Photo Count & Orientation -->
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="18"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <Label Content="② 写真の枚数（動画の長さ）" Target="{Binding ElementName=SimpleTargetCount}"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="96"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="SimpleTargetCount" AutomationProperties.Name="かんたんモード目標枚数"
+                                                     local:UiHints.Placeholder="30" TextChanged="SimpleTargetCountChanged"/>
+                                            <Border Grid.Column="1" Background="{StaticResource SoftMoss}" BorderBrush="{StaticResource SoftMossBorder}"
+                                                    BorderThickness="1" CornerRadius="8" Padding="10,0" Margin="8,0,0,8" Height="38" VerticalAlignment="Top">
+                                                <TextBlock x:Name="SimpleDurationPreviewText" Text="約 30 秒" Foreground="{StaticResource Moss}"
+                                                           FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                            </Border>
+                                        </Grid>
+                                        <WrapPanel Margin="0,2,0,0">
+                                            <Button Content="30枚" Style="{StaticResource ChipButton}" Click="SimplePresetCount30"/>
+                                            <Button Content="60枚" Style="{StaticResource ChipButton}" Click="SimplePresetCount60"/>
+                                            <Button Content="90枚" Style="{StaticResource ChipButton}" Click="SimplePresetCount90"/>
+                                            <Button Content="120枚" Style="{StaticResource ChipButton}" Click="SimplePresetCount120"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="2">
+                                        <Label Content="③ 動画の向き（画面の形）" Target="{Binding ElementName=SimpleLayout}"/>
+                                        <ComboBox x:Name="SimpleLayout" AutomationProperties.Name="かんたんモード画面の向き" SelectedIndex="0">
+                                            <ComboBoxItem Content="横長（テレビ・PC向け　16:9）"/>
+                                            <ComboBoxItem Content="縦長（スマホ向け　9:16）"/>
+                                            <ComboBoxItem Content="正方形（SNS向け　1:1）"/>
+                                        </ComboBox>
+                                        <TextBlock Text="写真全体が見切れないように自動で収めます。" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- 3. Optional Single BGM -->
+                                <Border Style="{StaticResource InsetCard}" Padding="14,12" Margin="0,0,0,18">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="④ BGM を付ける（任意・1曲）" FontWeight="SemiBold" FontSize="13.5"/>
+                                                <TextBlock x:Name="SimpleMusicInfoText"
+                                                           Text="音楽ファイル（MP3・M4A・WAV 等）を選ぶと、BGM付きのムービーになります。"
+                                                           Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+                                            </StackPanel>
+                                            <WrapPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                <Button x:Name="SimpleMusicButton" Content="音楽ファイルを選ぶ" MinHeight="34" Padding="12,4"
+                                                        Margin="0,0,6,0" Click="SimpleChooseMusic"/>
+                                                <Button x:Name="SimpleClearMusicButton" Content="外す" Style="{StaticResource GhostButton}"
+                                                        MinHeight="34" Margin="0" Visibility="Collapsed" Click="ClearMusic"/>
+                                            </WrapPanel>
+                                        </Grid>
+                                        <CheckBox x:Name="SimpleAutoMatchBgmCheck" Visibility="Collapsed" Margin="0,8,0,0"
+                                                  Content="曲の長さに合わせて写真の枚数を自動で決める"
+                                                  IsChecked="True" Checked="SimpleAutoMatchBgmToggled" Unchecked="SimpleAutoMatchBgmToggled"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Primary CTA -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Content="← 写真を選ぶへ戻る" Style="{StaticResource GhostButton}" MinHeight="44"
+                                            Click="SimpleBackToFolder"/>
+                                    <Button x:Name="SimpleCreateMovieButton" Grid.Column="1" HorizontalAlignment="Right"
+                                            Content="写真を自動で選んで次へ →" Style="{StaticResource Primary}"
+                                            MinHeight="44" Padding="24,9" FontSize="14.5" Click="SimpleSaveAndPlan"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </ScrollViewer>
+
+                    <!-- ========================================================= -->
+                    <!-- SIMPLE MODE STEP 3: PREVIEW, QUICK CHECK & SAVE MP4       -->
+                    <!-- ========================================================= -->
+                    <Grid x:Name="SimpleSavePane" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Top: Export & Preview Hero Card -->
+                        <Border Style="{StaticResource Surface}" Padding="20,16" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock x:Name="SimpleSaveHeading" Text="ムービーの準備ができました！"
+                                                   FontSize="19" FontWeight="Bold"/>
+                                        <TextBlock x:Name="SimpleSaveSummary" Text="まだ写真が選ばれていません。"
+                                                   Style="{StaticResource Body}" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                    <WrapPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <Button x:Name="SimplePreviewButton" Content="▶ プレビューで確認"
+                                                Style="{StaticResource SoftButton}" MinHeight="42" Padding="16,8"
+                                                Click="OpenPreview" ToolTip="書き出す前に仕上がりを再生します"/>
+                                        <Button x:Name="SimpleExportButton" Content="動画を保存する（MP4）"
+                                                Style="{StaticResource Primary}" MinHeight="42" Padding="22,8" FontSize="14.5"
+                                                Margin="0" Click="SimpleStartExport"/>
+                                    </WrapPanel>
+                                </Grid>
+
+                                <!-- Blocking Notice Warning (only when needed) -->
+                                <Border x:Name="SimpleBlockingBanner" Style="{StaticResource WarningCard}"
+                                        Visibility="Collapsed" Margin="0,12,0,0" Padding="12,9">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="SimpleBlockingText" Foreground="{StaticResource WarningInk}"
+                                                   FontSize="13" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                        <Button Grid.Column="1" Content="詳細モードで確認する" Style="{StaticResource SoftButton}"
+                                                MinHeight="30" Padding="11,4" Margin="10,0,0,0" Click="SimpleOpenNoticesInDetailed"/>
+                                    </Grid>
+                                </Border>
+
+                                <!-- FFmpeg Setup Banner (only shown when unconfigured/unavailable) -->
+                                <Border x:Name="SimpleEncoderCard" Style="{StaticResource WarningCard}"
+                                        Visibility="Collapsed" Margin="0,12,0,0" Padding="12,9">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="動画作成ツール（FFmpeg）を確認できません" FontWeight="SemiBold"
+                                                       FontSize="13" Foreground="{StaticResource WarningInk}"/>
+                                            <TextBlock x:Name="SimpleEncoderText" Style="{StaticResource Caption}"
+                                                       Foreground="{StaticResource WarningInk}" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                        <Button x:Name="SimpleEncoderButton" Grid.Column="1" Content="フォルダーを指定"
+                                                Style="{StaticResource Primary}" MinHeight="32" Padding="14,4" Margin="10,0,0,0"
+                                                Click="ConfigureEncoder"/>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Inline Export Progress Card -->
+                                <Border x:Name="SimpleExportProgressCard" Style="{StaticResource InsetCard}"
+                                        Visibility="Collapsed" Margin="0,12,0,0" Padding="14,10">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="SimpleExportProgressTitle" Text="動画（MP4）を作成しています..."
+                                                       FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+                                            <Button x:Name="SimpleExportCancelButton" Grid.Column="1" Content="中止"
+                                                    Style="{StaticResource GhostButton}" MinHeight="28" Padding="10,2" Margin="8,0,0,0"
+                                                    Click="CancelJob"/>
+                                        </Grid>
+                                        <TextBlock x:Name="SimpleExportProgressDetail" Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+                                        <ProgressBar x:Name="SimpleExportProgress" Height="9" Minimum="0" Maximum="100"
+                                                     AutomationProperties.Name="動画書き出しの進み具合"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Inline Export Completed Card -->
+                                <Border x:Name="SimpleExportDoneCard" Style="{StaticResource SuccessCard}"
+                                        Visibility="Collapsed" Margin="0,12,0,0" Padding="14,11">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <TextBlock Text="動画（MP4）が完成しました！" FontWeight="Bold" FontSize="15"
+                                                       Foreground="{StaticResource Moss}"/>
+                                            <TextBlock x:Name="SimpleExportOutputPath" Style="{StaticResource Caption}"
+                                                       TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                        <WrapPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <Button Content="▶ 動画を再生" Style="{StaticResource Primary}" MinHeight="34" Padding="14,4"
+                                                    Click="PlayOutputFile"/>
+                                            <Button Content="📁 フォルダーを開く" Style="{StaticResource SoftButton}" MinHeight="34" Padding="12,4"
+                                                    Margin="0" Click="OpenOutputFolder"/>
+                                        </WrapPanel>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Bottom: Quick Photo Confirmation & Exclude Card -->
+                        <Border Grid.Row="1" Style="{StaticResource Surface}" Padding="16,14">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="動画に入る写真（確認・外したい写真があれば選べます）"
+                                                   Style="{StaticResource SubSection}" Margin="0"/>
+                                        <TextBlock x:Name="SimpleSlotsHint"
+                                                   Text="そのまま保存しても大丈夫です。気に入らない写真を選んで「この写真を外す」と、別の写真が自動で入ります。"
+                                                   Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <WrapPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,0,0">
+                                        <Button x:Name="SimpleReselectButton" Content="自動で選び直す"
+                                                Style="{StaticResource GhostButton}" MinHeight="32" Padding="10,4"
+                                                Click="SimpleReselectClicked"/>
+                                        <Button x:Name="SimplePrevSlotsButton" Content="← 前" Style="{StaticResource GhostButton}"
+                                                MinHeight="32" Padding="8,4" Click="PrevSlots"/>
+                                        <Button x:Name="SimpleNextSlotsButton" Content="次 →" Style="{StaticResource GhostButton}"
+                                                MinHeight="32" Padding="8,4" Margin="0" Click="NextSlots"/>
+                                    </WrapPanel>
+                                </Grid>
+
+                                <ListBox x:Name="SimpleSlotsList" Grid.Row="1" ItemTemplate="{StaticResource PhotoGridTemplate}"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         AutomationProperties.Name="かんたんモードの採用写真"
+                                         SelectionChanged="SimpleSlotSelected"
+                                         MouseDoubleClick="SimpleSlotDoubleClicked">
+                                    <ListBox.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal"/>
+                                        </ItemsPanelTemplate>
+                                    </ListBox.ItemsPanel>
+                                </ListBox>
+
+                                <TextBlock x:Name="SimpleSlotsEmpty" Grid.Row="1"
+                                           Text="まだ写真が選ばれていません。「② 期間と枚数」から写真を自動で選んでください。"
+                                           Style="{StaticResource Body}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           IsHitTestVisible="False"/>
+
+                                <!-- Selected Photo Action Bar & Detailed Mode Link -->
+                                <Grid Grid.Row="2" Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <WrapPanel VerticalAlignment="Center">
+                                        <TextBlock x:Name="SimpleSelectedPhotoText" Text="写真を選ぶと、ここで外したり大きく見たりできます。"
+                                                   Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,10,4"/>
+                                        <Button x:Name="SimpleExcludePhotoButton" Content="この写真を外す"
+                                                Style="{StaticResource DangerSubtleButton}" MinHeight="32" Padding="12,4"
+                                                Click="SimpleExcludeSelectedPhoto"
+                                                ToolTip="選んだ写真を動画から外し、別の写真を自動で入れます"/>
+                                        <Button x:Name="SimpleZoomPhotoButton" Content="大きく見る"
+                                                Style="{StaticResource GhostButton}" MinHeight="32" Padding="10,4"
+                                                Click="SimpleZoomSelectedPhoto"/>
+                                    </WrapPanel>
+                                    <Button x:Name="SimpleSwitchToDetailedButton" Grid.Column="1"
+                                            Content="切替・文字入れなど細かく編集する →"
+                                            Style="{StaticResource GhostButton}" MinHeight="32" Padding="10,4" Margin="8,0,0,4"
+                                            Foreground="{StaticResource Moss}" Click="SwitchToDetailedMode"/>
+                                </Grid>
+                            </Grid>
                         </Border>
                     </Grid>
                 </Grid>

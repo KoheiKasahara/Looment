@@ -29,7 +29,11 @@ public partial class MainWindow
         {
             return;
         }
+        await AnalyzeSourceCoreAsync(source);
+    }
 
+    private async Task AnalyzeSourceCoreAsync(SourceRow source)
+    {
         await RunAsync(async () =>
         {
             LocalSourceAnalysisProposal proposal = await CallAsync<LocalSourceAnalysisProposal>(
@@ -61,7 +65,10 @@ public partial class MainWindow
                 throw new HostFault("protocol_error");
             }
             SetJob(job, "scan");
-            Navigate(Screen.Recovery);
+            if (!_simpleMode)
+            {
+                Navigate(Screen.Recovery);
+            }
         });
     }
 

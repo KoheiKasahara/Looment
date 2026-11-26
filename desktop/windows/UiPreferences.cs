@@ -14,7 +14,8 @@ internal sealed record SavedProjectMusic(
 internal sealed record UiPreferencesData(
     [property: JsonPropertyName("hide_welcome_guide")] bool HideWelcomeGuide = false,
     [property: JsonPropertyName("catalog_grid_view")] bool CatalogGridView = false,
-    [property: JsonPropertyName("project_music")] Dictionary<long, SavedProjectMusic>? ProjectMusic = null);
+    [property: JsonPropertyName("project_music")] Dictionary<long, SavedProjectMusic>? ProjectMusic = null,
+    [property: JsonPropertyName("simple_mode")] bool SimpleMode = false);
 
 internal sealed class UiPreferences
 {

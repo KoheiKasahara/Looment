@@ -68,7 +68,9 @@ public partial class MainWindow : Window
         }
         FitToWorkArea();
         _jobTimer.Tick += OnJobTimer;
-        ApplyCatalogViewMode(_preferences.Load().CatalogGridView, save: false);
+        UiPreferencesData initialPrefs = _preferences.Load();
+        ApplyCatalogViewMode(initialPrefs.CatalogGridView, save: false);
+        ApplySimpleMode(initialPrefs.SimpleMode, save: false);
         UpdateDurationPreview();
         UpdateControls();
     }
@@ -107,7 +109,14 @@ public partial class MainWindow : Window
             return;
         }
         _loaded = true;
-        ShowScreen(Screen.Home);
+        if (_simpleMode)
+        {
+            ShowSimpleScreen(SimpleScreen.Folder);
+        }
+        else
+        {
+            ShowScreen(Screen.Home);
+        }
         if (_showWelcomeOnLaunch && _preferences.ShouldShowWelcomeGuide())
         {
             _ = Dispatcher.BeginInvoke(() => ShowWelcomeGuide(isStartup: true), DispatcherPriority.Loaded);
@@ -124,17 +133,27 @@ public partial class MainWindow : Window
             return;
         }
         UiPreferencesData current = _preferences.Load();
-        var dialog = new WelcomeDialog(this, hideOnStartup: current.HideWelcomeGuide, isStartup: isStartup);
-        dialog.ShowDialog();
+        bool initialSimple = isStartup ? true : _simpleMode;
+        var dialog = new WelcomeDialog(this, hideOnStartup: current.HideWelcomeGuide, isStartup: isStartup, simpleMode: initialSimple);
+        bool? confirmed = dialog.ShowDialog();
         bool hideNextTime = dialog.DontShowAgain;
-        if (hideNextTime != current.HideWelcomeGuide)
+        bool chosenSimple = confirmed == true ? dialog.SimpleMode : _simpleMode;
+        if (hideNextTime != current.HideWelcomeGuide || chosenSimple != current.SimpleMode)
         {
-            _preferences.Save(current with { HideWelcomeGuide = hideNextTime });
+            _preferences.Save(current with { HideWelcomeGuide = hideNextTime, SimpleMode = chosenSimple });
+        }
+        if (confirmed == true && chosenSimple != _simpleMode)
+        {
+            ApplySimpleMode(chosenSimple, save: false);
         }
     }
 
     private async Task ConnectAsync()
     {
+        if (ProjectsList.Items.Count == 0)
+        {
+            ProjectsEmpty.Text = "読み込み中です...";
+        }
         IHostSession host = _host ??= await Task.Run(HostProcess.Launch);
         Hello hello = await host.CallAsync<Hello>("hello", new { });
         if (hello.Mode != _expectedMode)
@@ -148,7 +167,11 @@ public partial class MainWindow : Window
         ConnectionCaption.Text = "準備OK（ローカル動作）";
         ConnectionDot.Fill = new SolidColorBrush(Color.FromRgb(0x49, 0xB6, 0x75));
         await LoadProjectsAsync(null);
-        if (_currentScreen == Screen.Sources)
+        if (_simpleMode)
+        {
+            await RefreshSimpleScreenAsync();
+        }
+        else if (_currentScreen == Screen.Sources)
         {
             await LoadSourcesAsync(null);
         }
@@ -161,6 +184,10 @@ public partial class MainWindow : Window
         _localSources = null;
         ConnectionCaption.Text = "接続が切れました";
         ConnectionDot.Fill = new SolidColorBrush(Color.FromRgb(0xE0, 0x6C, 0x5A));
+        if (ProjectsList.Items.Count == 0)
+        {
+            ProjectsEmpty.Text = "接続できると、保存済みのプロジェクトを表示します。";
+        }
         _jobTimer.Stop();
         ResetImages();
         IHostSession? previous = _host;
@@ -238,7 +265,8 @@ public partial class MainWindow : Window
     }
 
     private static bool IsConnectionFault(string code) =>
-        code is "host_missing" or "host_disconnected" or "host_timeout" or "protocol_error" or "host_job_failed";
+        code is "host_missing" or "host_unavailable" or "host_disconnected" or "host_timeout" or
+            "host_catalog_in_use" or "protocol_error" or "host_job_failed";
 
     private async Task ReloadAfterConflictAsync(long id)
     {
@@ -305,6 +333,11 @@ public partial class MainWindow : Window
             CancelImageRequests();
         }
         _currentScreen = screen;
+        UIElement[] simplePanes = [SimpleFolderPane, SimpleSettingsPane, SimpleSavePane];
+        foreach (UIElement simplePane in simplePanes)
+        {
+            simplePane.Visibility = Visibility.Collapsed;
+        }
         UIElement[] panes = [HomePane, SourcesPane, SettingsPane, ReviewPane, TimelinePane, RecoveryPane];
         for (int index = 0; index < panes.Length; index++)
         {
@@ -340,6 +373,11 @@ public partial class MainWindow : Window
         }
         await RunAsync(async () =>
         {
+            if (_simpleMode)
+            {
+                await RefreshSimpleScreenAsync();
+                return;
+            }
             switch (_currentScreen)
             {
                 case Screen.Home:
@@ -453,6 +491,7 @@ public partial class MainWindow : Window
             UiHints.SetStepBadge(NavRecovery, "");
             UiHints.SetStepAlert(NavRecovery, false);
         }
+        UpdateSimpleStepIndicators();
     }
 
     private void UpdateControls()
@@ -539,6 +578,7 @@ public partial class MainWindow : Window
         OlderJobsButton.IsEnabled = LatestJobsButton.IsEnabled && _olderJobs is not null;
         OlderJobsButton.Visibility = _olderJobs is not null ? Visibility.Visible : Visibility.Collapsed;
 
+        UpdateSimpleControls(active, project);
         UpdateStepIndicators();
     }
 
@@ -555,6 +595,11 @@ public partial class MainWindow : Window
     {
         Page<ProjectInfo> page = await CallAsync<Page<ProjectInfo>>("projects_page", new { after, limit = PageSize });
         List<ProjectInfo> items = Bounded(page, PageSize);
+        if (after is null)
+        {
+            _allProjects = items;
+            SyncSimpleProjectPicker();
+        }
         ProjectsList.ItemsSource = items;
         _projectsNext = page.NextAfter;
         ProjectsList.SelectedIndex = items.Count > 0 ? 0 : -1;
@@ -851,6 +896,7 @@ public partial class MainWindow : Window
             _syncingTiming = false;
         }
         FillVideoEditor(settings);
+        FillSimpleSettings();
         UpdateBgmMatchHint();
         UpdateDurationPreview();
     }
@@ -1028,6 +1074,19 @@ public partial class MainWindow : Window
         ModifierKeys modifiers = Keyboard.Modifiers;
         if (modifiers == ModifierKeys.Alt && key is >= Key.D1 and <= Key.D6)
         {
+            if (_simpleMode)
+            {
+                if (key is >= Key.D1 and <= Key.D3)
+                {
+                    args.Handled = true;
+                    NavigateSimple((SimpleScreen)((int)key - (int)Key.D1));
+                    if (SimpleNavigation.SelectedItem is ListBoxItem simpleItem)
+                    {
+                        simpleItem.Focus();
+                    }
+                }
+                return;
+            }
             args.Handled = true;
             Navigate((Screen)((int)key - (int)Key.D1));
             if (Navigation.SelectedItem is ListBoxItem item)

@@ -48,6 +48,7 @@ public partial class MainWindow
         SourcesList.ItemsSource = rows;
         _sourcesNext = page.NextAfter;
         SourcesList.SelectedItem = rows.FirstOrDefault(row => row.SourceId == previous) ?? rows.FirstOrDefault();
+        SyncSimpleSourcesList();
         await LoadEntriesAsync(null);
     }
 
@@ -105,7 +106,10 @@ public partial class MainWindow
             await RunAsync(async () =>
             {
                 SetJob(await CallAsync<JobInfo>("scan_start", new { source_id = source.SourceId }), "scan");
-                Navigate(Screen.Recovery);
+                if (!_simpleMode)
+                {
+                    Navigate(Screen.Recovery);
+                }
             });
         }
     }
@@ -465,6 +469,7 @@ public partial class MainWindow
         }
         FitBgmCountButton.Visibility = showFit ? Visibility.Visible : Visibility.Collapsed;
         FitBgmCountButton.IsEnabled = showFit;
+        UpdateSimpleMusicControls(project);
     }
 
     private async void ConfigureEncoder(object sender, RoutedEventArgs args)
@@ -536,7 +541,10 @@ public partial class MainWindow
             });
             _chosenExport = (job.JobId, destination);
             SetJob(job, "export");
-            Navigate(Screen.Recovery);
+            if (!_simpleMode)
+            {
+                Navigate(Screen.Recovery);
+            }
         });
     }
 
@@ -839,6 +847,7 @@ public partial class MainWindow
             ShowStatus("写真の解析をやり直すには、「写真フォルダーを開く」からもう一度開始してください。", warning: true);
         }
         UpdateControls();
+        SyncSimpleJobState(job, becameReady);
     }
 
     private async Task RefreshJobCoreAsync()
