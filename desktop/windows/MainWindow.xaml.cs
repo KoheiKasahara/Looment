@@ -33,6 +33,9 @@ public partial class MainWindow : Window
 
     private static int PageSize => Math.Min(40, Protocol.PageItems);
     private IHostSession? _host;
+    private readonly Func<IHostSession> _launchHost;
+    private bool _offerHostRetry;
+    private (IHostSession Session, HostFault Fault)? _pendingPollFault;
     private ProjectView? _view;
     private Screen _currentScreen;
     private bool _loaded;
@@ -51,9 +54,10 @@ public partial class MainWindow : Window
     private readonly Dictionary<long, string> _manualDecisions = [];
 
     internal MainWindow(IHostSession? testHost = null, Func<string?>? chooseExportDestination = null,
-        string expectedMode = "synthetic_only", bool showWelcomeOnLaunch = false, UiPreferences? preferences = null)
+        string expectedMode = "synthetic_only", bool showWelcomeOnLaunch = false, UiPreferences? preferences = null, Func<IHostSession>? launchHost = null)
     {
         _host = testHost;
+        _launchHost = launchHost ?? HostProcess.Launch;
         _expectedMode = expectedMode;
         _showWelcomeOnLaunch = showWelcomeOnLaunch;
         _preferences = preferences ?? UiPreferences.Default();
@@ -124,7 +128,7 @@ public partial class MainWindow : Window
         {
             _ = Dispatcher.BeginInvoke(() => ShowWelcomeGuide(isStartup: true), DispatcherPriority.Loaded);
         }
-        await RunAsync(ConnectAsync);
+        await RunAsync(() => ConnectAsync(recovering: false));
     }
 
     private void OpenGuideClicked(object sender, RoutedEventArgs args) => ShowWelcomeGuide(isStartup: false);
@@ -151,13 +155,23 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task ConnectAsync()
+    private async Task ConnectAsync(bool recovering)
     {
         if (ProjectsList.Items.Count == 0)
         {
             ProjectsEmpty.Text = "読み込み中です...";
         }
-        IHostSession host = _host ??= await Task.Run(HostProcess.Launch);
+        if (_host is null)
+        {
+            IHostSession launched = await Task.Run(_launchHost);
+            if (_closing)
+            {
+                await launched.DisposeAsync();
+                return;
+            }
+            _host = launched;
+        }
+        IHostSession host = _host;
         Hello hello = await host.CallAsync<Hello>("hello", new { });
         if (hello.Mode != _expectedMode)
         {
@@ -170,13 +184,46 @@ public partial class MainWindow : Window
         ConnectionCaption.Text = "準備OK（ローカル動作）";
         ConnectionDot.Fill = new SolidColorBrush(Color.FromRgb(0x49, 0xB6, 0x75));
         await LoadProjectsAsync(null);
-        if (_simpleMode)
+        if (recovering)
+        {
+            await ReloadCurrentProjectAfterRecoveryAsync();
+        }
+        if (_simpleMode && (!recovering || _view is not null))
         {
             await RefreshSimpleScreenAsync();
         }
         else if (_currentScreen == Screen.Sources)
         {
             await LoadSourcesAsync(null);
+        }
+        if (recovering && _job is not null)
+        {
+            await RefreshJobCoreAsync();
+        }
+        if (recovering && _currentScreen == Screen.Recovery)
+        {
+            await LoadJobHistoryAsync(null);
+        }
+    }
+
+    private async Task ReloadCurrentProjectAfterRecoveryAsync()
+    {
+        if (_view?.Project.Project is long projectId)
+        {
+            try
+            {
+                SetProject(await CallAsync<ProjectView>("project_get", new { project_id = projectId }), fillSettings: false);
+            }
+            catch (HostFault fault) when (fault.Code == "project_missing")
+            {
+                // A delete can be committed before its reply is lost.
+                ClearCurrentProject();
+            }
+        }
+        if (_simpleMode && _view is null && _allProjects.FirstOrDefault() is ProjectInfo saved)
+        {
+            SetProject(await CallAsync<ProjectView>("project_get", new { project_id = saved.Project }));
+            SyncSimpleProjectPicker();
         }
     }
 
@@ -203,7 +250,48 @@ public partial class MainWindow : Window
     }
 
     private async void ReconnectClicked(object sender, RoutedEventArgs args) =>
-        await RunAsync(async () => { await DisconnectAsync(); await ConnectAsync(); });
+        await RunAsync(() => RecoverHostAsync(null, manual: true), clearStatus: false);
+
+    private async Task RecoverHostAsync(HostFault? fault, bool manual = false)
+    {
+        if (_closing)
+        {
+            return;
+        }
+        _offerHostRetry = false;
+        _pendingPollFault = null;
+        await DisconnectAsync();
+        if (_closing)
+        {
+            return;
+        }
+
+        if (manual || (fault is not null && IsTransientConnectionFault(fault.Code)))
+        {
+            ShowStatus("アプリの処理を再開しています…");
+            try
+            {
+                // Reconnect and read saved state only. The original request may have committed.
+                await ConnectAsync(recovering: true);
+                if (!_closing)
+                {
+                    ShowStatus("アプリの処理を再開しました。中断した操作は自動でやり直していません。写真の読み込みや書き出しは履歴で確認してください。");
+                }
+                return;
+            }
+            catch (HostFault retryFault)
+            {
+                fault = retryFault;
+                await DisconnectAsync();
+            }
+        }
+
+        if (!_closing && fault is not null)
+        {
+            _offerHostRetry = IsTransientConnectionFault(fault.Code) || fault.Code == "host_catalog_in_use";
+            ShowStatus(Labels.Error(fault.Code), warning: true);
+        }
+    }
 
     private Task<T> CallAsync<T>(string operation, object arguments, CancellationToken cancellation = default)
     {
@@ -246,9 +334,9 @@ public partial class MainWindow : Window
             {
                 await ReloadAfterConflictAsync(_view.Project.Project);
             }
-            if (IsConnectionFault(fault.Code))
+            if (IsSessionFault(fault.Code))
             {
-                await DisconnectAsync();
+                await RecoverHostAsync(fault);
             }
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or FormatException)
@@ -257,8 +345,22 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _busy = false;
-            UpdateControls();
+            try
+            {
+                if (_pendingPollFault is { } pending)
+                {
+                    _pendingPollFault = null;
+                    if (ReferenceEquals(_host, pending.Session) && !_closing)
+                    {
+                        await RecoverHostAsync(pending.Fault);
+                    }
+                }
+            }
+            finally
+            {
+                _busy = false;
+                UpdateControls();
+            }
             if (_refreshAfterAction && !_closing)
             {
                 _refreshAfterAction = false;
@@ -267,9 +369,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private static bool IsConnectionFault(string code) =>
-        code is "host_missing" or "host_unavailable" or "host_disconnected" or "host_timeout" or
-            "host_catalog_in_use" or "protocol_error" or "host_job_failed";
+    private static bool IsTransientConnectionFault(string code) =>
+        code is "host_unavailable" or "host_disconnected" or "host_reconnect" or "host_timeout" or
+            "protocol_error" or "host_job_failed";
+
+    private static bool IsSessionFault(string code) =>
+        IsTransientConnectionFault(code) ||
+        code is "host_missing" or "host_catalog_in_use" or "host_restart_required" or "unsupported_scope";
 
     private async Task ReloadAfterConflictAsync(long id)
     {
@@ -295,7 +401,7 @@ public partial class MainWindow : Window
         {
             return false;
         }
-        ShowStatus("予期しない問題が発生しました。画面を更新するか、左下の「接続をやり直す」を押してください。", warning: true);
+        ShowStatus("予期しない問題が発生しました。画面を更新するか、Loomentを開き直してください。", warning: true);
         UpdateControls();
         return true;
     }
@@ -505,10 +611,9 @@ public partial class MainWindow : Window
 
         DemoButton.IsEnabled = active;
         RefreshHomeButton.IsEnabled = RefreshSourcesButton.IsEnabled = active;
-        Reconnect.IsEnabled = !_busy;
-        Reconnect.Background = !_ready && _loaded
-            ? new SolidColorBrush(Color.FromRgb(0xB9, 0x7B, 0x18))
-            : new SolidColorBrush(Color.FromRgb(0x2A, 0x3B, 0x31));
+        Reconnect.IsEnabled = _offerHostRetry && !_busy && !_closing;
+        Reconnect.Visibility = _offerHostRetry ? Visibility.Visible : Visibility.Collapsed;
+        DismissStatusButton.Visibility = _offerHostRetry ? Visibility.Collapsed : Visibility.Visible;
 
         bool hasSelectedProject = active && ProjectsList.SelectedItem is ProjectInfo;
         OpenProjectButton.IsEnabled = hasSelectedProject;
@@ -717,15 +822,7 @@ public partial class MainWindow : Window
             _preferences.RemoveProjectMusic(selected.Project);
             if (_view?.Project.Project == selected.Project)
             {
-                _view = null;
-                _slots = [];
-                TimelineList.ItemsSource = null;
-                BurstSlotPicker.ItemsSource = null;
-                NoticesList.ItemsSource = null;
-                ResetMusicState();
-                ResetImages();
-                UpdateContext();
-                RenderPlanSummary();
+                ClearCurrentProject();
             }
             await LoadProjectsAsync(null);
             ShowStatus($"プロジェクト「{selected.Name}」を削除しました。");
@@ -826,6 +923,20 @@ public partial class MainWindow : Window
                 Navigate(target);
             });
         }
+    }
+
+    private void ClearCurrentProject()
+    {
+        _view = null;
+        _slots = [];
+        TimelineList.ItemsSource = null;
+        SimpleSlotsList.ItemsSource = null;
+        BurstSlotPicker.ItemsSource = null;
+        NoticesList.ItemsSource = null;
+        ResetMusicState();
+        ResetImages();
+        UpdateContext();
+        RenderPlanSummary();
     }
 
     private void SetProject(ProjectView view, bool fillSettings = true)

@@ -855,8 +855,9 @@ public partial class MainWindow
     {
         if (_job is JobInfo previous)
         {
+            IHostSession? session = _host;
             JobInfo current = await CallAsync<JobInfo>("job_get", new { previous.Kind, previous.JobId });
-            if (_job?.JobId != previous.JobId || _job.Kind != previous.Kind)
+            if (!ReferenceEquals(_host, session) || _job?.JobId != previous.JobId || _job.Kind != previous.Kind)
             {
                 // Another action chose a different job while this status was in flight.
                 return;
@@ -946,17 +947,26 @@ public partial class MainWindow
         {
             return;
         }
+        IHostSession? session = _host;
         _polling = true;
         try
         {
             await RefreshJobCoreAsync();
         }
-        catch (HostFault fault) when (_ready && !_closing)
+        catch (HostFault fault) when (session is not null && ReferenceEquals(session, _host) && _ready && !_closing)
         {
-            ShowStatus(Labels.Error(fault.Code), warning: true);
-            if (IsConnectionFault(fault.Code))
+            if (!IsSessionFault(fault.Code))
             {
-                await DisconnectAsync();
+                ShowStatus(Labels.Error(fault.Code), warning: true);
+            }
+            else if (_busy)
+            {
+                // Let the action finish before replacing the session; ignore faults from disposed sessions.
+                _pendingPollFault = (session, fault);
+            }
+            else
+            {
+                await RunAsync(() => RecoverHostAsync(fault), clearStatus: false);
             }
         }
         catch (HostFault)

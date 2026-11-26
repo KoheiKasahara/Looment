@@ -224,7 +224,7 @@ internal static partial class Program
         Check(sources.SelectedItem is SourceRow { Available: false, Observed: 72 } offline &&
             offline.SourceId == enrolled.SourceId, "history kept metadata when moved source became unavailable");
 
-        Click(window, "Reconnect");
+        Check(!Element<Button>(window, "Reconnect").IsVisible, "host retry is hidden while connected");
         await UntilAsync(() => rebind.IsEnabled && sources.SelectedItem is SourceRow { MetadataOnly: true, Available: false } row &&
             row.SourceId == enrolled.SourceId);
         CheckReachable(window, "ReconnectLocalSourceButton");

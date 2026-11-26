@@ -281,9 +281,6 @@
                             <Button x:Name="GuideButton" Content="使い方ガイド" Style="{StaticResource RailButton}"
                                     Click="OpenGuideClicked" Margin="0,0,6,4"
                                     ToolTip="このアプリでできることや使い方の流れを確認できます"/>
-                            <Button x:Name="Reconnect" Content="接続をやり直す" Style="{StaticResource RailButton}"
-                                    Click="ReconnectClicked" Margin="0,0,0,4"
-                                    ToolTip="動きが止まったときや接続が切れたときに押し直してください"/>
                         </WrapPanel>
                     </StackPanel>
                 </Border>
@@ -332,8 +329,13 @@
                             <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{StaticResource Moss}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                             <TextBlock x:Name="StatusText" Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center"
                                        FontSize="13.5" FontWeight="Medium" AutomationProperties.LiveSetting="Polite"/>
-                            <Button Grid.Column="2" Content="✕" Style="{StaticResource GhostButton}" Click="DismissStatus"
-                                    Padding="6,2" MinHeight="24" Margin="8,0,0,0" ToolTip="メッセージを閉じる" AutomationProperties.Name="メッセージを閉じる"/>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal">
+                                <Button x:Name="Reconnect" Content="再試行" Style="{StaticResource GhostButton}"
+                                        Click="ReconnectClicked" Margin="8,0,0,0" Visibility="Collapsed"
+                                        Padding="8,2" MinHeight="24" ToolTip="アプリの処理を再開します"/>
+                                <Button x:Name="DismissStatusButton" Content="✕" Style="{StaticResource GhostButton}" Click="DismissStatus"
+                                        Padding="6,2" MinHeight="24" Margin="8,0,0,0" ToolTip="メッセージを閉じる" AutomationProperties.Name="メッセージを閉じる"/>
+                            </StackPanel>
                         </Grid>
                     </Border>
                     <Border x:Name="NoProjectBanner" Style="{StaticResource WarningCard}" Visibility="Collapsed" Margin="0,0,0,10" Padding="14,9">
