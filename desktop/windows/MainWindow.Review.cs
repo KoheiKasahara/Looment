@@ -113,7 +113,9 @@ public partial class MainWindow
         }
         else if (_encoder is not null && _encoder.State != "verified")
         {
-            ExportExplanation.Text = "あと一歩！下の「動画作成ツール（FFmpeg）」のフォルダーを一度だけ指定すると、動画を保存できます。";
+            ExportExplanation.Text = _personalLocal
+                ? "同梱の動画作成ツールを確認できません。パッケージ一式を入れ直してください。"
+                : "テスト用の動画作成ツールを指定してください。";
             ExportReadinessCard.Background = (Brush)FindResource("Warning");
             ExportReadinessCard.BorderBrush = (Brush)FindResource("WarningBorder");
         }

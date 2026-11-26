@@ -16,13 +16,13 @@
 - **OS**：Windows 10 / 11（x64、ローカル NTFS ドライブ）
 - **実行時ランタイム**：Windows x64 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)（10.0.15 以降）
 - **HEIC / 動画読み込み（任意）**：Microsoft Store の「HEIF 画像拡張機能」「HEVC ビデオ拡張機能」
-- **MP4 書き出し（任意）**：検証済み FFmpeg 一式（[エンコーダーの準備](docs/encoder.md)）
+- **MP4 書き出し**：検証済み FFmpeg をアプリに同梱。利用者によるフォルダー指定は不要。
 - **ビルド時ツールチェーン**：PowerShell 7.2 以降、Git、.NET 10 SDK、Rust 1.100.0（`x86_64-pc-windows-gnu`）および MinGW-w64 ツールチェーン（`gcc.exe` / `ar.exe` / `dlltool.exe`）
 
 ## クイックスタート（ビルドと起動）
 
 ```powershell
-pwsh -NoProfile -File tools/dev/Build.ps1
+pwsh -NoProfile -File tools/dev/Build.ps1 -EncoderDirectory 'C:\path\to\verified-ffmpeg'
 pwsh -NoProfile -File tools/dev/Launch.ps1
 ```
 
@@ -37,7 +37,7 @@ pwsh -NoProfile -File tools/dev/Launch.ps1
 2. **写真一覧の読み込み**：**写真一覧を読み取る** を実行し、続いて **写真を読み込む** で解析を開始します（最大 8 フォルダーまで追加可能）。
 3. **期間と枚数**：対象期間・1 枚の表示秒数・枚数（または BGM の長さに合わせた自動計算）・動画の形（横長・縦長・正方形）を指定して候補を自動選別します。
 4. **写真を選ぶ・動画を作る**：候補の入れ替えや順番変更、キャプション・撮影日表示、前後のタイトルスライド、切替アニメーション、写真の収め方、ゆっくりズームを設定し、**▶ プレビューで確認** で仕上がりを確かめます。
-5. **MP4 書き出し**：**動画作成ツール（FFmpeg）** で検証済み FFmpeg 一式のフォルダーを指定し、**動画を保存する（MP4 書き出し）** から保存先を選んで書き出します。
+5. **MP4 書き出し**：**動画を保存する（MP4 書き出し）** から保存先を選んで書き出します。
    - BGM 付き書き出し・ゆっくりズーム・パン・動画素材の書き出しには拡張版 FFmpeg 一式を使用します（[エンコーダーの準備](docs/encoder.md)）。
 
 ## リポジトリ構成

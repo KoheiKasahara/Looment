@@ -119,8 +119,8 @@ public partial class MainWindow
             "verified" => _encoder.Extended
                 ? "準備OK（拡張版：BGM・ゆっくりズーム・動画素材に対応）"
                 : _encoder.Soundtrack ? "準備OK（BGM対応）" : "準備OK（無音MP4対応）",
-            "unconfigured" => "未設定（初回のみ FFmpeg フォルダーを指定してください）",
-            "unavailable" => "見つかりません（FFmpeg フォルダーを再指定してください）",
+            "unconfigured" => _personalLocal ? "同梱の動画作成ツールを確認できません" : "未設定（テスト用 FFmpeg フォルダーを指定してください）",
+            "unavailable" => _personalLocal ? "同梱の動画作成ツールを確認できません。パッケージ一式を入れ直してください。" : "テスト用 FFmpeg フォルダーを再指定してください",
             _ => throw new HostFault("protocol_error")
         };
         if (_encoder.Code is not null)
@@ -444,11 +444,11 @@ public partial class MainWindow
         }
         else if (_music is not null)
         {
-            MusicExplanation.Text = "枚数計算に使用中です。音声も動画に入れるには BGM 対応の FFmpeg を指定してください（今のまま書き出すと無音になります）。";
+            MusicExplanation.Text = "枚数計算に使用中です。このパッケージでの書き出しは無音になります。";
         }
         else
         {
-            MusicExplanation.Text = "BGM の長さに合わせて枚数を決められます。音声付きで書き出すには BGM 対応の FFmpeg を指定してください。";
+            MusicExplanation.Text = "BGM の長さに合わせて枚数を決められます。このパッケージでの書き出しは無音です。";
         }
 
         bool showFit = false;
@@ -469,6 +469,7 @@ public partial class MainWindow
 
     private async void ConfigureEncoder(object sender, RoutedEventArgs args)
     {
+        if (_personalLocal) return;
         OpenFolderDialog dialog = new()
         {
             Title = "動画作成ツール（FFmpeg / ffprobe）があるフォルダーを選択",

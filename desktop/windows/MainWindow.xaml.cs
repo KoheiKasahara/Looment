@@ -60,6 +60,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         if (_personalLocal)
         {
+            EncoderButton.Visibility = Visibility.Collapsed;
             ModeCaption.Text = "個人用プレビュー";
             PrivacyPreviewNotice.Visibility = Visibility.Visible;
             DemoButton.Content = "＋ 新しいムービーを作る";
