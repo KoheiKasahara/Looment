@@ -5,12 +5,20 @@ using Looment.NativePreview;
 
 namespace Looment.Desktop;
 
+internal sealed record SavedProjectMusic(
+    [property: JsonPropertyName("tracks")] List<string>? Tracks = null,
+    [property: JsonPropertyName("start_ms")] uint StartMs = 0,
+    [property: JsonPropertyName("volume_percent")] ushort VolumePercent = 100,
+    [property: JsonPropertyName("loop_music")] bool LoopMusic = false);
+
 internal sealed record UiPreferencesData(
-    [property: JsonPropertyName("hide_welcome_guide")] bool HideWelcomeGuide = false);
+    [property: JsonPropertyName("hide_welcome_guide")] bool HideWelcomeGuide = false,
+    [property: JsonPropertyName("catalog_grid_view")] bool CatalogGridView = false,
+    [property: JsonPropertyName("project_music")] Dictionary<long, SavedProjectMusic>? ProjectMusic = null);
 
 internal sealed class UiPreferences
 {
-    private const long MaxFileBytes = 4096;
+    private const long MaxFileBytes = 65536;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -29,6 +37,43 @@ internal sealed class UiPreferences
     internal static UiPreferences ForPath(string? path) => new(path);
 
     internal bool ShouldShowWelcomeGuide() => !Load().HideWelcomeGuide;
+
+    internal SavedProjectMusic? GetProjectMusic(long projectId)
+    {
+        UiPreferencesData data = Load();
+        return data.ProjectMusic is not null && data.ProjectMusic.TryGetValue(projectId, out SavedProjectMusic? music)
+            ? music : null;
+    }
+
+    internal void SaveProjectMusic(long projectId, SavedProjectMusic? music)
+    {
+        UiPreferencesData current = Load();
+        var map = current.ProjectMusic is null
+            ? new Dictionary<long, SavedProjectMusic>()
+            : new Dictionary<long, SavedProjectMusic>(current.ProjectMusic);
+        if (music is null || music.Tracks is null || music.Tracks.Count == 0)
+        {
+            if (!map.Remove(projectId))
+            {
+                return;
+            }
+        }
+        else
+        {
+            map[projectId] = music;
+        }
+        Save(current with { ProjectMusic = map.Count == 0 ? null : map });
+    }
+
+    internal void CopyProjectMusic(long fromProjectId, long toProjectId)
+    {
+        if (GetProjectMusic(fromProjectId) is { } music)
+        {
+            SaveProjectMusic(toProjectId, music with { Tracks = music.Tracks is null ? null : [.. music.Tracks] });
+        }
+    }
+
+    internal void RemoveProjectMusic(long projectId) => SaveProjectMusic(projectId, null);
 
     internal UiPreferencesData Load()
     {

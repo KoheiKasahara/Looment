@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -26,6 +27,7 @@ public partial class MainWindow
     // Tracks played after `_music`, in order (up to four).
     private readonly List<(string Path, MusicInfo Info)> _extraMusic = [];
     private MusicInfo? _firstMusicInfo;
+    private bool _restoringMusic;
     private const int MaxMusicTracks = 5;
     internal string? EncoderDialogDirectory { private get; init; }
     internal string? ExportDialogDirectory { private get; init; }
@@ -178,6 +180,7 @@ public partial class MainWindow
                 MusicInfo info = await CallAsync<MusicInfo>("music_inspect", new { music_path = dialog.FileName });
                 _extraMusic.Add((dialog.FileName, info));
                 RecomputeMusicInfo();
+                PersistCurrentProjectMusic();
                 ShowStatus($"「{Path.GetFileName(dialog.FileName)}」を {_extraMusic.Count + 1} 曲目に追加しました。BGM は合計 {DurationFormatting.Span(_musicInfo?.DurationMs ?? 0)} です。");
             }
         });
@@ -191,21 +194,24 @@ public partial class MainWindow
         }
         _extraMusic.RemoveAt(_extraMusic.Count - 1);
         RecomputeMusicInfo();
+        PersistCurrentProjectMusic();
     }
 
     private void MusicOptionsChanged(object sender, TextChangedEventArgs args)
     {
-        if (_loaded)
+        if (_loaded && !_restoringMusic)
         {
             RecomputeMusicInfo();
+            PersistCurrentProjectMusic();
         }
     }
 
     private void MusicOptionsToggled(object sender, RoutedEventArgs args)
     {
-        if (_loaded)
+        if (_loaded && !_restoringMusic)
         {
             RecomputeMusicInfo();
+            PersistCurrentProjectMusic();
         }
     }
 
@@ -214,6 +220,10 @@ public partial class MainWindow
         if (MusicVolumeLabel is not null)
         {
             MusicVolumeLabel.Content = $"音量：{(int)Math.Round(args.NewValue)}%";
+        }
+        if (_loaded && !_restoringMusic)
+        {
+            PersistCurrentProjectMusic();
         }
     }
 
@@ -270,15 +280,125 @@ public partial class MainWindow
         return start == 0 && volume == 100 && !loop ? null : new MusicOptions(start.Value, volume, loop);
     }
 
-    private void ClearMusic(object sender, RoutedEventArgs args)
+    private void ResetMusicState()
     {
-        _music = null;
-        _firstMusicInfo = null;
-        _extraMusic.Clear();
-        _musicInfo = null;
+        _restoringMusic = true;
+        try
+        {
+            _music = null;
+            _firstMusicInfo = null;
+            _extraMusic.Clear();
+            _musicInfo = null;
+            if (MusicStartBox is not null)
+            {
+                MusicStartBox.Text = "0";
+            }
+            if (MusicVolumeSlider is not null)
+            {
+                MusicVolumeSlider.Value = 100;
+            }
+            if (MusicLoopCheck is not null)
+            {
+                MusicLoopCheck.IsChecked = false;
+            }
+        }
+        finally
+        {
+            _restoringMusic = false;
+        }
         UpdateBgmMatchHint();
         UpdateDurationPreview();
         UpdateControls();
+    }
+
+    private void PersistCurrentProjectMusic()
+    {
+        if (_restoringMusic || _view is null)
+        {
+            return;
+        }
+        long projectId = _view.Project.Project;
+        if (_music is null)
+        {
+            _preferences.SaveProjectMusic(projectId, null);
+            return;
+        }
+        var tracks = new List<string> { _music };
+        tracks.AddRange(_extraMusic.Select(track => track.Path));
+        uint startMs = ReadMusicStartMs() ?? 0;
+        ushort volume = (ushort)Math.Clamp((int)Math.Round(MusicVolumeSlider?.Value ?? 100), 10, 200);
+        bool loop = MusicLoopCheck?.IsChecked == true;
+        _preferences.SaveProjectMusic(projectId, new SavedProjectMusic(tracks, startMs, volume, loop));
+    }
+
+    private async Task RestoreProjectMusicAsync(long projectId)
+    {
+        if (!_ready || _closing)
+        {
+            return;
+        }
+        SavedProjectMusic? saved = _preferences.GetProjectMusic(projectId);
+        if (saved?.Tracks is not { Count: > 0 } tracks)
+        {
+            return;
+        }
+        var inspected = new List<(string Path, MusicInfo Info)>();
+        foreach (string path in tracks.Take(MaxMusicTracks))
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                continue;
+            }
+            try
+            {
+                MusicInfo info = await CallAsync<MusicInfo>("music_inspect", new { music_path = path });
+                inspected.Add((path, info));
+            }
+            catch (HostFault)
+            {
+                // Skip unavailable or unsupported tracks silently during restore.
+            }
+        }
+        if (_closing || _view?.Project.Project != projectId || inspected.Count == 0)
+        {
+            return;
+        }
+        _restoringMusic = true;
+        try
+        {
+            _music = inspected[0].Path;
+            _firstMusicInfo = inspected[0].Info;
+            _extraMusic.Clear();
+            for (int i = 1; i < inspected.Count; i++)
+            {
+                _extraMusic.Add(inspected[i]);
+            }
+            if (MusicStartBox is not null)
+            {
+                MusicStartBox.Text = saved.StartMs % 1000 == 0
+                    ? (saved.StartMs / 1000).ToString(CultureInfo.InvariantCulture)
+                    : (saved.StartMs / 1000.0).ToString("0.0", CultureInfo.InvariantCulture);
+            }
+            if (MusicVolumeSlider is not null)
+            {
+                MusicVolumeSlider.Value = Math.Clamp((int)saved.VolumePercent, 10, 200);
+            }
+            if (MusicLoopCheck is not null)
+            {
+                MusicLoopCheck.IsChecked = saved.LoopMusic;
+            }
+        }
+        finally
+        {
+            _restoringMusic = false;
+        }
+        RecomputeMusicInfo();
+    }
+
+    private void ClearMusic(object sender, RoutedEventArgs args)
+    {
+        ResetMusicState();
+        PersistCurrentProjectMusic();
     }
 
     private void UpdateMusicControls(bool project)
@@ -379,6 +499,10 @@ public partial class MainWindow
 
     private async void StartExport(object sender, RoutedEventArgs args)
     {
+        if (!await ConfirmApplyUnsavedVideoEditsAsync("動画を書き出し"))
+        {
+            return;
+        }
         if (_view?.Plan is not { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } plan ||
             _view.Project.Settings.TotalDurationMs(plan.SlotCount) > BgmPlanner.MaxExportDurationMs ||
             !_canExport || _encoder?.State != "verified")
@@ -416,6 +540,17 @@ public partial class MainWindow
         });
     }
 
+    private static string DefaultExportFileName(string? projectName)
+    {
+        if (string.IsNullOrWhiteSpace(projectName))
+        {
+            return "Looment.mp4";
+        }
+        char[] invalid = Path.GetInvalidFileNameChars();
+        string cleaned = new string(projectName.Trim().Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray()).Trim(' ', '.');
+        return string.IsNullOrEmpty(cleaned) ? "Looment.mp4" : $"{cleaned}.mp4";
+    }
+
     private string? ChooseExportDestination()
     {
         SaveFileDialog dialog = new()
@@ -425,7 +560,7 @@ public partial class MainWindow
             AddExtension = true,
             DefaultExt = ".mp4",
             Filter = "MP4 動画 (*.mp4)|*.mp4",
-            FileName = "Looment.mp4",
+            FileName = DefaultExportFileName(_view?.Project.Settings.Name),
             OverwritePrompt = false,
             CheckPathExists = true,
             ValidateNames = true,
@@ -583,6 +718,47 @@ public partial class MainWindow
         return unknown;
     }
 
+    private void PlayOutputFile(object sender, RoutedEventArgs args)
+    {
+        string path = JobOutputLocation.Text.Trim();
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            ShowStatus("動画ファイルが見つかりませんでした。移動または削除された可能性があります。", warning: true);
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            ShowStatus("動画プレーヤーを起動できませんでした。保存先フォルダーから直接開いてください。", warning: true);
+        }
+    }
+
+    private void OpenOutputFolder(object sender, RoutedEventArgs args)
+    {
+        string path = JobOutputLocation.Text.Trim();
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            ShowStatus("保存先ファイルが見つかりませんでした。", warning: true);
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{path}\"",
+                UseShellExecute = true
+            });
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            ShowStatus("フォルダーを開けませんでした。パスをコピーしてエクスプローラーで開いてください。", warning: true);
+        }
+    }
+
     private void CopyOutputPath(object sender, RoutedEventArgs args)
     {
         if (!string.IsNullOrWhiteSpace(JobOutputLocation.Text))
@@ -695,6 +871,9 @@ public partial class MainWindow
             JobHistoryList.ItemsSource = page.Items;
             _olderJobs = page.NextBefore;
             JobHistoryEmpty.Visibility = page.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            JobHistoryPageText.Text = page.Items.Count == 0
+                ? ""
+                : _olderJobs is not null ? $"{page.Items.Count} 件表示中（さらに前あり）" : $"{page.Items.Count} 件";
             JobInfo? selected = page.Items.FirstOrDefault(job => job.JobId == _job?.JobId)
                 ?? page.Items.FirstOrDefault();
             JobHistoryList.SelectedItem = selected;

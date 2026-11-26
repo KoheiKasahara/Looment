@@ -39,12 +39,16 @@ internal sealed class PreviewWindow : Window
     private readonly Layer _to;
     private readonly Rectangle _black = new() { Fill = Brushes.Black, Opacity = 0, IsHitTestVisible = false };
     private readonly Button _play;
+    private readonly Button _mute;
+    private readonly ComboBox _speed;
     private readonly Slider _seek;
     private readonly TextBlock _time;
     private readonly TextBlock _where;
     private readonly MediaPlayer _player = new();
     private int _playerTrack = -1;
     private double _offsetMs;
+    private double _playbackRate = 1.0;
+    private bool _muted;
     private bool _seeking;
     private bool _rendering;
 
@@ -109,8 +113,12 @@ internal sealed class PreviewWindow : Window
 
         _play = new Button { Content = "▶ 再生", MinWidth = 96, MinHeight = 34, Margin = new Thickness(0, 0, 6, 0) };
         _play.Click += (_, _) => TogglePlay();
-        var restart = new Button { Content = "⏮ 最初から", MinHeight = 34, Margin = new Thickness(0, 0, 10, 0) };
+        var restart = new Button { Content = "⏮", MinWidth = 36, MinHeight = 34, Margin = new Thickness(0, 0, 4, 0), ToolTip = "最初から再生" };
         restart.Click += (_, _) => Seek(0, keepPlaying: _clock.IsRunning);
+        var prevItem = new Button { Content = "◀", MinWidth = 36, MinHeight = 34, Margin = new Thickness(0, 0, 4, 0), ToolTip = "前の写真（←キー）" };
+        prevItem.Click += (_, _) => StepItem(-1);
+        var nextItem = new Button { Content = "▶|", MinWidth = 36, MinHeight = 34, Margin = new Thickness(0, 0, 8, 0), ToolTip = "次の写真（→キー）" };
+        nextItem.Click += (_, _) => StepItem(1);
         _seek = new Slider
         {
             Minimum = 0,
@@ -132,17 +140,45 @@ internal sealed class PreviewWindow : Window
                 Seek(_seek.Value, keepPlaying: _clock.IsRunning);
             }
         };
-        _time = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0), MinWidth = 96 };
-        var close = new Button { Content = "閉じる", MinHeight = 34, Margin = new Thickness(10, 0, 0, 0) };
+        _time = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), MinWidth = 88 };
+        _speed = new ComboBox
+        {
+            MinWidth = 68,
+            MinHeight = 32,
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "再生速度（プレビュー用）",
+            ItemsSource = new[] { "0.5x", "1x", "1.5x", "2x" },
+            SelectedIndex = 1
+        };
+        _speed.SelectionChanged += (_, _) => ChangePlaybackRate();
+        _mute = new Button
+        {
+            Content = "🔊",
+            MinWidth = 38,
+            MinHeight = 34,
+            Margin = new Thickness(6, 0, 0, 0),
+            ToolTip = "BGM ミュート切替（Mキー）",
+            Visibility = tracks.Count > 0 ? Visibility.Visible : Visibility.Collapsed
+        };
+        _mute.Click += (_, _) => ToggleMute();
+        var close = new Button { Content = "閉じる", MinHeight = 34, Margin = new Thickness(8, 0, 0, 0) };
         close.Click += (_, _) => Close();
 
         var controls = new Grid { Margin = new Thickness(16, 0, 16, 6) };
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        foreach ((UIElement element, int column) in new (UIElement, int)[] { (_play, 0), (restart, 1), (_seek, 2), (_time, 3), (close, 4) })
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        foreach ((UIElement element, int column) in new (UIElement, int)[]
+        {
+            (_play, 0), (restart, 1), (prevItem, 2), (nextItem, 3), (_seek, 4), (_time, 5), (_speed, 6), (_mute, 7), (close, 8)
+        })
         {
             Grid.SetColumn(element, column);
             controls.Children.Add(element);
@@ -176,21 +212,70 @@ internal sealed class PreviewWindow : Window
             _closing.Cancel();
             _player.Close();
         };
-        KeyDown += (_, args) =>
+        PreviewKeyDown += (_, args) =>
         {
             if (args.Key == System.Windows.Input.Key.Space)
             {
                 TogglePlay();
                 args.Handled = true;
             }
+            else if (args.Key == System.Windows.Input.Key.Left)
+            {
+                StepItem(-1);
+                args.Handled = true;
+            }
+            else if (args.Key == System.Windows.Input.Key.Right)
+            {
+                StepItem(1);
+                args.Handled = true;
+            }
+            else if (args.Key == System.Windows.Input.Key.M && _tracks.Count > 0)
+            {
+                ToggleMute();
+                args.Handled = true;
+            }
             else if (args.Key == System.Windows.Input.Key.Escape)
             {
                 Close();
+                args.Handled = true;
             }
         };
     }
 
-    private double NowMs => _offsetMs + _clock.Elapsed.TotalMilliseconds;
+    private double NowMs => _offsetMs + _clock.Elapsed.TotalMilliseconds * _playbackRate;
+
+    private void StepItem(int delta)
+    {
+        double now = Math.Clamp(NowMs, 0, Math.Max(0, _timeline.TotalMs - 0.001));
+        int current = _timeline.IndexAt(now);
+        int target = Math.Clamp(current + delta, 0, Math.Max(0, _items.Count - 1));
+        Seek(_timeline.StartOf(target), keepPlaying: _clock.IsRunning);
+    }
+
+    private void ToggleMute()
+    {
+        _muted = !_muted;
+        _mute.Content = _muted ? "🔇" : "🔊";
+        _player.IsMuted = _muted;
+    }
+
+    private void ChangePlaybackRate()
+    {
+        double rate = _speed.SelectedIndex switch
+        {
+            0 => 0.5,
+            2 => 1.5,
+            3 => 2.0,
+            _ => 1.0
+        };
+        if (_clock.IsRunning)
+        {
+            _offsetMs = NowMs;
+            _clock.Restart();
+        }
+        _playbackRate = rate;
+        _player.SpeedRatio = rate;
+    }
 
     private void TogglePlay()
     {
@@ -309,9 +394,13 @@ internal sealed class PreviewWindow : Window
         int current = state.To is int to && state.Mix >= 0.5 ? to : state.From ?? state.To ?? 0;
         PreviewItem item = _items[Math.Clamp(current, 0, _items.Count - 1)];
         int photos = _items.Count(entry => entry.Slide is null);
-        _where.Text = item.Slide is not null
+        string shortcut = _tracks.Count > 0
+            ? "　｜　Space: 再生/停止 ・ ←/→: コマ送り ・ M: ミュート ・ Esc: 閉じる"
+            : "　｜　Space: 再生/停止 ・ ←/→: コマ送り ・ Esc: 閉じる";
+        _where.Text = (item.Slide is not null
             ? $"いま：{(current == 0 ? "オープニング" : "エンディング")}の文字スライド"
-            : $"いま：{item.Position + 1} 枚目 / 全 {photos} 枚" + (item.Kind == "video" ? "（動画素材：書き出すと実際の動画が流れます）" : "");
+            : $"いま：{item.Position + 1} 枚目 / 全 {photos} 枚" + (item.Kind == "video" ? "（動画素材：書き出すと実際の動画が流れます）" : ""))
+            + shortcut;
     }
 
     private void Show(Layer layer, int? index, double progress, double opacity, double shiftX)
@@ -431,6 +520,8 @@ internal sealed class PreviewWindow : Window
             _playerTrack = track;
         }
         _player.Position = position;
+        _player.IsMuted = _muted;
+        _player.SpeedRatio = _playbackRate;
         _player.Volume = MusicBaseVolume * Math.Min(_music.VolumePercent, (ushort)125) / 100.0;
         _player.Play();
     }
@@ -624,6 +715,19 @@ internal sealed class PreviewTimeline
     private readonly double _fadeOut;
 
     internal double TotalMs { get; }
+
+    internal int IndexAt(double ms)
+    {
+        if (_starts.Count == 0)
+        {
+            return 0;
+        }
+        ms = Math.Clamp(ms, 0, Math.Max(0, TotalMs - 0.001));
+        return Math.Max(0, _starts.FindLastIndex(start => start <= ms));
+    }
+
+    internal double StartOf(int index) =>
+        _starts.Count == 0 ? 0 : _starts[Math.Clamp(index, 0, _starts.Count - 1)];
 
     internal PreviewTimeline(List<uint> durations, string transition, uint transitionMs, bool hasOpening, bool hasEnding)
     {

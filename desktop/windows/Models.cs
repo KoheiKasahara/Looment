@@ -228,6 +228,7 @@ internal sealed record LocalSourcesState(string State, string? SourceId, List<st
 internal sealed record LocalSourceProposal(string ConfirmationId, string DisplayName, string Intent);
 internal sealed record LocalSourceResult(string SourceId);
 internal sealed record LocalSourceRemoved(bool Removed);
+internal sealed record ProjectDeleted(bool Deleted);
 internal sealed record LocalSourceAnalysisProposal(string ConfirmationId, string SourceId, uint EligibleCount);
 
 internal sealed record CaptureMetadata(

@@ -187,6 +187,107 @@ public partial class MainWindow
             EndingTitleBox.Text, EndingSubtitleBox.Text, ThemeCodeFromIndex(EndingThemeCombo.SelectedIndex));
 
         UpdateEditorDurationSummary();
+        UpdateVideoEditorDirtyUi();
+    }
+
+    internal bool HasUnsavedVideoEdits()
+    {
+        if (_view?.Project.Settings is not { } s || TransitionCombo is null)
+        {
+            return false;
+        }
+        if (EditorPhotoDurationBox.Text.Trim() != FormatSecondsInput(s.PhotoDurationMs))
+        {
+            return true;
+        }
+        if (TransitionCodeFromIndex(TransitionCombo.SelectedIndex) != s.Transition)
+        {
+            return true;
+        }
+        if (TransitionCombo.SelectedIndex > 0 &&
+            TransitionDurationBox.Text.Trim() != FormatSecondsInput(s.TransitionDurationMs))
+        {
+            return true;
+        }
+        if ((ShowCaptureDateCheck.IsChecked == true) != s.ShowCaptureDate)
+        {
+            return true;
+        }
+        if (PhotoFitCodeFromIndex(PhotoFitCombo.SelectedIndex) != s.PhotoFit)
+        {
+            return true;
+        }
+        if ((KenBurnsCheck.IsChecked == true ? "KenBurns" : "None") != s.Motion)
+        {
+            return true;
+        }
+        bool openOn = OpeningSlideCheck.IsChecked == true;
+        if (openOn != (s.OpeningSlide is not null))
+        {
+            return true;
+        }
+        if (openOn && s.OpeningSlide is { } open)
+        {
+            if (OpeningTitleBox.Text.Trim() != open.Title ||
+                OpeningSubtitleBox.Text.Trim() != open.Subtitle ||
+                OpeningDurationBox.Text.Trim() != FormatSecondsInput(open.DurationMs) ||
+                ThemeCodeFromIndex(OpeningThemeCombo.SelectedIndex) != open.Theme)
+            {
+                return true;
+            }
+        }
+        bool endOn = EndingSlideCheck.IsChecked == true;
+        if (endOn != (s.EndingSlide is not null))
+        {
+            return true;
+        }
+        if (endOn && s.EndingSlide is { } end)
+        {
+            if (EndingTitleBox.Text.Trim() != end.Title ||
+                EndingSubtitleBox.Text.Trim() != end.Subtitle ||
+                EndingDurationBox.Text.Trim() != FormatSecondsInput(end.DurationMs) ||
+                ThemeCodeFromIndex(EndingThemeCombo.SelectedIndex) != end.Theme)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void UpdateVideoEditorDirtyUi()
+    {
+        if (VideoEditorTab is null || EditorDirtyBadge is null || SaveVideoEditButton is null)
+        {
+            return;
+        }
+        bool dirty = HasUnsavedVideoEdits();
+        VideoEditorTab.Header = dirty ? "見せ方・タイトル・切替 ●" : "見せ方・タイトル・切替";
+        EditorDirtyBadge.Visibility = dirty ? Visibility.Visible : Visibility.Collapsed;
+        SaveVideoEditButton.Content = dirty ? "編集内容を動画に反映する（未反映）" : "編集内容を動画に反映する";
+    }
+
+    /// Prompts the user if there are unapplied edits in the Video Editor tab.
+    /// Returns false if the user cancelled or saving failed validation.
+    private async Task<bool> ConfirmApplyUnsavedVideoEditsAsync(string actionLabel)
+    {
+        if (!HasUnsavedVideoEdits())
+        {
+            return true;
+        }
+        MessageBoxResult answer = RunNativeDialog(() => MessageBox.Show(this,
+            $"「見せ方・タイトル・切替」タブに未反映の変更があります。\n\n" +
+            $"「はい」を選ぶと、変更を反映してから{actionLabel}します。\n" +
+            $"「いいえ」を選ぶと、反映済みの内容のまま{actionLabel}します。",
+            "未反映の編集内容があります", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Yes));
+        if (answer == MessageBoxResult.Cancel)
+        {
+            return false;
+        }
+        if (answer == MessageBoxResult.No)
+        {
+            return true;
+        }
+        return await SaveVideoEditSettingsCoreAsync();
     }
 
     private static void ApplySlidePreviewStyle(
@@ -462,6 +563,7 @@ public partial class MainWindow
         _firstMusicInfo = info;
         _extraMusic.Clear();
         RecomputeMusicInfo();
+        PersistCurrentProjectMusic();
         if (AutoMatchBgmCheck.IsChecked == true)
         {
             ApplyBgmAutoCount();
@@ -537,22 +639,25 @@ public partial class MainWindow
         await RunAsync(() => ApplyCoreAsync([Edits.Caption(slot.Selected, null)], slot.Selected, slot.Slot));
     }
 
-    private async void SaveVideoEditSettings(object sender, RoutedEventArgs args)
+    private async void SaveVideoEditSettings(object sender, RoutedEventArgs args) =>
+        await SaveVideoEditSettingsCoreAsync();
+
+    private async Task<bool> SaveVideoEditSettingsCoreAsync()
     {
         if (_view?.Project is not { } project)
         {
-            return;
+            return false;
         }
         if (!DurationFormatting.TryParseSecondsToMs(EditorPhotoDurationBox.Text, BgmPlanner.MinPhotoDurationMs, BgmPlanner.MaxPhotoDurationMs, out uint photoMs))
         {
             ShowStatus("1枚の表示秒数は 0.5〜10.0 秒（0.1秒刻み）で入力してください。", warning: true);
-            return;
+            return false;
         }
         string transition = TransitionCodeFromIndex(TransitionCombo.SelectedIndex);
         if (!DurationFormatting.TryParseSecondsToMs(TransitionDurationBox.Text, 200, 1500, out uint transitionMs))
         {
             ShowStatus("切替の長さは 0.2〜1.5 秒（0.1秒刻み）で入力してください。", warning: true);
-            return;
+            return false;
         }
 
         TitleSlide? opening = null;
@@ -563,17 +668,17 @@ public partial class MainWindow
             if (string.IsNullOrEmpty(title) || title.Length > 80)
             {
                 ShowStatus("オープニングのタイトルを 1〜80 文字で入力してください。", warning: true);
-                return;
+                return false;
             }
             if (subtitle.Length > 120)
             {
                 ShowStatus("オープニングのサブタイトルは 120 文字以内で入力してください。", warning: true);
-                return;
+                return false;
             }
             if (!DurationFormatting.TryParseSecondsToMs(OpeningDurationBox.Text, 1000, 10_000, out uint dur))
             {
                 ShowStatus("オープニングの表示秒数は 1.0〜10.0 秒（0.1秒刻み）で入力してください。", warning: true);
-                return;
+                return false;
             }
             opening = new TitleSlide(title, subtitle, dur, ThemeCodeFromIndex(OpeningThemeCombo.SelectedIndex));
         }
@@ -586,17 +691,17 @@ public partial class MainWindow
             if (string.IsNullOrEmpty(title) || title.Length > 80)
             {
                 ShowStatus("エンディングのタイトルを 1〜80 文字で入力してください。", warning: true);
-                return;
+                return false;
             }
             if (subtitle.Length > 120)
             {
                 ShowStatus("エンディングのサブタイトルは 120 文字以内で入力してください。", warning: true);
-                return;
+                return false;
             }
             if (!DurationFormatting.TryParseSecondsToMs(EndingDurationBox.Text, 1000, 10_000, out uint dur))
             {
                 ShowStatus("エンディングの表示秒数は 1.0〜10.0 秒（0.1秒刻み）で入力してください。", warning: true);
-                return;
+                return false;
             }
             ending = new TitleSlide(title, subtitle, dur, ThemeCodeFromIndex(EndingThemeCombo.SelectedIndex));
         }
@@ -613,6 +718,7 @@ public partial class MainWindow
             Motion = KenBurnsCheck.IsChecked == true ? "KenBurns" : "None"
         };
         bool hadPlan = _view.Plan is not null;
+        bool saved = false;
         await RunAsync(async () =>
         {
             SetProject(await CallAsync<ProjectView>("project_settings", new
@@ -626,7 +732,9 @@ public partial class MainWindow
             {
                 await LoadSlotsAsync(null, resetPager: true);
             }
+            saved = true;
             ShowStatus("動画の編集内容（写真の見せ方・表示秒数・切替・タイトルスライド）を反映しました！");
         });
+        return saved;
     }
 }

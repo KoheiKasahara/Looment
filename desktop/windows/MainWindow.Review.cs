@@ -28,6 +28,9 @@ public partial class MainWindow
     private AssetKey? _previewed;
     private int? _timelineSlot;
     private (AssetKey Asset, Capture Capture)? _correctionBase;
+    private bool _catalogGridView;
+    private Point? _timelineDragStart;
+    private SelectionSlot? _timelineDragSlot;
     private string CatalogFilterValue => CatalogFilter.SelectedIndex switch
     {
         1 => "selected",
@@ -205,14 +208,21 @@ public partial class MainWindow
                     : !row.Available ? " ・ 利用できません" : "");
             string badge = plan is null
                 ? (row.PendingAnalysis ? "読込待ち" : "")
-                : row.Slot is int s ? $"採用 #{s + 1}" : "見送り";
+                : row.Slot is int s
+                    ? (_slots.FirstOrDefault(item => item.Slot == s)?.Manual?.Decision == "Pin"
+                        ? $"★ 採用 #{s + 1}" : $"採用 #{s + 1}")
+                    : "見送り";
             return new PhotoCard(asset, row.Available && row.ThumbnailReady ? asset : null,
                 $"写真 #{row.MediaId}", caption, selectionSlot: row.Slot, selected: row.Selected == true,
-                cardTitle: cardTitle, cardSubtitle: cardSubtitle, badgeText: badge);
+                cardTitle: (row.Format == "video" ? "🎬 " : "") + cardTitle, cardSubtitle: cardSubtitle, badgeText: badge);
         }).ToList();
         CatalogList.ItemsSource = cards;
         _catalogAfter = after;
         _catalogNext = page.NextAfter;
+        int startIndex = _catalogBack.Count * PageSize + 1;
+        CatalogPageText.Text = rows.Count == 0
+            ? ""
+            : $"{startIndex}〜{startIndex + rows.Count - 1}件目" + (_catalogNext is not null ? "（続きあり）" : "");
         int previousIndex = previous is null ? -1 : cards.FindIndex(card => card.Asset == previous);
         CatalogList.SelectedIndex = previousIndex >= 0 ? previousIndex : rows.Count > 0 ? 0 : -1;
         CatalogEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -271,14 +281,22 @@ public partial class MainWindow
             string subtitle = string.IsNullOrWhiteSpace(slot.Caption)
                 ? $"{Labels.Reason(slot.Reason)} ・ {slot.Quality.Label}"
                 : $"文字「{slot.Caption}」 ・ {Labels.Reason(slot.Reason)}";
+            string titlePrefix = slot.IsVideo ? "🎬 " : "";
+            string pinPrefix = slot.Manual?.Decision == "Pin" ? "★ " : "";
             return new PhotoCard(slot.Selected, slot.Source,
                 slot.Label, $"{slot.Description}\n{slot.Quality.Label}", selected: true, slot.Quality,
-                cardTitle: slot.Capture?.ShortLabel ?? slot.Selected.Label,
+                cardTitle: $"{titlePrefix}{slot.Capture?.ShortLabel ?? slot.Selected.Label}",
                 cardSubtitle: subtitle,
-                badgeText: $"#{slot.Slot + 1} ({DurationFormatting.Clock(startMs)})");
+                badgeText: $"{pinPrefix}#{slot.Slot + 1} ({DurationFormatting.Clock(startMs)})");
         }).ToList();
         TimelineList.SelectedIndex = _slots.Count > 0 ? 0 : -1;
+        int slotStart = _slots.Count > 0 ? _slots[0].Slot + 1 : 0;
+        int slotEnd = _slots.Count > 0 ? _slots[^1].Slot + 1 : 0;
+        TimelinePageText.Text = _slots.Count == 0
+            ? ""
+            : $"{slotStart}〜{slotEnd} / 全 {plan.SlotCount} 枚";
         SyncSelectedSlotCaption();
+        _ = UpdateTimelineSelectedPreviewAsync();
         BurstSlotPicker.ItemsSource = _slots;
         SelectionSlot? focus = _slots.FirstOrDefault(slot => slot.Selected == _focusBurstSlot);
         BurstSlotPicker.SelectedItem = focus ?? _slots.FirstOrDefault();
@@ -442,6 +460,12 @@ public partial class MainWindow
     {
         0 => CatalogList.SelectedItem as PhotoCard,
         1 => BurstList.SelectedItem as PhotoCard,
+        2 => NoticesList.SelectedItem is NoticeEntry entry
+            ? new PhotoCard(entry.Notice.Target, entry.Notice.Target, entry.Notice.Target.Label, entry.Notice.Label,
+                selected: _slots.Any(slot => slot.Selected == entry.Notice.Target),
+                selectionSlot: _slots.FirstOrDefault(slot => slot.Selected == entry.Notice.Target)?.Slot,
+                cardTitle: entry.Notice.Target.Label, cardSubtitle: entry.Notice.Label)
+            : null,
         _ => null
     };
 
@@ -676,8 +700,16 @@ public partial class MainWindow
         }
     }
 
-    private void NoticeSelected(object sender, SelectionChangedEventArgs args) { if (_loaded) UpdateControls(); }
-    private void TimelineSlotChanged(object sender, SelectionChangedEventArgs args)
+    private async void NoticeSelected(object sender, SelectionChangedEventArgs args)
+    {
+        if (_loaded)
+        {
+            UpdateControls();
+            await DisplayPhotoAsync();
+        }
+    }
+
+    private async void TimelineSlotChanged(object sender, SelectionChangedEventArgs args)
     {
         if (CurrentSlot() is SelectionSlot slot)
         {
@@ -687,7 +719,130 @@ public partial class MainWindow
         if (_loaded)
         {
             UpdateControls();
+            await UpdateTimelineSelectedPreviewAsync();
         }
+    }
+
+    private async Task UpdateTimelineSelectedPreviewAsync()
+    {
+        if (TimelineSelectedPreview is null || TimelineSelectedInfo is null)
+        {
+            return;
+        }
+        SelectionSlot? slot = CurrentSlot();
+        if (slot is null)
+        {
+            TimelineSelectedPreview.Source = null;
+            TimelineSelectedInfo.Text = "選んだ写真にひとこと文字を入れる（任意・ドラッグで順番入替も可）";
+            return;
+        }
+        string kindTag = slot.IsVideo ? "🎬 動画 ・ " : "";
+        TimelineSelectedInfo.Text = $"#{slot.Slot + 1}　{kindTag}{slot.Capture?.ShortLabel ?? slot.Selected.Label}　—　ひとこと文字（任意）";
+        TimelineSelectedPreview.Source = (TimelineList.SelectedItem as PhotoCard)?.Thumbnail;
+        if (_ready)
+        {
+            BitmapSource? image = await TryThumbnailAsync(slot.Source, _imageGeneration.Token);
+            if (CurrentSlot()?.Selected == slot.Selected)
+            {
+                TimelineSelectedPreview.Source = image;
+            }
+        }
+    }
+
+    private void ToggleCatalogViewMode(object sender, RoutedEventArgs args) =>
+        ApplyCatalogViewMode(!_catalogGridView, save: true);
+
+    private void ApplyCatalogViewMode(bool grid, bool save)
+    {
+        _catalogGridView = grid;
+        if (CatalogList is not null)
+        {
+            CatalogList.ItemTemplate = (DataTemplate)FindResource(grid ? "PhotoGridTemplate" : "PhotoTemplate");
+            var panelFactory = grid
+                ? new FrameworkElementFactory(typeof(WrapPanel))
+                : new FrameworkElementFactory(typeof(VirtualizingStackPanel));
+            if (grid)
+            {
+                panelFactory.SetValue(WrapPanel.OrientationProperty, Orientation.Horizontal);
+            }
+            CatalogList.ItemsPanel = new ItemsPanelTemplate(panelFactory);
+        }
+        if (CatalogViewModeButton is not null)
+        {
+            CatalogViewModeButton.Content = grid ? "☰ リスト" : "⊞ グリッド";
+        }
+        if (save)
+        {
+            UiPreferencesData current = _preferences.Load();
+            if (current.CatalogGridView != grid)
+            {
+                _preferences.Save(current with { CatalogGridView = grid });
+            }
+        }
+    }
+
+    private async void OpenPhotoZoom(object sender, MouseButtonEventArgs args)
+    {
+        if (CurrentPhoto()?.Asset is AssetKey key)
+        {
+            await ShowPhotoZoomAsync(key, ReviewTitle.Text);
+        }
+    }
+
+    private async void OpenTimelinePhotoZoom(object sender, MouseButtonEventArgs args)
+    {
+        if (CurrentSlot() is SelectionSlot slot)
+        {
+            await ShowPhotoZoomAsync(slot.Source, $"#{slot.Slot + 1}　{slot.Capture?.ShortLabel ?? slot.Selected.Label}");
+        }
+    }
+
+    private async Task ShowPhotoZoomAsync(AssetKey key, string title)
+    {
+        if (!_ready || _closing)
+        {
+            return;
+        }
+        BitmapSource? image = null;
+        try
+        {
+            string output = _view?.Project.Settings.Output ?? "Landscape1080p";
+            PreviewFrameReply reply = await CallAsync<PreviewFrameReply>("preview_frame", new
+            {
+                asset = key, output, photo_fit = "Letterbox"
+            }, _imageGeneration.Token);
+            image = await Task.Run(() => reply.Decode(key), _imageGeneration.Token);
+        }
+        catch (Exception error) when (error is HostFault or OperationCanceledException)
+        {
+            image = await TryThumbnailAsync(key, _imageGeneration.Token);
+        }
+        if (image is null || _closing)
+        {
+            return;
+        }
+        var dialog = new Window
+        {
+            Owner = this,
+            Title = title,
+            Icon = Icon,
+            Width = 820,
+            Height = 620,
+            MinWidth = 480,
+            MinHeight = 360,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false,
+            Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x22, 0x1F)),
+            FontFamily = FontFamily,
+            FontSize = FontSize,
+            Language = Language,
+            UseLayoutRounding = true
+        };
+        dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(); };
+        var img = new Image { Source = image, Stretch = Stretch.Uniform, Margin = new Thickness(14) };
+        img.MouseLeftButtonUp += (_, _) => dialog.Close();
+        dialog.Content = img;
+        dialog.ShowDialog();
     }
     private async void CatalogFilterChanged(object sender, SelectionChangedEventArgs args)
     {
@@ -898,6 +1053,22 @@ public partial class MainWindow
         }
     }
 
+    private async void MoveFirst(object sender, RoutedEventArgs args)
+    {
+        if (CurrentSlot() is SelectionSlot slot && slot.Slot > 0)
+        {
+            await MoveToSlotAsync(slot.Slot, 0);
+        }
+    }
+
+    private async void MoveLast(object sender, RoutedEventArgs args)
+    {
+        if (CurrentSlot() is SelectionSlot slot && _view?.Plan is PlanInfo plan && slot.Slot + 1 < plan.SlotCount)
+        {
+            await MoveToSlotAsync(slot.Slot, plan.SlotCount - 1);
+        }
+    }
+
     private async void MoveEarlier(object sender, RoutedEventArgs args) => await MoveCoreAsync(-1);
     private async void MoveLater(object sender, RoutedEventArgs args) => await MoveCoreAsync(1);
     private async Task MoveCoreAsync(int change)
@@ -929,6 +1100,111 @@ public partial class MainWindow
             }
             await ApplyCoreAsync(Edits.Move(slot, other), slot.Selected, timelineSlot: adjacent);
         });
+    }
+
+    private async Task MoveToSlotAsync(int fromSlot, int toSlot)
+    {
+        if (_view?.Plan is not PlanInfo plan || fromSlot == toSlot ||
+            fromSlot < 0 || fromSlot >= plan.SlotCount || toSlot < 0 || toSlot >= plan.SlotCount)
+        {
+            return;
+        }
+        await RunAsync(async () =>
+        {
+            int min = Math.Min(fromSlot, toSlot);
+            int max = Math.Max(fromSlot, toSlot);
+            var range = new List<SelectionSlot>();
+            long? after = min == 0 ? null : min - 1;
+            while (range.Count < max - min + 1)
+            {
+                int need = Math.Min(PageSize, max - min + 1 - range.Count);
+                Page<SelectionSlot> page = await CallAsync<Page<SelectionSlot>>("plan_page", new
+                {
+                    project_id = plan.Project, selection_revision = plan.Revision, after, limit = need
+                });
+                List<SelectionSlot> items = Bounded(page, need);
+                if (items.Count == 0)
+                {
+                    break;
+                }
+                range.AddRange(items);
+                after = page.NextAfter;
+                if (after is null)
+                {
+                    break;
+                }
+            }
+            SelectionSlot? moved = range.FirstOrDefault(item => item.Slot == fromSlot);
+            if (moved is null || range.Count < max - min + 1)
+            {
+                throw new HostFault("protocol_error");
+            }
+            var edits = new List<object> { Edits.Media(moved.Selected, "Order", toSlot) };
+            foreach (SelectionSlot item in range)
+            {
+                if (item.Slot == fromSlot)
+                {
+                    continue;
+                }
+                int shifted = fromSlot < toSlot ? item.Slot - 1 : item.Slot + 1;
+                edits.Add(Edits.Media(item.Selected, "Order", shifted));
+            }
+            await ApplyCoreAsync([.. edits], moved.Selected, timelineSlot: toSlot);
+        });
+    }
+
+    private void TimelineListMouseDown(object sender, MouseButtonEventArgs args)
+    {
+        _timelineDragStart = args.GetPosition(TimelineList);
+        _timelineDragSlot = SlotFromVisual(args.OriginalSource as DependencyObject);
+    }
+
+    private void TimelineListMouseMove(object sender, MouseEventArgs args)
+    {
+        if (args.LeftButton != MouseButtonState.Pressed || _timelineDragStart is not Point start ||
+            _timelineDragSlot is not SelectionSlot dragged || _busy)
+        {
+            return;
+        }
+        Point current = args.GetPosition(TimelineList);
+        if (Math.Abs(current.X - start.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(current.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+        _timelineDragStart = null;
+        DragDrop.DoDragDrop(TimelineList, new DataObject(typeof(SelectionSlot), dragged), DragDropEffects.Move);
+        _timelineDragSlot = null;
+    }
+
+    private void TimelineListDragOver(object sender, DragEventArgs args)
+    {
+        args.Effects = args.Data.GetDataPresent(typeof(SelectionSlot)) ? DragDropEffects.Move : DragDropEffects.None;
+        args.Handled = true;
+    }
+
+    private async void TimelineListDrop(object sender, DragEventArgs args)
+    {
+        if (args.Data.GetData(typeof(SelectionSlot)) is not SelectionSlot dragged)
+        {
+            return;
+        }
+        SelectionSlot? target = SlotFromVisual(args.OriginalSource as DependencyObject);
+        if (target is not null && target.Slot != dragged.Slot)
+        {
+            await MoveToSlotAsync(dragged.Slot, target.Slot);
+        }
+    }
+
+    private SelectionSlot? SlotFromVisual(DependencyObject? source)
+    {
+        while (source is not null && source is not ListBoxItem)
+        {
+            source = VisualTreeHelper.GetParent(source);
+        }
+        return (source as ListBoxItem)?.DataContext is PhotoCard { Asset: { } asset }
+            ? _slots.FirstOrDefault(slot => slot.Selected == asset)
+            : null;
     }
 
     private void ReviewBurst(object sender, RoutedEventArgs args)

@@ -63,11 +63,12 @@ public partial class MainWindow : Window
             ModeCaption.Text = "個人用プレビュー";
             PrivacyPreviewNotice.Visibility = Visibility.Visible;
             DemoButton.Content = "＋ 新しいムービーを作る";
-            ProjectIntro.Text = "PCの中の写真からベストショットを自動で選び、1枚1秒の振り返り動画（MP4）を作れます。写真は外部に送信されないため安心です。";
+            ProjectIntro.Text = "PCの中の写真や動画からベストショットを自動で選び、思い出の振り返り動画（MP4）を作れます。写真は外部に送信されないため安心です。";
             AutomationProperties.SetName(HomeCover, "採用済みの写真");
         }
         FitToWorkArea();
         _jobTimer.Tick += OnJobTimer;
+        ApplyCatalogViewMode(_preferences.Load().CatalogGridView, save: false);
         UpdateDurationPreview();
         UpdateControls();
     }
@@ -315,9 +316,13 @@ public partial class MainWindow : Window
         StepBadgePill.BorderBrush = (Brush)FindResource(screen == Screen.Recovery ? "Line" : "SoftMossBorder");
         StepBadgeText.Foreground = (Brush)FindResource(screen == Screen.Recovery ? "InkSecondary" : "Moss");
         GoToTimelineButton.Visibility = screen == Screen.Review ? Visibility.Visible : Visibility.Collapsed;
+        NoProjectBanner.Visibility = _view is null && screen is Screen.Sources or Screen.Settings or Screen.Review or Screen.Timeline
+            ? Visibility.Visible : Visibility.Collapsed;
         UpdateContext();
         UpdateControls();
     }
+
+    private void OpenHome(object sender, RoutedEventArgs args) => Navigate(Screen.Home);
 
     private void Navigate(Screen screen)
     {
@@ -463,20 +468,25 @@ public partial class MainWindow : Window
             ? new SolidColorBrush(Color.FromRgb(0xB9, 0x7B, 0x18))
             : new SolidColorBrush(Color.FromRgb(0x2A, 0x3B, 0x31));
 
-        OpenProjectButton.IsEnabled = active && ProjectsList.SelectedItem is ProjectInfo;
+        bool hasSelectedProject = active && ProjectsList.SelectedItem is ProjectInfo;
+        OpenProjectButton.IsEnabled = hasSelectedProject;
+        RenameProjectButton.IsEnabled = hasSelectedProject;
+        DuplicateProjectButton.IsEnabled = hasSelectedProject;
+        DeleteProjectButton.IsEnabled = hasSelectedProject;
         NextProjectsButton.IsEnabled = active && _projectsNext is not null;
         NextProjectsButton.Visibility = _projectsNext is not null ? Visibility.Visible : Visibility.Collapsed;
 
         SaveSettingsButton.IsEnabled = SaveAndPlanButton.IsEnabled = SelectAgainButton.IsEnabled = project;
         GoToTimelineButton.IsEnabled = project && _view?.Plan is { SlotCount: > 0 };
-        UndoButton.IsEnabled = project && _view!.Project.CanUndo;
-        RedoButton.IsEnabled = project && _view!.Project.CanRedo;
+        UndoButton.IsEnabled = TimelineUndoButton.IsEnabled = project && _view!.Project.CanUndo;
+        RedoButton.IsEnabled = TimelineRedoButton.IsEnabled = project && _view!.Project.CanRedo;
         PinButton.IsEnabled = IncludeButton.IsEnabled = ExcludeButton.IsEnabled = editable;
         ClearSelectedButton.IsEnabled = editable && CurrentPhoto()?.Asset is AssetKey editKey &&
             (_knownEdited.Contains(editKey.MediaId) || _slots.Any(slot => slot.Selected == editKey && slot.Manual is not null));
         SaveCorrectionButton.IsEnabled = editable;
         SaveEventButton.IsEnabled = editable;
         CatalogFilter.IsEnabled = project && _view!.Plan is not null;
+        CatalogViewModeButton.IsEnabled = active;
         PrevCatalogButton.IsEnabled = active && _catalogBack.Count > 0;
         NextCatalogButton.IsEnabled = active && _catalogNext is not null;
         NoticeUseSlotCountButton.IsEnabled = TimelineUseSlotCountButton.IsEnabled = project;
@@ -491,14 +501,14 @@ public partial class MainWindow : Window
             BurstList.SelectedItem is PhotoCard { Asset: not null };
 
         var selectedSlot = CurrentSlot();
-        EarlierButton.IsEnabled = project && selectedSlot is { Slot: > 0 };
-        LaterButton.IsEnabled = project && selectedSlot is not null && selectedSlot.Slot + 1 < _view?.Plan?.SlotCount;
+        MoveFirstButton.IsEnabled = EarlierButton.IsEnabled = project && selectedSlot is { Slot: > 0 };
+        MoveLastButton.IsEnabled = LaterButton.IsEnabled = project && selectedSlot is not null && selectedSlot.Slot + 1 < _view?.Plan?.SlotCount;
         ReviewBurstButton.IsEnabled = project && selectedSlot?.BurstAnchor is not null;
         SlotCaptionBox.IsEnabled = SaveCaptionButton.IsEnabled = project && selectedSlot is not null;
         ClearCaptionButton.IsEnabled = project && selectedSlot is { Caption: { Length: > 0 } };
         SaveVideoEditButton.IsEnabled = project;
         // Preview reads photos through the host, which is busy while a job runs.
-        TimelinePreviewButton.IsEnabled = ExportPreviewButton.IsEnabled =
+        ExportPreviewButton.IsEnabled =
             project && _view?.Plan is { SlotCount: > 0 } && !(_job?.Running ?? false);
         NextSlotsButton.IsEnabled = project && _slotsNext is not null;
         PrevSlotsButton.IsEnabled = project && _slotBack.Count > 0;
@@ -544,27 +554,201 @@ public partial class MainWindow : Window
     private async Task LoadProjectsAsync(long? after)
     {
         Page<ProjectInfo> page = await CallAsync<Page<ProjectInfo>>("projects_page", new { after, limit = PageSize });
-        ProjectsList.ItemsSource = Bounded(page, PageSize);
+        List<ProjectInfo> items = Bounded(page, PageSize);
+        ProjectsList.ItemsSource = items;
         _projectsNext = page.NextAfter;
-        ProjectsList.SelectedIndex = page.Items.Count > 0 ? 0 : -1;
-        ProjectsEmpty.Text = page.Items.Count == 0
+        ProjectsList.SelectedIndex = items.Count > 0 ? 0 : -1;
+        ProjectsEmpty.Text = items.Count == 0
             ? (_personalLocal ? "まだプロジェクトがありません。上の「＋ 新しいムービーを作る」から始めましょう！"
                 : "まだプロジェクトがありません。上の「サンプルで試す」から始めましょう！")
             : "";
-        ProjectsEmpty.Visibility = page.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ProjectsEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ProjectsPageText.Text = items.Count == 0
+            ? ""
+            : _projectsNext is not null ? $"{items.Count} 件表示中（続きあり）" : $"全 {items.Count} 件";
     }
 
     private async void CreateDemo(object sender, RoutedEventArgs args) =>
         await RunAsync(async () =>
         {
-            SetProject(await CallAsync<ProjectView>("demo_create", new { }));
+            ProjectView created = _personalLocal && ProjectsList.Items.Count > 0
+                ? await CallAsync<ProjectView>("project_create", new { name = (string?)null })
+                : await CallAsync<ProjectView>("demo_create", new { });
+            SetProject(created);
             await LoadProjectsAsync(null);
             await UpdateHomeCoverAsync();
+            bool hasSources = _personalLocal && _localSources?.All.Count > 0;
             ShowStatus(_personalLocal
-                ? "新しいムービーのプロジェクトを作成しました！次は写真が入ったフォルダーを選びましょう。"
+                ? (hasSources
+                    ? "新しいムービーのプロジェクトを作成しました！期間と枚数を決めて写真を自動で選びましょう。"
+                    : "新しいムービーのプロジェクトを作成しました！次は写真が入ったフォルダーを選びましょう。")
                 : "サンプルプロジェクトを作成しました。「写真一覧を更新」を押して写真を読み込みましょう。");
-            Navigate(Screen.Sources);
+            Navigate(hasSources ? Screen.Settings : Screen.Sources);
         });
+
+    private async void RenameProject(object sender, RoutedEventArgs args)
+    {
+        if (ProjectsList.SelectedItem is not ProjectInfo selected)
+        {
+            return;
+        }
+        string? newName = PromptTextDialog(
+            "プロジェクト名の変更",
+            "新しいプロジェクト名を入力してください。",
+            selected.Name,
+            "変更を保存");
+        if (string.IsNullOrWhiteSpace(newName) || newName.Trim() == selected.Name)
+        {
+            return;
+        }
+        await RunAsync(async () =>
+        {
+            ProjectView current = await CallAsync<ProjectView>("project_get", new { project_id = selected.Project });
+            ProjectSettings updated = current.Project.Settings with { Name = newName.Trim() };
+            ProjectView saved = await CallAsync<ProjectView>("project_settings", new
+            {
+                project_id = current.Project.Project,
+                expected_revision = current.Project.Revision,
+                settings = updated
+            });
+            if (_view?.Project.Project == saved.Project.Project)
+            {
+                SetProject(saved);
+            }
+            await LoadProjectsAsync(null);
+            ShowStatus($"プロジェクト名を「{saved.Project.Settings.Name}」に変更しました。");
+        });
+    }
+
+    private async void DuplicateProject(object sender, RoutedEventArgs args)
+    {
+        if (ProjectsList.SelectedItem is not ProjectInfo selected)
+        {
+            return;
+        }
+        string? copyName = PromptTextDialog(
+            "プロジェクトの複製",
+            $"「{selected.Name}」の設定をコピーして新しいプロジェクトを作成します。",
+            $"{selected.Name} のコピー",
+            "複製を作成");
+        if (string.IsNullOrWhiteSpace(copyName))
+        {
+            return;
+        }
+        await RunAsync(async () =>
+        {
+            ProjectView duplicated = await CallAsync<ProjectView>("project_duplicate", new
+            {
+                project_id = selected.Project,
+                name = copyName.Trim()
+            });
+            _preferences.CopyProjectMusic(selected.Project, duplicated.Project.Project);
+            await LoadProjectsAsync(null);
+            ShowStatus($"プロジェクト「{duplicated.Project.Settings.Name}」を複製しました。");
+        });
+    }
+
+    private async void DeleteProject(object sender, RoutedEventArgs args)
+    {
+        if (ProjectsList.SelectedItem is not ProjectInfo selected)
+        {
+            return;
+        }
+        MessageBoxResult answer = RunNativeDialog(() => MessageBox.Show(this,
+            $"プロジェクト「{selected.Name}」を削除しますか？\n\n" +
+            "・このプロジェクトの設定・選別履歴は削除され、元に戻せません。\n" +
+            "・PC内の写真・動画・BGM ファイル自体は削除されません。",
+            "プロジェクトの削除", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No));
+        if (answer != MessageBoxResult.Yes)
+        {
+            return;
+        }
+        await RunAsync(async () =>
+        {
+            await CallAsync<ProjectDeleted>("project_delete", new { project_id = selected.Project });
+            _preferences.RemoveProjectMusic(selected.Project);
+            if (_view?.Project.Project == selected.Project)
+            {
+                _view = null;
+                _slots = [];
+                TimelineList.ItemsSource = null;
+                BurstSlotPicker.ItemsSource = null;
+                NoticesList.ItemsSource = null;
+                ResetMusicState();
+                ResetImages();
+                UpdateContext();
+                RenderPlanSummary();
+            }
+            await LoadProjectsAsync(null);
+            ShowStatus($"プロジェクト「{selected.Name}」を削除しました。");
+        });
+    }
+
+    private string? PromptTextDialog(string title, string message, string initialValue, string confirmText)
+    {
+        var dialog = new Window
+        {
+            Owner = this,
+            Title = title,
+            Width = 440,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false,
+            Background = (Brush)FindResource("Paper"),
+            FontFamily = FontFamily,
+            FontSize = FontSize,
+            Language = Language,
+            UseLayoutRounding = true
+        };
+        var input = new TextBox
+        {
+            Text = initialValue,
+            MaxLength = 120,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+        var cancel = new Button
+        {
+            Content = "キャンセル",
+            IsCancel = true,
+            Style = (Style)FindResource(typeof(Button))
+        };
+        var ok = new Button
+        {
+            Content = confirmText,
+            IsDefault = true,
+            Style = (Style)FindResource("Primary")
+        };
+        cancel.Click += (_, _) => dialog.DialogResult = false;
+        ok.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(input.Text))
+            {
+                dialog.DialogResult = true;
+            }
+        };
+        dialog.Loaded += (_, _) =>
+        {
+            input.Focus();
+            input.SelectAll();
+        };
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(22, 18, 22, 18),
+            Children =
+            {
+                new TextBlock { Text = message, Style = (Style)FindResource("Body"), Foreground = (Brush)FindResource("Ink") },
+                input,
+                new WrapPanel
+                {
+                    Margin = new Thickness(0, 16, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Children = { cancel, ok }
+                }
+            }
+        };
+        return RunNativeDialog(dialog.ShowDialog) == true ? input.Text.Trim() : null;
+    }
 
     private async void RefreshHome(object sender, RoutedEventArgs args) => await RunAsync(() => LoadProjectsAsync(null));
     private async void NextProjects(object sender, RoutedEventArgs args) =>
@@ -603,7 +787,8 @@ public partial class MainWindow : Window
         {
             throw new HostFault("protocol_error");
         }
-        if (_view?.Project.Project != view.Project.Project)
+        bool switchedProject = _view?.Project.Project != view.Project.Project;
+        if (switchedProject)
         {
             _knownEdited.Clear();
             CatalogFilter.SelectedIndex = 0;
@@ -614,6 +799,7 @@ public partial class MainWindow : Window
             _slotBack.Clear();
             _slotsAfter = null;
             _timelineSlot = null;
+            ResetMusicState();
         }
         _view = view;
         _slots = [];
@@ -627,8 +813,13 @@ public partial class MainWindow : Window
         {
             FillSettings();
         }
+        NoProjectBanner.Visibility = Visibility.Collapsed;
         UpdateContext();
         RenderPlanSummary();
+        if (switchedProject)
+        {
+            _ = RestoreProjectMusicAsync(view.Project.Project);
+        }
     }
 
     private void FillSettings()
