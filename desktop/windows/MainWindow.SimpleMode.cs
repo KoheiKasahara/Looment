@@ -30,6 +30,11 @@ public partial class MainWindow
     private SimpleScreen _simpleScreen = SimpleScreen.Folder;
     private bool _syncingSimple;
     private List<ProjectInfo> _allProjects = [];
+    private string _simpleFilter = "all";
+    private long? _simpleCatalogAfter;
+    private long? _simpleCatalogNext;
+    private readonly Stack<long?> _simpleCatalogBack = new();
+    private List<PhotoCard> _simpleCards = [];
 
     internal bool IsSimpleMode => _simpleMode;
 
@@ -228,6 +233,7 @@ public partial class MainWindow
                 break;
             case SimpleScreen.Save:
                 await LoadSlotsAsync(null, resetPager: true);
+                await LoadSimplePhotosAsync(null, resetPager: true);
                 await LoadEncoderAsync();
                 UpdateSimpleSaveUi();
                 break;
@@ -781,8 +787,177 @@ public partial class MainWindow
             SimpleExportOutputPath.Text = published;
         }
 
-        SimpleSlotsEmpty.Visibility = _slots.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SimpleSlotsEmpty.Visibility = _simpleCards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_simpleCards.Count == 0)
+        {
+            SimpleSlotsEmpty.Text = plan is null
+                ? "まだ写真が選ばれていません。「② 期間と枚数」から写真を自動で選んでください。"
+                : _simpleFilter == "all"
+                    ? "表示できる写真がありません。フォルダーの読み込みや期間を確認してください。"
+                    : _simpleFilter == "selected"
+                        ? "動画に入る写真がまだありません。"
+                        : "入らない・外した写真はありません。";
+        }
+        UpdateSimpleFilterVisuals();
         UpdateSimpleSelectedSlotText();
+    }
+
+    private async Task ReloadSimpleSaveAsync()
+    {
+        await LoadSlotsAsync(null, resetPager: true);
+        await LoadSimplePhotosAsync(_simpleCatalogAfter, resetPager: false);
+        UpdateSimpleSaveUi();
+    }
+
+    private async Task LoadSimplePhotosAsync(long? after, bool resetPager = false)
+    {
+        if (SimpleSlotsList is null)
+        {
+            return;
+        }
+        if (resetPager)
+        {
+            _simpleCatalogBack.Clear();
+        }
+        PlanInfo? plan = _view?.Plan;
+        if (plan is null)
+        {
+            _simpleCards = [];
+            _simpleCatalogAfter = _simpleCatalogNext = null;
+            SimpleSlotsList.ItemsSource = null;
+            if (SimplePhotosPageText is not null)
+            {
+                SimplePhotosPageText.Text = "";
+            }
+            UpdateSimpleSaveUi();
+            return;
+        }
+        string filter = _simpleFilter;
+        Page<CatalogRow> page = await CallAsync<Page<CatalogRow>>("project_candidates_page", new
+        {
+            project_id = plan.Project,
+            selection_revision = plan.Revision,
+            after,
+            limit = PageSize,
+            filter
+        });
+        List<CatalogRow> rows = Bounded(page, PageSize);
+        if (page.NextAfter is long cursor && (cursor <= (after ?? 0) || rows.Count == 0) ||
+            rows.Any(row => row.Selected != row.Slot.HasValue ||
+                row.Slot is int slot && (slot < 0 || slot >= plan.SlotCount || row.Asset is null)))
+        {
+            throw new HostFault("protocol_error");
+        }
+        AssetKey? previous = after == _simpleCatalogAfter ? (SimpleSlotsList.SelectedItem as PhotoCard)?.Asset : null;
+        CancelImageRequests();
+        List<PhotoCard> cards = rows.Select(row =>
+        {
+            AssetKey? asset = row.Asset;
+            string cardTitle = row.Capture?.ShortLabel ?? $"写真 #{row.MediaId}";
+            string cardSubtitle = $"{Labels.Format(row.Format)} ・ #{row.MediaId}"
+                + (row.Reason is not null ? $" ・ {Labels.Error(row.Reason)}"
+                    : row.PendingAnalysis ? " ・ 読込待ち"
+                    : !row.Available ? " ・ 利用不可" : "");
+            bool isSelected = row.Selected == true && row.Slot.HasValue;
+            bool isPinned = isSelected && (
+                _slots.FirstOrDefault(item => item.Slot == row.Slot)?.Manual?.Decision == "Pin" ||
+                (_manualDecisions.TryGetValue(row.MediaId, out string? dec) && dec == "Pin"));
+            bool isExcluded = !isSelected &&
+                _manualDecisions.TryGetValue(row.MediaId, out string? exDec) && exDec == "Exclude";
+            string badge = row.Slot is int s
+                ? (isPinned ? $"★ 採用 #{s + 1}" : $"採用 #{s + 1}")
+                : isExcluded ? "✕ 外した" : "見送り";
+            return new PhotoCard(
+                asset,
+                row.Available && row.ThumbnailReady ? asset : null,
+                $"写真 #{row.MediaId}",
+                cardSubtitle,
+                selected: isSelected,
+                selectionSlot: row.Slot,
+                cardTitle: (row.Format == "video" ? "🎬 " : "") + cardTitle,
+                cardSubtitle: cardSubtitle,
+                badgeText: badge,
+                excluded: isExcluded,
+                hasSelectionState: true);
+        }).ToList();
+
+        _simpleCards = cards;
+        _simpleCatalogAfter = after;
+        _simpleCatalogNext = page.NextAfter;
+        SimpleSlotsList.ItemsSource = cards;
+        int previousIndex = previous is null ? -1 : cards.FindIndex(card => card.Asset == previous);
+        SimpleSlotsList.SelectedIndex = previousIndex >= 0 ? previousIndex : cards.Count > 0 ? 0 : -1;
+
+        if (SimplePhotosPageText is not null)
+        {
+            int startIndex = _simpleCatalogBack.Count * PageSize + 1;
+            SimplePhotosPageText.Text = rows.Count == 0
+                ? ""
+                : $"{startIndex}〜{startIndex + rows.Count - 1}件目" + (_simpleCatalogNext is not null ? "（続きあり）" : "");
+        }
+        UpdateSimpleSaveUi();
+    }
+
+    private void UpdateSimpleFilterVisuals()
+    {
+        if (SimpleFilterAllButton is null || SimpleFilterSelectedButton is null || SimpleFilterUnselectedButton is null)
+        {
+            return;
+        }
+        ApplyFilterChipStyle(SimpleFilterAllButton, _simpleFilter == "all");
+        ApplyFilterChipStyle(SimpleFilterSelectedButton, _simpleFilter == "selected");
+        ApplyFilterChipStyle(SimpleFilterUnselectedButton, _simpleFilter == "not_selected");
+    }
+
+    private void ApplyFilterChipStyle(Button button, bool active)
+    {
+        button.Background = (Brush)FindResource(active ? "SoftMoss" : "SurfaceSubtle");
+        button.BorderBrush = (Brush)FindResource(active ? "Moss" : "Line");
+        button.Foreground = (Brush)FindResource(active ? "Moss" : "InkSecondary");
+        button.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
+    }
+
+    private async void SimpleFilterAll(object sender, RoutedEventArgs args) => await SetSimpleFilterAsync("all");
+    private async void SimpleFilterSelected(object sender, RoutedEventArgs args) => await SetSimpleFilterAsync("selected");
+    private async void SimpleFilterUnselected(object sender, RoutedEventArgs args) => await SetSimpleFilterAsync("not_selected");
+
+    private async Task SetSimpleFilterAsync(string filter)
+    {
+        if (_simpleFilter == filter)
+        {
+            return;
+        }
+        _simpleFilter = filter;
+        UpdateSimpleFilterVisuals();
+        if (_view?.Plan is not null)
+        {
+            await RunAsync(() => LoadSimplePhotosAsync(null, resetPager: true), clearStatus: false);
+        }
+    }
+
+    private async void SimplePrevPhotos(object sender, RoutedEventArgs args)
+    {
+        if (_simpleCatalogBack.TryPeek(out long? previous))
+        {
+            await RunAsync(async () =>
+            {
+                await LoadSimplePhotosAsync(previous, resetPager: false);
+                _simpleCatalogBack.Pop();
+            }, clearStatus: false);
+        }
+    }
+
+    private async void SimpleNextPhotos(object sender, RoutedEventArgs args)
+    {
+        if (_simpleCatalogNext is long next)
+        {
+            await RunAsync(async () =>
+            {
+                long? previous = _simpleCatalogAfter;
+                await LoadSimplePhotosAsync(next, resetPager: false);
+                _simpleCatalogBack.Push(previous);
+            }, clearStatus: false);
+        }
     }
 
     private void SimpleSlotSelected(object sender, SelectionChangedEventArgs args)
@@ -799,11 +974,27 @@ public partial class MainWindow
         }
         if (SimpleSlotsList.SelectedItem is PhotoCard card)
         {
-            SimpleSelectedPhotoText.Text = $"選択中：{card.BadgeText}　{card.CardTitle}";
+            string state = card.Selected
+                ? $"動画に入る（{card.BadgeText}）"
+                : card.Excluded ? "手動で外した写真" : "今は入っていない写真";
+            SimpleSelectedPhotoText.Text = $"{state}：{card.CardTitle}";
         }
         else
         {
-            SimpleSelectedPhotoText.Text = "写真を選ぶと、ここで外したり大きく見たりできます。";
+            SimpleSelectedPhotoText.Text = "写真を選ぶと、動画に入れる・外す・大きく見るができます。";
+        }
+    }
+
+    private async void SimpleIncludeSelectedPhoto(object sender, RoutedEventArgs args)
+    {
+        if (SimpleSlotsList.SelectedItem is PhotoCard { Asset: AssetKey key })
+        {
+            await RunAsync(async () =>
+            {
+                _manualDecisions[key.MediaId] = "Pin";
+                await ApplyCoreAsync([Edits.Media(key, "Decision", "Pin")], key);
+                ShowStatus("選んだ写真を動画に入れました！");
+            });
         }
     }
 
@@ -813,12 +1004,28 @@ public partial class MainWindow
         {
             await RunAsync(async () =>
             {
+                _manualDecisions[key.MediaId] = "Exclude";
                 await ApplyCoreAsync([Edits.Media(key, "Decision", "Exclude")], key);
-                await LoadSlotsAsync(_slotsAfter, resetPager: false);
-                ShowStatus("選んだ写真を外し、別の写真を自動で入れました。");
+                ShowStatus("選んだ写真を動画から外しました（「動画に入れる」や「元に戻す」で戻せます）。");
             });
         }
     }
+
+    private async void SimpleResetSelectedPhoto(object sender, RoutedEventArgs args)
+    {
+        if (SimpleSlotsList.SelectedItem is PhotoCard { Asset: AssetKey key })
+        {
+            await RunAsync(async () =>
+            {
+                _manualDecisions.Remove(key.MediaId);
+                _knownEdited.Remove(key.MediaId);
+                await ApplyCoreAsync([Edits.Clear(key)]);
+                ShowStatus("選んだ写真の手動指定を取り消し、自動選別に戻しました。");
+            });
+        }
+    }
+
+    private async void SimpleUndoClicked(object sender, RoutedEventArgs args) => await HistoryCoreAsync("undo");
 
     private async void SimpleZoomSelectedPhoto(object sender, RoutedEventArgs args)
     {
@@ -842,6 +1049,7 @@ public partial class MainWindow
         {
             await RegenerateAsync();
             await LoadSlotsAsync(null, resetPager: true);
+            await LoadSimplePhotosAsync(null, resetPager: true);
         });
     }
 
@@ -883,12 +1091,25 @@ public partial class MainWindow
             exportDurationOk && !jobRunning;
         SimpleEncoderButton.IsEnabled = active;
         SimpleExportCancelButton.IsEnabled = active && _job is { Running: true } && _job.State != "cancelling";
+        SimpleUndoButton.IsEnabled = project && _view!.Project.CanUndo && !jobRunning;
         SimpleReselectButton.IsEnabled = project && !jobRunning;
-        SimplePrevSlotsButton.IsEnabled = project && _slotBack.Count > 0;
-        SimpleNextSlotsButton.IsEnabled = project && _slotsNext is not null;
-        bool hasSlotSelected = project && SimpleSlotsList.SelectedItem is PhotoCard { Asset: not null };
-        SimpleExcludePhotoButton.IsEnabled = hasSlotSelected && !jobRunning;
-        SimpleZoomPhotoButton.IsEnabled = hasSlotSelected && !jobRunning;
+        bool hasPlan = project && _view?.Plan is not null;
+        SimpleFilterAllButton.IsEnabled = hasPlan && !jobRunning;
+        SimpleFilterSelectedButton.IsEnabled = hasPlan && !jobRunning;
+        SimpleFilterUnselectedButton.IsEnabled = hasPlan && !jobRunning;
+        SimplePrevSlotsButton.IsEnabled = hasPlan && _simpleCatalogBack.Count > 0 && !jobRunning;
+        SimpleNextSlotsButton.IsEnabled = hasPlan && _simpleCatalogNext is not null && !jobRunning;
+
+        PhotoCard? selectedCard = SimpleSlotsList.SelectedItem as PhotoCard;
+        bool hasPhotoSelected = project && selectedCard?.Asset is not null;
+        SimpleIncludePhotoButton.IsEnabled = hasPhotoSelected && !selectedCard!.Selected && !jobRunning;
+        SimpleExcludePhotoButton.IsEnabled = hasPhotoSelected && selectedCard!.Selected && !jobRunning;
+        bool hasManualEdit = hasPhotoSelected && selectedCard!.Asset is AssetKey editKey &&
+            (_knownEdited.Contains(editKey.MediaId) ||
+             _manualDecisions.ContainsKey(editKey.MediaId) ||
+             _slots.Any(slot => slot.Selected == editKey && slot.Manual is not null));
+        SimpleResetPhotoButton.IsEnabled = hasManualEdit && !jobRunning;
+        SimpleZoomPhotoButton.IsEnabled = hasPhotoSelected && !jobRunning;
 
         UpdateSimpleFolderUi();
         UpdateSimpleSaveUi();

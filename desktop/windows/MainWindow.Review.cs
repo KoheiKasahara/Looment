@@ -209,15 +209,19 @@ public partial class MainWindow
                 + (row.Reason is not null ? $" ・ {Labels.Error(row.Reason)}"
                     : row.PendingAnalysis ? " ・ 読み込み待ち"
                     : !row.Available ? " ・ 利用できません" : "");
+            bool manuallyExcluded = plan is not null && row.Slot is null &&
+                _manualDecisions.TryGetValue(row.MediaId, out string? manualDec) && manualDec == "Exclude";
             string badge = plan is null
                 ? (row.PendingAnalysis ? "読込待ち" : "")
                 : row.Slot is int s
-                    ? (_slots.FirstOrDefault(item => item.Slot == s)?.Manual?.Decision == "Pin"
+                    ? (_slots.FirstOrDefault(item => item.Slot == s)?.Manual?.Decision == "Pin" ||
+                       (_manualDecisions.TryGetValue(row.MediaId, out string? pinDec) && pinDec == "Pin")
                         ? $"★ 採用 #{s + 1}" : $"採用 #{s + 1}")
-                    : "見送り";
+                    : manuallyExcluded ? "✕ 外した" : "見送り";
             return new PhotoCard(asset, row.Available && row.ThumbnailReady ? asset : null,
                 $"写真 #{row.MediaId}", caption, selectionSlot: row.Slot, selected: row.Selected == true,
-                cardTitle: (row.Format == "video" ? "🎬 " : "") + cardTitle, cardSubtitle: cardSubtitle, badgeText: badge);
+                cardTitle: (row.Format == "video" ? "🎬 " : "") + cardTitle, cardSubtitle: cardSubtitle, badgeText: badge,
+                excluded: manuallyExcluded, hasSelectionState: plan is not null);
         }).ToList();
         CatalogList.ItemsSource = cards;
         _catalogAfter = after;
@@ -299,11 +303,6 @@ public partial class MainWindow
         }).ToList();
         TimelineList.ItemsSource = slotCards;
         TimelineList.SelectedIndex = _slots.Count > 0 ? 0 : -1;
-        if (SimpleSlotsList is not null)
-        {
-            SimpleSlotsList.ItemsSource = slotCards;
-            SimpleSlotsList.SelectedIndex = _slots.Count > 0 ? 0 : -1;
-        }
         UpdateSimpleSaveUi();
         int slotStart = _slots.Count > 0 ? _slots[0].Slot + 1 : 0;
         int slotEnd = _slots.Count > 0 ? _slots[^1].Slot + 1 : 0;
@@ -400,12 +399,15 @@ public partial class MainWindow
             warning: plan.SlotCount == 0 || plan.BlockingNotices != 0);
     }
 
-    private Task ReloadAfterEditAsync(bool timelineFocus, int? timelineSlot = null) => _currentScreen switch
-    {
-        Screen.Review => LoadReviewAsync(preserveCatalogPage: true),
-        Screen.Timeline => ReloadTimelineAsync(timelineSlot ?? _timelineSlot ?? 0, timelineFocus),
-        _ => Task.CompletedTask
-    };
+    private Task ReloadAfterEditAsync(bool timelineFocus, int? timelineSlot = null) =>
+        _simpleMode
+            ? (_simpleScreen == SimpleScreen.Save ? ReloadSimpleSaveAsync() : Task.CompletedTask)
+            : _currentScreen switch
+            {
+                Screen.Review => LoadReviewAsync(preserveCatalogPage: true),
+                Screen.Timeline => ReloadTimelineAsync(timelineSlot ?? _timelineSlot ?? 0, timelineFocus),
+                _ => Task.CompletedTask
+            };
 
     // Stay on the page that holds the chosen slot. Returning to page 1 after each
     // move left slot 0 selected, so the next Ctrl+Down moved a different photo.
@@ -466,6 +468,7 @@ public partial class MainWindow
             {
                 project_id = project.Project, expected_revision = project.Revision, reselect = true
             }), fillSettings: false);
+            _manualDecisions.Clear();
             ShowPlanStatus();
             await ReloadAfterEditAsync(timelineFocus);
         });
@@ -908,7 +911,11 @@ public partial class MainWindow
     {
         if (CurrentPhoto()?.Asset is AssetKey key)
         {
-            await RunAsync(() => ApplyCoreAsync([Edits.Media(key, "Decision", decision)], key));
+            await RunAsync(async () =>
+            {
+                _manualDecisions[key.MediaId] = decision;
+                await ApplyCoreAsync([Edits.Media(key, "Decision", decision)], key);
+            });
         }
     }
 
@@ -918,6 +925,7 @@ public partial class MainWindow
         {
             await RunAsync(async () =>
             {
+                _manualDecisions.Remove(key.MediaId);
                 await ApplyCoreAsync([Edits.Clear(key)]);
                 _knownEdited.Remove(key.MediaId);
             });

@@ -79,11 +79,16 @@ internal sealed class PreviewWindow : Window
         MinWidth = 520;
         MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = (Brush)owner.FindResource("Paper");
+        Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("/Looment.Desktop;component/Theme.xaml", UriKind.Relative)
+        });
+        Background = (Brush)FindResource("Canvas");
         FontFamily = owner.FontFamily;
         FontSize = owner.FontSize;
         Language = owner.Language;
         UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
         ShowInTaskbar = false;
 
         var stage = new Grid { Width = _size.Width, Height = _size.Height, ClipToBounds = true, Background = Brushes.Black };
@@ -96,8 +101,8 @@ internal sealed class PreviewWindow : Window
         var screen = new Border
         {
             Background = Brushes.Black,
-            CornerRadius = new CornerRadius(8),
-            Margin = new Thickness(16, 0, 16, 10),
+            CornerRadius = new CornerRadius(10),
+            Margin = new Thickness(16, 0, 16, 12),
             Child = new Viewbox { Stretch = Stretch.Uniform, Child = stage }
         };
 
@@ -106,18 +111,57 @@ internal sealed class PreviewWindow : Window
             Text = "書き出す前に、だいたいの仕上がりを確認できます。文字の位置や動きは、実際の動画と少しちがうことがあります。" +
                    "（「編集内容を動画に反映する」で保存した内容を再生します）",
             TextWrapping = TextWrapping.Wrap,
-            Foreground = (Brush)owner.FindResource("Muted"),
+            Foreground = (Brush)FindResource("Muted"),
             FontSize = 12,
             Margin = new Thickness(16, 12, 16, 8)
         };
 
-        _play = new Button { Content = "▶ 再生", MinWidth = 96, MinHeight = 34, Margin = new Thickness(0, 0, 6, 0) };
+        var primaryStyle = (Style)FindResource("Primary");
+        var ghostStyle = (Style)FindResource("GhostButton");
+
+        _play = new Button
+        {
+            Content = "▶ 再生",
+            Style = primaryStyle,
+            MinWidth = 104,
+            MinHeight = 36,
+            Padding = new Thickness(14, 6, 14, 6),
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
         _play.Click += (_, _) => TogglePlay();
-        var restart = new Button { Content = "⏮", MinWidth = 36, MinHeight = 34, Margin = new Thickness(0, 0, 4, 0), ToolTip = "最初から再生" };
+        var restart = new Button
+        {
+            Content = "⏮",
+            MinWidth = 36,
+            MinHeight = 34,
+            Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(0, 0, 4, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "最初から再生"
+        };
         restart.Click += (_, _) => Seek(0, keepPlaying: _clock.IsRunning);
-        var prevItem = new Button { Content = "◀", MinWidth = 36, MinHeight = 34, Margin = new Thickness(0, 0, 4, 0), ToolTip = "前の写真（←キー）" };
+        var prevItem = new Button
+        {
+            Content = "◀",
+            MinWidth = 36,
+            MinHeight = 34,
+            Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(0, 0, 4, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "前の写真（←キー）"
+        };
         prevItem.Click += (_, _) => StepItem(-1);
-        var nextItem = new Button { Content = "▶|", MinWidth = 36, MinHeight = 34, Margin = new Thickness(0, 0, 8, 0), ToolTip = "次の写真（→キー）" };
+        var nextItem = new Button
+        {
+            Content = "▶|",
+            MinWidth = 36,
+            MinHeight = 34,
+            Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(0, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "次の写真（→キー）"
+        };
         nextItem.Click += (_, _) => StepItem(1);
         _seek = new Slider
         {
@@ -140,11 +184,18 @@ internal sealed class PreviewWindow : Window
                 Seek(_seek.Value, keepPlaying: _clock.IsRunning);
             }
         };
-        _time = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), MinWidth = 88 };
+        _time = new TextBlock
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 0, 0),
+            MinWidth = 86,
+            FontSize = 13,
+            Foreground = (Brush)FindResource("InkSecondary")
+        };
         _speed = new ComboBox
         {
-            MinWidth = 68,
-            MinHeight = 32,
+            MinWidth = 72,
+            MinHeight = 34,
             Margin = new Thickness(8, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "再生速度（プレビュー用）",
@@ -157,15 +208,25 @@ internal sealed class PreviewWindow : Window
             Content = "🔊",
             MinWidth = 38,
             MinHeight = 34,
+            Padding = new Thickness(8, 4, 8, 4),
             Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "BGM ミュート切替（Mキー）",
             Visibility = tracks.Count > 0 ? Visibility.Visible : Visibility.Collapsed
         };
         _mute.Click += (_, _) => ToggleMute();
-        var close = new Button { Content = "閉じる", MinHeight = 34, Margin = new Thickness(8, 0, 0, 0) };
+        var close = new Button
+        {
+            Content = "閉じる",
+            Style = ghostStyle,
+            MinHeight = 34,
+            Padding = new Thickness(12, 5, 12, 5),
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
         close.Click += (_, _) => Close();
 
-        var controls = new Grid { Margin = new Thickness(16, 0, 16, 6) };
+        var controls = new Grid();
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -185,18 +246,28 @@ internal sealed class PreviewWindow : Window
         }
         _where = new TextBlock
         {
-            Foreground = (Brush)owner.FindResource("Muted"),
+            Foreground = (Brush)FindResource("Muted"),
             FontSize = 12,
-            Margin = new Thickness(16, 0, 16, 12)
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+
+        var footerStack = new StackPanel();
+        footerStack.Children.Add(controls);
+        footerStack.Children.Add(_where);
+        var footerBar = new Border
+        {
+            Background = (Brush)FindResource("Paper"),
+            BorderBrush = (Brush)FindResource("Line"),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(16, 12, 16, 12),
+            Child = footerStack
         };
 
         var root = new DockPanel();
         DockPanel.SetDock(hint, Dock.Top);
-        DockPanel.SetDock(_where, Dock.Bottom);
-        DockPanel.SetDock(controls, Dock.Bottom);
+        DockPanel.SetDock(footerBar, Dock.Bottom);
         root.Children.Add(hint);
-        root.Children.Add(_where);
-        root.Children.Add(controls);
+        root.Children.Add(footerBar);
         root.Children.Add(screen);
         Content = root;
 
