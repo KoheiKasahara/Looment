@@ -31,9 +31,9 @@ internal static class ProcessPrivacy
         bool testRejectRemoteDestination = false)
     {
         result = default!;
-        uint previous = GetErrorMode();
-        if ((previous & RequiredErrorMode) != RequiredErrorMode ||
-            !ValidateDumpDestination(executableName, testRejectRemoteDestination))
+        uint previous = GetErrorMode() | RequiredErrorMode;
+        // Shell components can also change the process mode between dialogs.
+        if (!TryApply(executableName, requireInherited: false, testRejectRemoteDestination))
         {
             return false;
         }

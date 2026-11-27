@@ -268,7 +268,7 @@ internal static partial class Program
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var fixtureHost = new FixtureHost(fixtures);
-        var window = new MainWindow(fixtureHost) { Title = "Looment — 合成通信テスト" };
+        var window = new MainWindow(fixtureHost, syntheticTest: true) { Title = "Looment — 合成通信テスト" };
         int status = 1;
         app.Startup += async (_, _) =>
         {
@@ -383,7 +383,7 @@ internal static partial class Program
     private static int RunConnectedWindow(bool checkSplit = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow();
+        var window = new MainWindow(syntheticTest: true);
         int status = 1;
         app.Startup += async (_, _) =>
         {

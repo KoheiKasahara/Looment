@@ -256,7 +256,7 @@ public partial class MainWindow
         }
         else
         {
-            ProjectView created = await CallAsync<ProjectView>("demo_create", new { });
+            ProjectView created = await CreateMovieProjectAsync();
             SetProject(created);
             await LoadProjectsAsync(null);
         }
@@ -309,9 +309,7 @@ public partial class MainWindow
     {
         await RunAsync(async () =>
         {
-            ProjectView created = _personalLocal && _allProjects.Count > 0
-                ? await CallAsync<ProjectView>("project_create", new { name = (string?)null })
-                : await CallAsync<ProjectView>("demo_create", new { });
+            ProjectView created = await CreateMovieProjectAsync();
             SetProject(created);
             await LoadProjectsAsync(null);
             await LoadSourcesAsync(null);

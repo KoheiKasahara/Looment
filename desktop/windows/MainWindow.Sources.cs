@@ -14,20 +14,12 @@ public partial class MainWindow
 
     private async Task<LocalSourcesState> ReadLocalSourceStateAsync(IHostSession host)
     {
-        try
+        LocalSourcesState state = await host.CallAsync<LocalSourcesState>("local_sources_get", new { });
+        if (!LocalSourceStateMatches(_expectedMode, state))
         {
-            LocalSourcesState state = await host.CallAsync<LocalSourcesState>("local_sources_get", new { });
-            if (LocalSourceStateMatches(_expectedMode, state))
-            {
-                return state;
-            }
             throw new HostFault("protocol_error");
         }
-        catch (HostFault fault) when (!_personalLocal && (fault.Code is "unknown_operation" or "invalid_command"))
-        {
-            // Older hosts can still show the built-in demo source.
-            return new LocalSourcesState("privacy_gate_pending", null);
-        }
+        return state;
     }
 
     internal static bool LocalSourceStateMatches(string mode, LocalSourcesState state) =>

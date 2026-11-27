@@ -27,7 +27,7 @@ internal static partial class Program
             try
             {
                 HostProcess host = HostProcess.Launch(settings => child = Process.Start(settings));
-                window = new MainWindow(host) { Title = "Looment — 実索引5万件の試験" };
+                window = new MainWindow(host, syntheticTest: true) { Title = "Looment — 実索引5万件の試験" };
                 window.Width = window.MinWidth;
                 window.Height = window.MinHeight;
                 window.Show();

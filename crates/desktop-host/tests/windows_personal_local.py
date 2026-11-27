@@ -37,7 +37,12 @@ def run(args):
         assert host.call("hello")["mode"] == "personal_local"
         assert host.call("local_sources_get") == {"state": "personal_local", "source_id": None,
                                                   "source_ids": [], "max_sources": 8}
-        demo = host.call("demo_create")["project"]
+        host.call("demo_create", error="unknown_operation")
+        demo = host.call("project_create", name=None)["project"]
+        db = Path(os.environ["LOCALAPPDATA"]) / f"LoomentPersonalTestCatalog-{args.namespace}" / "catalog/looment-catalog.sqlite"
+        with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as opened:
+            assert opened.execute("SELECT COUNT(*) FROM sources").fetchone() == (0,)
+            assert opened.execute("SELECT COUNT(*) FROM desktop_demo").fetchone() == (0,)
         project = demo["project"]
         assert host.call("sources_page", after=None, limit=10)["items"] == []
         host.call("local_source_prepare", directory=root.anchor, reconnect_source_id=None,

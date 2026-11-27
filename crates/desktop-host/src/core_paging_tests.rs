@@ -62,6 +62,7 @@ fn open_fixture(namespace: &str, project: ProjectId) -> Result<Core> {
     Ok(Core {
         catalog,
         workspace: Arc::new(SyntheticWorkspace::open(namespace)?),
+        workspace_project: None,
         scope: Some(demo::Scope {
             source: DEMO.into(),
             project: project.0,

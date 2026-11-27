@@ -34,7 +34,7 @@ internal static partial class Program
                 Check(hello.Mode == "synthetic_only", "native export test scope");
                 EncoderInfo encoder = await host.CallAsync<EncoderInfo>("encoder_configure", new { directory = encoderDirectory });
                 Check(encoder.State == "verified", "native export test encoder");
-                window = new MainWindow(host, chooseExportDestination: destinations.Dequeue);
+                window = new MainWindow(host, syntheticTest: true, chooseExportDestination: destinations.Dequeue);
                 window.Width = window.MinWidth;
                 window.Height = window.MinHeight;
                 window.Show();

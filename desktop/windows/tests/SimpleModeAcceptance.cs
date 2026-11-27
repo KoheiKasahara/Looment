@@ -29,7 +29,7 @@ internal static partial class Program
             try
             {
                 var host = new FixtureHost(fixtures, editableUnselected: true);
-                window = new MainWindow(host, showWelcomeOnLaunch: true, preferences: prefs)
+                window = new MainWindow(host, syntheticTest: true, showWelcomeOnLaunch: true, preferences: prefs)
                 {
                     Title = "Looment — かんたんモード試験"
                 };

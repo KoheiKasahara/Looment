@@ -54,11 +54,11 @@ public partial class MainWindow : Window
     private readonly Dictionary<long, string> _manualDecisions = [];
 
     internal MainWindow(IHostSession? testHost = null, Func<string?>? chooseExportDestination = null,
-        string expectedMode = "synthetic_only", bool showWelcomeOnLaunch = false, UiPreferences? preferences = null, Func<IHostSession>? launchHost = null)
+        bool syntheticTest = false, bool showWelcomeOnLaunch = false, UiPreferences? preferences = null, Func<IHostSession>? launchHost = null)
     {
         _host = testHost;
         _launchHost = launchHost ?? HostProcess.Launch;
-        _expectedMode = expectedMode;
+        _expectedMode = syntheticTest ? "synthetic_only" : "personal_local";
         _showWelcomeOnLaunch = showWelcomeOnLaunch;
         _preferences = preferences ?? UiPreferences.Default();
         _chooseExportDestination = chooseExportDestination ?? ChooseExportDestination;
@@ -67,11 +67,10 @@ public partial class MainWindow : Window
         {
             EncoderButton.Visibility = Visibility.Collapsed;
             SimpleEncoderButton.Visibility = Visibility.Collapsed;
-            ModeCaption.Text = "個人用プレビュー";
-            PrivacyPreviewNotice.Visibility = Visibility.Visible;
-            DemoButton.Content = "＋ 新しいムービーを作る";
-            ProjectIntro.Text = "PCの中の写真や動画からベストショットを自動で選び、思い出の振り返り動画（MP4）を作れます。写真は外部に送信されないため安心です。";
-            AutomationProperties.SetName(HomeCover, "採用済みの写真");
+        }
+        else
+        {
+            DemoButton.Content = "サンプルで試す";
         }
         FitToWorkArea();
         _jobTimer.Tick += OnJobTimer;
@@ -306,7 +305,7 @@ public partial class MainWindow : Window
     {
         if (!ProcessPrivacy.TryRunNativeDialog("Looment.Desktop.exe", show, out T result))
         {
-            throw new HostFault("privacy_policy");
+            throw new HostFault(ProcessPrivacy.HasRequiredErrorMode() ? "privacy_policy" : "host_restart_required");
         }
         return result;
     }
@@ -721,12 +720,14 @@ public partial class MainWindow : Window
             : _projectsNext is not null ? $"{items.Count} 件表示中（続きあり）" : $"全 {items.Count} 件";
     }
 
+    private Task<ProjectView> CreateMovieProjectAsync() => _personalLocal
+        ? CallAsync<ProjectView>("project_create", new { name = (string?)null })
+        : CallAsync<ProjectView>("demo_create", new { });
+
     private async void CreateDemo(object sender, RoutedEventArgs args) =>
         await RunAsync(async () =>
         {
-            ProjectView created = _personalLocal && ProjectsList.Items.Count > 0
-                ? await CallAsync<ProjectView>("project_create", new { name = (string?)null })
-                : await CallAsync<ProjectView>("demo_create", new { });
+            ProjectView created = await CreateMovieProjectAsync();
             SetProject(created);
             await LoadProjectsAsync(null);
             await UpdateHomeCoverAsync();

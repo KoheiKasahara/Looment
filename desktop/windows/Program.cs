@@ -18,14 +18,15 @@ internal static class Program
         }
         if (!ProcessPrivacy.TryApply(Executable, requireInherited: false, testRejectRemoteDestination: false))
         {
-            MessageBox.Show("ローカル診断の設定を確認できません。アプリを終了します。", "Looment",
+            string reason = Labels.Error(ProcessPrivacy.HasRequiredErrorMode() ? "privacy_policy" : "host_restart_required");
+            MessageBox.Show(reason, "Looment",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return 2;
         }
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ja-JP");
         CultureInfo.CurrentUICulture = CultureInfo.CurrentCulture;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow(expectedMode: "personal_local", showWelcomeOnLaunch: true);
+        var window = new MainWindow(showWelcomeOnLaunch: true);
         var recent = new Queue<long>();
         app.DispatcherUnhandledException += (_, args) =>
         {

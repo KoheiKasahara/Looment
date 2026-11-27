@@ -1,3 +1,9 @@
+-- Stable owner of local job history, including after the first project is deleted.
+CREATE TABLE IF NOT EXISTS desktop_workspace (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    project_id INTEGER NOT NULL CHECK(project_id > 0)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS desktop_demo (
     id INTEGER PRIMARY KEY CHECK(id=1),
     scope BLOB NOT NULL CHECK(length(scope) BETWEEN 2 AND 32768)

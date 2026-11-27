@@ -9,7 +9,7 @@ internal static partial class Program
     private static int RunJobHistoryAcceptance()
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow { Title = "Looment — 保存済み合成ジョブの受入" };
+        var window = new MainWindow(syntheticTest: true) { Title = "Looment — 保存済み合成ジョブの受入" };
         int status = 1;
         app.Startup += async (_, _) =>
         {

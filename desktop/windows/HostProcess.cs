@@ -41,14 +41,17 @@ internal sealed class HostProcess : IHostSession
             RequireInheritedDiagnostics();
             if (!IsLocalAppDirectory(directory))
             {
-                throw new HostFault("privacy_policy");
+                throw new HostFault("app_location_unsafe");
             }
             if (!File.Exists(path))
             {
                 throw new HostFault("host_missing");
             }
-            if (IsRedirected(File.GetAttributes(path)) ||
-                !ProcessPrivacy.ValidateDumpDestination(Executable))
+            if (IsRedirected(File.GetAttributes(path)))
+            {
+                throw new HostFault("app_location_unsafe");
+            }
+            if (!ProcessPrivacy.ValidateDumpDestination(Executable))
             {
                 throw new HostFault("privacy_policy");
             }
@@ -86,21 +89,28 @@ internal sealed class HostProcess : IHostSession
         string? profile = ProcessPrivacy.ReadOrdinaryKnownFolder(Environment.SpecialFolder.UserProfile);
         if (local is null || profile is null || !IsLocalAppDirectory(local) || !IsLocalAppDirectory(profile))
         {
-            throw new HostFault("privacy_policy");
+            throw new HostFault("local_profile_unsafe");
         }
         string scratch = Path.Combine(local, "LoomentDesktopScratch");
-        Directory.CreateDirectory(scratch);
-        if (!IsLocalAppDirectory(scratch))
+        try
         {
-            throw new HostFault("privacy_policy");
+            Directory.CreateDirectory(scratch);
+            if (!IsLocalAppDirectory(scratch))
+            {
+                throw new HostFault("local_scratch_unavailable");
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new HostFault("local_scratch_unavailable");
         }
         string system = Environment.SystemDirectory;
-        string windows = Directory.GetParent(system)?.FullName ?? throw new HostFault("privacy_policy");
+        string windows = Directory.GetParent(system)?.FullName ?? throw new HostFault("host_unavailable");
         var environment = settings.Environment;
         environment.Clear();
         environment["SystemRoot"] = windows;
         environment["WINDIR"] = windows;
-        environment["SystemDrive"] = Path.GetPathRoot(windows)?.TrimEnd('\\') ?? throw new HostFault("privacy_policy");
+        environment["SystemDrive"] = Path.GetPathRoot(windows)?.TrimEnd('\\') ?? throw new HostFault("host_unavailable");
         environment["PATH"] = system;
         environment["LOCALAPPDATA"] = local;
         environment["USERPROFILE"] = profile;

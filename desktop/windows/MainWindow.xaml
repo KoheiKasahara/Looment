@@ -274,8 +274,7 @@
                 <!-- Quiet Sidebar Footer -->
                 <Border Grid.Row="2" BorderBrush="{StaticResource RailDivider}" BorderThickness="0,1,0,0" Padding="14,9,14,10">
                     <StackPanel>
-                        <TextBlock x:Name="ModeCaption" Text="合成素材のみ" Foreground="{StaticResource RailMuted}" FontSize="11" FontWeight="Medium"/>
-                        <TextBlock x:Name="PrivacyPreviewNotice" Visibility="Collapsed" Foreground="#8FA697" FontSize="10.5"
+                        <TextBlock x:Name="LocalProcessingNotice" Foreground="#8FA697" FontSize="10.5"
                                    Text="写真は外部送信せずこのPC内だけで処理します。" TextWrapping="Wrap" Margin="0,3,0,0" LineHeight="15"/>
                         <WrapPanel Margin="0,6,0,0">
                             <Button x:Name="GuideButton" Content="使い方ガイド" Style="{StaticResource RailButton}"
@@ -373,7 +372,7 @@
                                 <StackPanel Margin="0,0,20,0">
                                     <TextBlock Text="思い出の振り返りムービーを作ろう" FontSize="21" FontWeight="Bold"/>
                                     <TextBlock x:Name="ProjectIntro"
-                                               Text="サンプル写真で、読み込み・自動選別・動画書き出しの流れをお試しいただけます。"
+                                               Text="PCの写真や動画を選んで、思い出の振り返りムービーを作れます。"
                                                Style="{StaticResource Body}" Margin="0,5,0,0"/>
 
                                     <!-- 3-Step Visual Overview -->
@@ -395,7 +394,7 @@
                                     </WrapPanel>
 
                                     <WrapPanel Margin="0,10,0,0">
-                                        <Button x:Name="DemoButton" Content="サンプルで試す" Style="{StaticResource Primary}" Click="CreateDemo"
+                                        <Button x:Name="DemoButton" Content="＋ 新しいムービーを作る" Style="{StaticResource Primary}" Click="CreateDemo"
                                                 MinHeight="40" Padding="20,8" Margin="0,0,8,0"/>
                                     </WrapPanel>
                                 </StackPanel>
@@ -403,7 +402,7 @@
                                 <Border x:Name="HomeCoverFrame" Grid.Column="1" Width="188" Height="116" CornerRadius="10"
                                         Background="{StaticResource ImageWell}" BorderBrush="{StaticResource Line}" BorderThickness="1"
                                         Visibility="Collapsed" VerticalAlignment="Center">
-                                    <Image x:Name="HomeCover" Stretch="UniformToFill" AutomationProperties.Name="採用済みの合成写真">
+                                    <Image x:Name="HomeCover" Stretch="UniformToFill" AutomationProperties.Name="採用済みの写真">
                                         <Image.Clip>
                                             <RectangleGeometry Rect="0,0,186,114" RadiusX="9" RadiusY="9"/>
                                         </Image.Clip>

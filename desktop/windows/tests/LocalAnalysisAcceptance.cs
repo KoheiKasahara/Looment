@@ -34,7 +34,9 @@ internal static partial class Program
                     var existing = await host.CallAsync<Page<ProjectInfo>>("projects_page", new { after = (long?)null, limit = 1 });
                     Check(existing.Items.Count == 0, "personal analysis test requires a fresh generated project namespace");
                 }
-                ProjectView project = await host.CallAsync<ProjectView>("demo_create", new { });
+                ProjectView project = personal
+                    ? await host.CallAsync<ProjectView>("project_create", new { name = (string?)null })
+                    : await host.CallAsync<ProjectView>("demo_create", new { });
                 string? output = null;
                 string? source = null;
                 if (fixture is not null)
@@ -51,14 +53,13 @@ internal static partial class Program
                     Check(!File.Exists(output), "fresh test export destination");
                 }
 
-                window = new MainWindow(host, chooseExportDestination: () => output, expectedMode: mode)
+                window = new MainWindow(host, syntheticTest: !personal, chooseExportDestination: () => output)
                 { Title = "Looment 合成画像解析試験" };
                 window.Width = window.MinWidth;
                 window.Height = window.MinHeight;
                 window.Show();
                 await UntilAsync(() => Element<Button>(window, "OpenProjectButton").IsEnabled);
-                Check(Element<TextBlock>(window, "ModeCaption").Text == (personal ? "個人用プレビュー" : "合成素材のみ") &&
-                    Element<TextBlock>(window, "PrivacyPreviewNotice").IsVisible == personal, "linked mode and preview notice");
+                Check(Element<TextBlock>(window, "LocalProcessingNotice").IsVisible, "local processing notice");
                 Click(window, "OpenProjectButton");
                 await UntilAsync(() => Element<TextBlock>(window, "PageContext").Text.Contains(project.Project.Settings.Name));
                 Element<ListBox>(window, "Navigation").SelectedIndex = 1;

@@ -30,6 +30,7 @@ pub struct Core {
     pub catalog: Catalog,
     pub workspace: Arc<SyntheticWorkspace>,
     pub scope: Option<demo::Scope>,
+    workspace_project: Option<i64>,
     project_ids: BTreeSet<i64>,
     enrollment: LocalSourceEnrollment,
 }
@@ -212,8 +213,8 @@ impl Core {
             )
         };
         let workspace = Arc::new(workspace);
-        let (scope, project_ids) = catalog.project_transaction(
-            |tx| -> Result<(Option<demo::Scope>, BTreeSet<i64>)> {
+        let (scope, workspace_project, project_ids) = catalog.project_transaction(
+            |tx| -> Result<(Option<demo::Scope>, Option<i64>, BTreeSet<i64>)> {
                 projects::migrate(tx)?;
                 tx.execute_batch(include_str!("host.sql"))?;
                 let scope: Option<Vec<u8>> = tx
@@ -227,13 +228,16 @@ impl Core {
                 let mut stmt = tx.prepare("SELECT id FROM project_roots")?;
                 let ids: rusqlite::Result<BTreeSet<i64>> =
                     stmt.query_map([], |row| row.get(0))?.collect();
-                Ok((scope, ids?))
+                let workspace_project = tx.query_row(
+                    "SELECT project_id FROM desktop_workspace WHERE id=1", [], |row| row.get(0)
+                ).optional()?;
+                Ok((scope, workspace_project, ids?))
             },
         )?;
         #[cfg(feature = "catalog-scale-test")]
         crate::catalog_scale::check_scope(&mut catalog, &workspace, scope.as_ref())?;
         #[cfg(not(feature = "catalog-scale-test"))]
-        if let Some(scope) = &scope {
+        if !crate::PERSONAL_LOCAL && let Some(scope) = &scope {
             catalog.bind_synthetic_source(
                 &SourceId(scope.source.clone()),
                 &workspace,
@@ -257,9 +261,14 @@ impl Core {
             catalog,
             workspace,
             scope,
+            workspace_project,
             project_ids,
             enrollment,
         })
+    }
+
+    pub fn workspace_project(&self) -> Option<i64> {
+        self.workspace_project.or_else(|| self.scope.as_ref().map(|scope| scope.project))
     }
 
     pub fn source(&self) -> Result<&demo::Scope> {
@@ -280,7 +289,7 @@ impl Core {
     }
 
     pub fn scans_metadata_only(&self, id: &str) -> bool {
-        self.scope.is_some()
+        self.workspace_project().is_some()
             && self
                 .enrollment
                 .sources()
@@ -299,7 +308,7 @@ impl Core {
     }
 
     pub fn require_project(&self, id: ProjectId) -> Result<()> {
-        if self.scope.is_some() && self.project_ids.contains(&id.0) {
+        if self.workspace_project().is_some() && self.project_ids.contains(&id.0) {
             Ok(())
         } else {
             Err(Fault::new("project_missing"))
@@ -320,6 +329,7 @@ impl Core {
         settings
     }
 
+    #[cfg(feature = "synthetic-test")]
     fn init_scope(&mut self, worker: &MediaWorker, settings: &ProjectSettings) -> Result<ProjectState> {
         let directory = self.workspace.create_source_directory()?;
         let files = demo::create(&self.workspace, &directory)?;
@@ -348,6 +358,7 @@ impl Core {
         Ok(project)
     }
 
+    #[cfg(feature = "synthetic-test")]
     fn create_demo(&mut self, worker: &MediaWorker) -> Result<Value> {
         if let Some(scope) = &self.scope
             && self.project_ids.contains(&scope.project)
@@ -365,17 +376,25 @@ impl Core {
         }))
     }
 
-    fn create_project(&mut self, worker: &MediaWorker, name: Option<String>) -> Result<Value> {
+    fn create_project(&mut self, _worker: &MediaWorker, name: Option<String>) -> Result<Value> {
         let settings = self.default_project_settings(name.as_deref());
-        let project = if self.scope.is_none() {
-            self.init_scope(worker, &settings)?
-        } else {
-            let project = self
-                .catalog
-                .project_transaction(|tx| projects::create_project(tx, &settings).map_err(Fault::from))?;
-            self.project_ids.insert(project.project.0);
-            project
-        };
+        #[cfg(feature = "synthetic-test")]
+        if self.scope.is_none() {
+            let project = self.init_scope(_worker, &settings)?;
+            return Ok(json!(ProjectView { project, plan: None }));
+        }
+        let first_local_project = self.personal_local() && self.workspace_project().is_none();
+        let project = self.catalog.project_transaction(|tx| -> Result<_> {
+            let project = projects::create_project(tx, &settings)?;
+            if first_local_project {
+                tx.execute("INSERT INTO desktop_workspace(id,project_id) VALUES(1,?1)", [project.project.0])?;
+            }
+            Ok(project)
+        })?;
+        if first_local_project {
+            self.workspace_project = Some(project.project.0);
+        }
+        self.project_ids.insert(project.project.0);
         Ok(json!(ProjectView {
             project,
             plan: None
@@ -463,8 +482,8 @@ impl Core {
 
     fn read_sources(&self) -> Vec<SourceId> {
         let mut sources = Vec::with_capacity(2);
-        if let Some(scope) = &self.scope {
-            if !self.personal_local() {
+        if self.workspace_project().is_some() {
+            if !self.personal_local() && let Some(scope) = &self.scope {
                 sources.push(SourceId(scope.source.clone()));
             }
             sources.extend(self.enrollment.sources().iter().cloned());
@@ -696,14 +715,14 @@ impl Core {
         worker: &MediaWorker,
     ) -> Result<Value> {
         match request.op.as_str() {
+            #[cfg(feature = "synthetic-test")]
             "demo_create" => self.create_demo(worker),
             "local_sources_get" => {
                 let source_id = self
-                    .scope
-                    .as_ref()
+                    .workspace_project()
                     .and(self.enrollment.source())
                     .map(|id| &id.0);
-                let source_ids: Vec<&str> = if self.scope.is_some() {
+                let source_ids: Vec<&str> = if self.workspace_project().is_some() {
                     self.enrollment.sources().iter().map(|id| id.0.as_str()).collect()
                 } else {
                     Vec::new()
@@ -722,7 +741,7 @@ impl Core {
                     source_id: String,
                 }
                 let args: Args = request.decode()?;
-                self.source()?;
+                self.workspace_project().ok_or_else(|| Fault::new("project_missing"))?;
                 self.enrollment
                     .detach(&mut self.catalog, &SourceId(args.source_id))?;
                 Ok(json!({"removed":true}))
@@ -731,7 +750,7 @@ impl Core {
                 let args: LocalPrepareArgs = request.decode()?;
                 if self.enrollment.state() != looment_catalog::LocalSourceState::PrivacyGatePending
                 {
-                    self.source()?;
+                    self.workspace_project().ok_or_else(|| Fault::new("project_missing"))?;
                 }
                 let intent = args
                     .reconnect_source_id
@@ -760,7 +779,7 @@ impl Core {
             }
             "projects_page" => {
                 let args: PageArgs<i64> = request.decode()?;
-                let rows = if self.scope.is_some() {
+                let rows = if self.workspace_project().is_some() {
                     self.catalog.project_transaction(|tx| {
                         projects::project_page(tx, args.after.map(ProjectId), args.limit + 1)
                             .map_err(Fault::from)
