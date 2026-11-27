@@ -9,12 +9,10 @@
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
-use windows_sys::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-};
+use windows_sys::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows_sys::core::{GUID, HRESULT};
 
-use crate::Skip;
+use crate::{Skip, com::Apartment};
 
 const CLSID_WIC_IMAGING_FACTORY: GUID = GUID::from_u128(0xcacaf262_9370_4615_a13b_9f5539da4c0a);
 const IID_IWIC_IMAGING_FACTORY: GUID = GUID::from_u128(0xec5ec8a9_c395_4314_9c77_54d7a935ff70);
@@ -22,7 +20,6 @@ const GUID_WIC_PIXEL_FORMAT_24BPP_RGB: GUID =
     GUID::from_u128(0x6fddc324_4e03_4bfe_b185_3d77768dc90d);
 /// The codec is missing: WINCODEC_ERR_COMPONENTNOTFOUND.
 const WINCODEC_ERR_COMPONENTNOTFOUND: HRESULT = 0x88982F50_u32 as HRESULT;
-const RPC_E_CHANGED_MODE: HRESULT = 0x80010106_u32 as HRESULT;
 
 type Unknown = *mut c_void;
 
@@ -139,11 +136,8 @@ fn check(result: HRESULT) -> Result<(), Skip> {
 /// stored (Windows does not apply the file's rotation).
 pub(crate) fn decode_rgb(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Skip> {
     let length = u32::try_from(bytes.len()).map_err(|_| Skip::EncodedLimit)?;
+    let _apartment = Apartment::enter()?;
     unsafe {
-        let init = CoInitializeEx(null_mut(), COINIT_MULTITHREADED as u32);
-        if init < 0 && init != RPC_E_CHANGED_MODE {
-            return Err(Skip::CodecUnavailable);
-        }
         let mut raw = null_mut();
         if CoCreateInstance(
             &CLSID_WIC_IMAGING_FACTORY,

@@ -1,5 +1,7 @@
 //! Local JPEG/PNG analysis with a shared admission budget. All source access is read-only.
 
+#[cfg(windows)]
+mod com;
 mod header;
 mod heif;
 mod inventory;
@@ -309,7 +311,10 @@ fn video_capture(filmed: Option<video::Filmed>) -> CaptureTime {
         }) => (year, month, day, hour, minute, second, offset_minutes),
         Some(video::Filmed::Utc(unix)) => {
             // Only UTC is stored; show it in this PC's time zone.
-            let offset = local_offset_minutes();
+            #[cfg(windows)]
+            let offset = video::zone_offset_minutes(unix, None).unwrap_or(0);
+            #[cfg(not(windows))]
+            let offset = 0;
             let (year, month, day, hour, minute, second) = video::civil(unix, offset);
             (year, month, day, hour, minute, second, offset)
         }
@@ -329,29 +334,6 @@ fn video_capture(filmed: Option<video::Filmed>) -> CaptureTime {
         },
         offset_status: OffsetStatus::Valid,
     }
-}
-
-#[cfg(windows)]
-fn local_offset_minutes() -> i16 {
-    use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
-    let mut zone = TIME_ZONE_INFORMATION::default();
-    // 2 = TIME_ZONE_ID_DAYLIGHT; 0xFFFFFFFF = failure.
-    let state = unsafe { GetTimeZoneInformation(&mut zone) };
-    if state == u32::MAX {
-        return 0;
-    }
-    let bias = zone.Bias
-        + if state == 2 {
-            zone.DaylightBias
-        } else {
-            zone.StandardBias
-        };
-    (-bias).clamp(-1439, 1439) as i16
-}
-
-#[cfg(not(windows))]
-fn local_offset_minutes() -> i16 {
-    0
 }
 
 #[cfg(windows)]

@@ -147,22 +147,23 @@ fn read_capture(raw: &Exif) -> Option<CaptureTime> {
 }
 
 fn valid_date(date: &DateTime) -> bool {
-    let days = match date.month {
+    valid_day(date.year, date.month, date.day)
+        && date.hour < 24
+        && date.minute < 60
+        && date.second < 60
+}
+
+pub(crate) fn valid_day(year: u16, month: u8, day: u8) -> bool {
+    let days = match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
-        2 if date.year.is_multiple_of(4)
-            && (!date.year.is_multiple_of(100) || date.year.is_multiple_of(400)) =>
-        {
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
             29
         }
         2 => 28,
         _ => 0,
     };
-    date.year > 0
-        && (1..=days).contains(&date.day)
-        && date.hour < 24
-        && date.minute < 60
-        && date.second < 60
+    year > 0 && (1..=days).contains(&day)
 }
 
 fn valid_offset(offset: &[u8]) -> bool {

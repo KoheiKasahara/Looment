@@ -192,14 +192,20 @@ pub(crate) fn parse(input: &mut (impl Read + Seek), size: u64) -> Result<VideoIn
         if timescale > 0 && duration != u64::MAX && duration != u64::from(u32::MAX) {
             duration_ms = duration.saturating_mul(1000) / timescale;
         }
-        // Zero means "not recorded"; anything before 2000 is a camera default.
-        let unix = created as i64 - QUICKTIME_EPOCH_OFFSET;
-        if unix > 946_684_800 {
+        // Ignore unset/camera-default dates and dates beyond the four-digit capture year.
+        if let Some(unix) = i64::try_from(created)
+            .ok()
+            .map(|value| value - QUICKTIME_EPOCH_OFFSET)
+            && (946_684_800..=253_402_300_799).contains(&unix)
+        {
             filmed = Some(Filmed::Utc(unix));
         }
     }
-    if let Some(local) = apple_creation_date(input, &moov_children, &mut budget)? {
-        filmed = Some(local);
+    match apple_creation_date(input, &moov_children, &mut budget) {
+        Ok(Some(local)) => filmed = Some(local),
+        // A broken optional metadata box still leaves the movie header's time usable.
+        Ok(None) | Err(Skip::Malformed) => {}
+        Err(error) => return Err(error),
     }
 
     let mut video = None;
@@ -306,16 +312,40 @@ fn video_track(
     Ok(Some((width, height, rotation, codec, track_ms)))
 }
 
-/// `moov/meta` with `keys` and `ilst`, as written by iPhones.
+/// Look for keyed metadata in either the movie or its user-data box.
 fn apple_creation_date(
     input: &mut (impl Read + Seek),
     moov: &[Header],
     budget: &mut usize,
 ) -> Result<Option<Filmed>, Skip> {
-    let Some(meta) = moov.iter().find(|header| &header.kind == b"meta") else {
+    if let Some(meta) = moov.iter().find(|header| &header.kind == b"meta") {
+        match keyed_creation_date(input, meta, budget) {
+            Ok(None) | Err(Skip::Malformed) => {}
+            result => return result,
+        }
+    }
+    let Some(udta) = moov.iter().find(|header| &header.kind == b"udta") else {
         return Ok(None);
     };
-    let parts = children(input, meta.body, meta.body + meta.length, budget)?;
+    let parts = children(input, udta.body, udta.body + udta.length, budget)?;
+    let Some(meta) = parts.iter().find(|header| &header.kind == b"meta") else {
+        return Ok(None);
+    };
+    keyed_creation_date(input, meta, budget)
+}
+
+fn keyed_creation_date(
+    input: &mut (impl Read + Seek),
+    meta: &Header,
+    budget: &mut usize,
+) -> Result<Option<Filmed>, Skip> {
+    // QuickTime places child atoms directly in meta. ISO BMFF prefixes them
+    // with a four-byte version and flags field.
+    let mut start = meta.body;
+    if meta.length >= 4 && read_exact(input, start, 4)? == [0; 4] {
+        start += 4;
+    }
+    let parts = children(input, start, meta.body + meta.length, budget)?;
     let (Some(keys), Some(ilst)) = (
         parts.iter().find(|header| &header.kind == b"keys"),
         parts.iter().find(|header| &header.kind == b"ilst"),
@@ -359,8 +389,21 @@ fn parse_iso_date(text: &[u8]) -> Option<Filmed> {
         .ok()?
         .trim_end_matches('\0')
         .trim();
-    let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<u16>().ok();
-    if text.len() < 19 || text.as_bytes()[4] != b'-' || text.as_bytes()[10] != b'T' {
+    let number = |range: std::ops::Range<usize>| {
+        let digits = text.get(range)?;
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse::<u16>().ok()
+    };
+    let bytes = text.as_bytes();
+    if bytes.len() < 19
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
         return None;
     }
     let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
@@ -368,27 +411,30 @@ fn parse_iso_date(text: &[u8]) -> Option<Filmed> {
     let mut zone = &text[19..];
     if let Some(rest) = zone.strip_prefix('.') {
         zone = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        if zone.len() == rest.len() {
+            return None;
+        }
     }
-    let offset_minutes = match zone.as_bytes().first()? {
-        b'Z' => 0,
-        sign @ (b'+' | b'-') => {
-            let digits: String = zone[1..].chars().filter(char::is_ascii_digit).collect();
-            if digits.len() != 4 {
+    let offset_minutes = match zone.as_bytes() {
+        b"Z" => 0,
+        [sign @ (b'+' | b'-'), h1, h2, m1, m2] | [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2] => {
+            if ![h1, h2, m1, m2].into_iter().all(u8::is_ascii_digit) {
                 return None;
             }
-            let hours: i16 = digits[0..2].parse().ok()?;
-            let minutes: i16 = digits[2..4].parse().ok()?;
-            let total = hours * 60 + minutes;
+            let hours = (h1 - b'0') * 10 + (h2 - b'0');
+            let minutes = (m1 - b'0') * 10 + (m2 - b'0');
+            if hours >= 24 || minutes >= 60 {
+                return None;
+            }
+            let total = i16::from(hours) * 60 + i16::from(minutes);
             if *sign == b'-' { -total } else { total }
         }
         _ => return None,
     };
-    ((1..=12).contains(&month)
-        && (1..=31).contains(&day)
+    (crate::metadata::valid_day(year, month as u8, day as u8)
         && hour < 24
         && minute < 60
-        && second < 61
-        && offset_minutes.abs() < 24 * 60)
+        && second < 60)
         .then_some(Filmed::Local {
             year,
             month: month as u8,
@@ -398,6 +444,45 @@ fn parse_iso_date(text: &[u8]) -> Option<Filmed> {
             second: second as u8,
             offset_minutes,
         })
+}
+
+/// Offset in effect at capture time, using the PC's zone when none is supplied.
+#[cfg(windows)]
+pub(crate) fn zone_offset_minutes(
+    unix: i64,
+    zone: Option<&windows_sys::Win32::System::Time::DYNAMIC_TIME_ZONE_INFORMATION>,
+) -> Option<i16> {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{
+        FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTimeEx,
+    };
+
+    const WINDOWS_EPOCH_OFFSET: i64 = 11_644_473_600;
+    const TICKS_PER_SECOND: i64 = 10_000_000;
+    let ticks = unix
+        .checked_add(WINDOWS_EPOCH_OFFSET)?
+        .checked_mul(TICKS_PER_SECOND)?;
+    let file_time = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    let mut local_file_time = FILETIME::default();
+    let zone = zone.map_or(std::ptr::null(), std::ptr::from_ref);
+    // Interpret the local wall clock in the same epoch to measure the offset,
+    // including when the local and UTC dates fall on different days.
+    unsafe {
+        if FileTimeToSystemTime(&file_time, &mut utc) == 0
+            || SystemTimeToTzSpecificLocalTimeEx(zone, &utc, &mut local) == 0
+            || SystemTimeToFileTime(&local, &mut local_file_time) == 0
+        {
+            return None;
+        }
+    }
+    let local_ticks = (i64::from(local_file_time.dwHighDateTime) << 32)
+        | i64::from(local_file_time.dwLowDateTime);
+    i16::try_from((local_ticks - ticks) / (60 * TICKS_PER_SECOND)).ok()
 }
 
 /// Civil date and time (UTC) for seconds since 1970, shifted by `offset`
@@ -441,6 +526,10 @@ pub(crate) mod tests {
     /// A synthetic phone clip: 1920x1080 H.264 rotated 90 degrees clockwise,
     /// 3.5 s long, filmed 2024-05-01 10:20:30 in Japan.
     pub(crate) fn synthetic(apple_date: bool) -> Vec<u8> {
+        synthetic_with_meta(apple_date, false)
+    }
+
+    fn synthetic_with_meta(apple_date: bool, iso_meta: bool) -> Vec<u8> {
         let ftyp = boxed(b"ftyp", b"qt  \0\0\0\0qt  ");
         let mut mvhd = vec![0; 4];
         // 2024-05-01T01:20:30Z in seconds since 1904.
@@ -487,9 +576,15 @@ pub(crate) mod tests {
             let mut data = vec![0, 0, 0, 1, 0, 0, 0, 0];
             data.extend_from_slice(b"2024-05-01T10:20:30+0900");
             let item = boxed(&1_u32.to_be_bytes(), &boxed(b"data", &data));
-            let mut meta = boxed(b"keys", &keys);
+            let mut meta = if iso_meta { vec![0; 4] } else { Vec::new() };
+            meta.extend(boxed(b"keys", &keys));
             meta.extend(boxed(b"ilst", &item));
-            moov.extend(boxed(b"meta", &meta));
+            let meta = boxed(b"meta", &meta);
+            if iso_meta {
+                moov.extend(boxed(b"udta", &meta));
+            } else {
+                moov.extend(meta);
+            }
         }
         let mut file = ftyp;
         file.extend(boxed(b"mdat", &[0; 64]));
@@ -519,6 +614,60 @@ pub(crate) mod tests {
                 offset_minutes: 540
             })
         );
+    }
+
+    #[test]
+    fn reads_apple_creation_time_in_an_iso_meta_full_box() {
+        let mut file = synthetic_with_meta(true, true);
+        let info = parse(&mut Cursor::new(&file), file.len() as u64).unwrap();
+        assert_eq!(info.filmed, parse_iso_date(b"2024-05-01T10:20:30+09:00"));
+
+        // A malformed direct meta box must not hide a valid date in udta/meta.
+        let moov = file
+            .windows(4)
+            .position(|window| window == b"moov")
+            .unwrap()
+            - 4;
+        file.extend(boxed(b"meta", b"\0\0\0\x03keys"));
+        let size = (file.len() - moov) as u32;
+        file[moov..moov + 4].copy_from_slice(&size.to_be_bytes());
+        assert_eq!(
+            parse(&mut Cursor::new(&file), file.len() as u64)
+                .unwrap()
+                .filmed,
+            info.filmed
+        );
+    }
+
+    #[test]
+    fn malformed_optional_creation_metadata_keeps_the_movie_header_time() {
+        let mut file = synthetic_with_meta(true, true);
+        let keys = file
+            .windows(4)
+            .position(|window| window == b"keys")
+            .unwrap();
+        file[keys - 4..keys].copy_from_slice(&3_u32.to_be_bytes());
+        let info = parse(&mut Cursor::new(&file), file.len() as u64).unwrap();
+        assert_eq!(info.filmed, Some(Filmed::Utc(1_714_526_430)));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn applies_daylight_saving_at_the_recording_instant() {
+        use windows_sys::Win32::System::Time::DYNAMIC_TIME_ZONE_INFORMATION;
+
+        let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+        for (out, unit) in zone
+            .TimeZoneKeyName
+            .iter_mut()
+            .zip("Eastern Standard Time".encode_utf16())
+        {
+            *out = unit;
+        }
+        // 2024-03-10, just before and at the 07:00 UTC transition.
+        assert_eq!(zone_offset_minutes(1_710_053_999, Some(&zone)), Some(-300));
+        assert_eq!(zone_offset_minutes(1_710_054_000, Some(&zone)), Some(-240));
+        assert!(zone_offset_minutes(1_710_054_000, None).is_some());
     }
 
     #[test]
@@ -564,6 +713,10 @@ pub(crate) mod tests {
             })
         );
         assert!(parse_iso_date(b"2023-13-01T00:00:00Z").is_none());
+        assert!(parse_iso_date(b"2023-02-29T12:00:00Z").is_none());
+        assert!(parse_iso_date(b"2024-02-29T12:00:00.123Z").is_some());
+        assert!(parse_iso_date(b"2024-05-01T10:00:00+09:60").is_none());
+        assert!(parse_iso_date(b"2024-05-01T10:00:00Zjunk").is_none());
         assert!(parse_iso_date(b"garbage").is_none());
     }
 }
