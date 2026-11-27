@@ -1118,7 +1118,11 @@ fn export(
             },
         )
     }) {
-        return Err(Fault::new("demo_scope_invalid"));
+        return Err(Fault::new(if core.personal_local() {
+            "source_unavailable"
+        } else {
+            "demo_scope_invalid"
+        }));
     }
     let encoder = VerifiedEncoder::open(directory.ok_or_else(|| Fault::new("encoder_unverified"))?)
         .map_err(|_| Fault::new("encoder_unverified"))?;
@@ -1142,7 +1146,8 @@ fn export(
             break;
         }
         after = rows.last().map(|root| root.source_id.clone());
-        if protected.len() > 512 {
+        // Removed personal folders remain protected output paths throughout the workspace's history.
+        if !core.personal_local() && protected.len() > 512 {
             return Err(Fault::new("demo_scope_invalid"));
         }
     }

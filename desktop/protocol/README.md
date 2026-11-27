@@ -31,6 +31,8 @@ UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコー�
 
 `project_candidates_page` は許可された保存元の現在のカタログを `media_id` 順に返す。各行の `selected` と0始まりの `slot` は保存済み選別版の全枠と、素材ID・素材revisionの組で照合する。同じファイルの別revisionや書き出しに使う完全一致コピーは元の採用枠を継承しない。 `filter` は `all`、`selected`、`not_selected`。変更したフィルターや選別版では `after:null` から始める。元の選別版と選別後の保存元利用可否は独立して表示できる。
 
+候補行の任意項目 `manual_decision` は、指定した選別版でその素材ID・素材revisionに保存された `Pin`、`Include`、`Exclude` または null を返す。`has_manual_edit` は、その行に「手動編集を解除」で取り消せる個別編集があることを示す。
+
 更新は `project_id` と `expected_revision` を要求する。再選別前の更新応答に `plan:null` があり得る。`apply_edits`・`undo`・`redo` に任意の `reselect:true` を付けると、同じトランザクションで再選別も保存し、新しい `plan` を返す。再選別できない場合は編集も保存しない。WPFはこの形で編集する。書き出しは現在版の保存済み計画に対する明示操作であり、要確認が残る場合は `selection_plan_needs_review` を返す。`music_path` はネイティブのファイル選択で得たローカルの音楽ファイルで、省略または null なら無音。ホストは要求時にファイルをハッシュするため、WPF はこの操作に長い timeout を使う。BGM に対応しないエンコーダでは `encoder_soundtrack_required` を返す。ジョブのキーは `kind` と `job_id`。進捗の母数が未確定なら `total:null`、リトライは実際に使うジョブキーを返す。
 
 `jobs_page` は `before:null` から始め、古い履歴には前回の `next_before` を渡す。件数は最大100件で、対象が一つもない場合や末尾には `next_before:null` を返す。各行は `job_get` と同じ状態、進捗、理由コードを返す。保存先や保存元のパスは含めない。書き出し先は、WPFが今回の起動中に自分で選んだ場合に限って保持する。処理中の履歴要求には `host_busy` を返す。

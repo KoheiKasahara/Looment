@@ -827,6 +827,8 @@
         "capture": {"anyOf":[{"$ref":"#/$defs/Capture"},{"type":"null"}]},
         "reason": {"anyOf":[{"$ref":"#/$defs/ErrorCode"},{"type":"null"}]},
         "selected": {"type":"boolean"},
+        "manual_decision": {"enum":["Pin","Include","Exclude",null]},
+        "has_manual_edit": {"type":"boolean"},
         "slot": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]}
       },
       "required": ["media_id","revision_id","available","pending_analysis","thumbnail_ready","format","capture","reason","selected","slot"],

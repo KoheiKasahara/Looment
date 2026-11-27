@@ -333,6 +333,31 @@ fn provider_flags_never_trigger_reads_and_intake_is_single_file() -> Test {
 }
 
 #[test]
+fn cancelled_scan_does_not_mark_a_vanished_file_missing() -> Test {
+    let (_, folder, mut catalog, worker) = setup()?;
+    let original = folder.join("original.jpg");
+    fs::write(&original, JPEG)?;
+    let id = catalog.register_source(&worker, SourceKind::NativeLocal, &folder)?;
+    scan(&mut catalog, &worker, &id, false)?;
+    fs::remove_file(original)?;
+
+    let cancelled = catalog.queue_scan(&id, false)?;
+    let checkpoints = AtomicUsize::new(0);
+    let result = catalog
+        .run_next(&worker, TWENTY, || {
+            checkpoints.fetch_add(1, Ordering::Relaxed) >= 1
+        })?
+        .unwrap();
+    assert_eq!(
+        (result.id, result.state, result.missing),
+        (cancelled, JobState::Cancelled, 0)
+    );
+    let entries = catalog.source_entries_page(&id, None, 1)?;
+    assert_ne!(entries[0].status, EntryStatus::Missing);
+    Ok(())
+}
+
+#[test]
 fn worker_timeout_does_not_commit_missing_and_restore_reopens() -> Test {
     let (name, folder, mut catalog, worker) = setup()?;
     let original = folder.join("original.jpg");
@@ -357,18 +382,6 @@ fn worker_timeout_does_not_commit_missing_and_restore_reopens() -> Test {
         before.revision_id
     );
     assert!(!catalog.selection_page(None, 10)?[0].available);
-    let cancelled = catalog.queue_scan(&id, false)?;
-    let checkpoints = AtomicUsize::new(0);
-    let result = catalog
-        .run_next(&worker, TWENTY, || {
-            checkpoints.fetch_add(1, Ordering::Relaxed) >= 1
-        })?
-        .unwrap();
-    assert_eq!(
-        (result.id, result.state, result.missing),
-        (cancelled, JobState::Cancelled, 0)
-    );
-
     let abandoned = catalog.queue_scan(&id, false)?;
     catalog.project_transaction::<_, rusqlite::Error>(|tx| {
         tx.execute("UPDATE jobs SET state=1 WHERE id=?1", [abandoned.0])?;

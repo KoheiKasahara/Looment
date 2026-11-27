@@ -24,6 +24,21 @@ def digests(namespace):
         return [value for value, in opened.execute("SELECT lower(hex(g.sha256)) FROM revisions r JOIN content_groups g ON g.id=r.group_id")]
 
 
+def seed_removed_folders(db, parent):
+    # Long-lived workspaces retain removed folders as protected output destinations.
+    with sqlite3.connect(db) as opened:
+        for i in range(600):
+            source = f"00000000-0000-4000-8000-{i:012x}"
+            root = str(parent / str(i)).encode("utf-16le")
+            opened.execute("INSERT INTO sources(id,kind,root,identity) VALUES (?,0,?,?)",
+                           (source, root, i.to_bytes(24, "big")))
+            opened.execute("INSERT INTO metadata_only_sources VALUES (?)", (source,))
+            opened.execute("INSERT INTO detached_sources VALUES (?)", (source,))
+    retired = parent / "599"
+    retired.mkdir(parents=True)
+    return retired
+
+
 def run(args):
     args.scratch.mkdir()
     fixture = args.scratch / "external-fixture"
@@ -43,6 +58,9 @@ def run(args):
         with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as opened:
             assert opened.execute("SELECT COUNT(*) FROM sources").fetchone() == (0,)
             assert opened.execute("SELECT COUNT(*) FROM desktop_demo").fetchone() == (0,)
+        host.close()
+        retired = seed_removed_folders(db, args.scratch / "外したフォルダー")
+        host = Host(args.host, synchronized_fixture=synchronized)
         project = demo["project"]
         assert host.call("sources_page", after=None, limit=10)["items"] == []
         host.call("local_source_prepare", directory=root.anchor, reconnect_source_id=None,
@@ -59,6 +77,8 @@ def run(args):
         proposal = prepare(host, root)
         confirm(host, old, "source_confirmation_invalid")
         source = confirm(host, proposal)["source_id"]
+        source_page = host.call("sources_page", after=None, limit=10)
+        assert [row["source_id"] for row in source_page["items"]] == [source]
         confirm(host, proposal, "source_confirmation_invalid")
         analysis_prompt(host, source, "source_unavailable")
         host.wait(host.call("scan_start", source_id=source))
@@ -77,6 +97,7 @@ def run(args):
         assert len(slots) == 3 and any(slot["selected"] == key and slot["reason"] == "Pinned" for slot in slots)
         assert host.call("encoder_configure", directory=str(args.encoder))["state"] == "verified"
         protected_attempt(host, project, revision, root / "保護.mp4", "export_path_unsafe")
+        protected_attempt(host, project, revision, retired / "保護.mp4", "export_path_unsafe")
         output = args.scratch / "合成出力.mp4"
         host.wait(host.call("export_start", project_id=project, expected_revision=revision, output_path=str(output)))
         check_mp4(output, args.encoder)
@@ -97,6 +118,13 @@ def run(args):
             analysis(host, source)
             changed = next(row for row in rows(host, source) if row["format"] == "png")
             assert changed["media_id"] == key["media_id"] and changed["revision_id"] != key["revision_id"]
+            page = host.call("project_candidates_page", project_id=project, selection_revision=revision,
+                             after=None, limit=10, filter="all")
+            changed_card = next(row for row in page["items"] if row["media_id"] == key["media_id"])
+            assert changed_card["revision_id"] == changed["revision_id"]
+            assert changed_card["has_manual_edit"] is False and changed_card["manual_decision"] is None
+            protected_attempt(host, project, revision, args.scratch / "再解析後の古い計画.mp4",
+                              "source_unavailable", "blocked")
         finally:
             image.write_bytes(original)
             os.utime(image, ns=(stat.st_atime_ns, stat.st_mtime_ns))
@@ -105,6 +133,15 @@ def run(args):
         host = Host(args.host, synchronized_fixture=synchronized)
         assert host.call("local_sources_get") == {"state": "personal_local", "source_id": source,
                                                   "source_ids": [source], "max_sources": 8}
+        child = root / "記念日"
+        confirm(host, prepare(host, child), "source_eligibility_unverified")
+        host.call("local_source_remove", source_id=source)
+        nested = confirm(host, prepare(host, child))["source_id"]
+        confirm(host, prepare(host, root), "source_eligibility_unverified")
+        host.call("local_source_remove", source_id=nested)
+        assert confirm(host, prepare(host, root))["source_id"] == source
+        assert host.call("local_sources_get")["source_ids"] == [source]
+        assert snapshot(root) == before
         print("personal consent, actual SHA-256 and thumbnail, verified 90-frame MP4, stale-file refusal and persistence passed")
     finally:
         host.close(kill=host.proc.poll() is not None)
