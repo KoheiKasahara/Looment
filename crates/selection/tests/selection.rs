@@ -278,6 +278,22 @@ fn sparse_bins_and_even_days_avoid_chronological_and_listing_bias() {
             .collect::<Vec<_>>(),
         [1, 5, 8]
     );
+    // Open endpoints use the observed range, including days occupied only by a pin.
+    for (first, last) in [
+        (Day::MIN, settings.period.last),
+        (settings.period.first, Day::MAX),
+        (Day::MIN, Day::MAX),
+    ] {
+        let open = Settings {
+            period: Period { first, last },
+            ..settings
+        };
+        assert_eq!(plan(&small, &[], &open).unwrap().slots, selected.slots);
+        assert_eq!(
+            plan(&small, &[adjustment], &open).unwrap().slots,
+            with_pin.slots
+        );
+    }
 
     let dense: Vec<_> = (0..105)
         .map(|id| {
