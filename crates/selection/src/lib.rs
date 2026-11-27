@@ -17,7 +17,7 @@ pub use group::{
 };
 pub use time::{Capture, CivilTime, Day, Period};
 
-pub const SELECTION_VERSION: &str = "looment-selection-v2-poc";
+pub const SELECTION_VERSION: &str = "looment-selection-v3";
 pub const IMAGE_NORMALIZATION_VERSION: &str = looment_images::NORMALIZATION_VERSION;
 pub const IMAGE_HASH_VERSION: &str = looment_images::HASH_VERSION;
 

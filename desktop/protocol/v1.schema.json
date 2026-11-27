@@ -629,7 +629,7 @@
         "selected": {"$ref":"#/$defs/AssetKey"},
         "source": {"$ref":"#/$defs/AssetKey"},
         "content": {"$ref":"#/$defs/Content"},
-        "reason": {"enum":["Pinned","Included","ManualOrder","TimeBin","RoundRobin"]},
+        "reason": {"enum":["Pinned","Included","ManualOrder","TimeBin","RoundRobin","Undated"]},
         "manual": {"anyOf":[{"$ref":"#/$defs/Manual"},{"type":"null"}]},
         "capture": {"anyOf":[{"$ref":"#/$defs/Capture"},{"type":"null"}]},
         "event": {"anyOf":[{"$ref":"#/$defs/Event"},{"type":"null"}]},
