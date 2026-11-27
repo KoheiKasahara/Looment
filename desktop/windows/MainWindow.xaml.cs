@@ -50,8 +50,8 @@ public partial class MainWindow : Window
     private readonly bool _showWelcomeOnLaunch;
     private readonly UiPreferences _preferences;
     private long? _projectsNext;
-    private readonly HashSet<long> _knownEdited = [];
-    private readonly Dictionary<long, string> _manualDecisions = [];
+    // Older hosts and non-candidate views can omit manual edit metadata.
+    private readonly Dictionary<AssetKey, string?> _sessionEdits = [];
 
     internal MainWindow(IHostSession? testHost = null, Func<string?>? chooseExportDestination = null,
         bool syntheticTest = false, bool showWelcomeOnLaunch = false, UiPreferences? preferences = null, Func<IHostSession>? launchHost = null)
@@ -62,6 +62,7 @@ public partial class MainWindow : Window
         _showWelcomeOnLaunch = showWelcomeOnLaunch;
         _preferences = preferences ?? UiPreferences.Default();
         _chooseExportDestination = chooseExportDestination ?? ChooseExportDestination;
+        ChooseMusicFile = ShowMusicFileDialog;
         InitializeComponent();
         if (_personalLocal)
         {
@@ -627,14 +628,13 @@ public partial class MainWindow : Window
         UndoButton.IsEnabled = TimelineUndoButton.IsEnabled = project && _view!.Project.CanUndo;
         RedoButton.IsEnabled = TimelineRedoButton.IsEnabled = project && _view!.Project.CanRedo;
         PinButton.IsEnabled = IncludeButton.IsEnabled = ExcludeButton.IsEnabled = editable;
-        ClearSelectedButton.IsEnabled = editable && CurrentPhoto()?.Asset is AssetKey editKey &&
-            (_knownEdited.Contains(editKey.MediaId) || _slots.Any(slot => slot.Selected == editKey && slot.Manual is not null));
+        ClearSelectedButton.IsEnabled = editable && CanClearPhoto(CurrentPhoto());
         SaveCorrectionButton.IsEnabled = editable;
         SaveEventButton.IsEnabled = editable;
         CatalogFilter.IsEnabled = project && _view!.Plan is not null;
         CatalogViewModeButton.IsEnabled = active;
-        PrevCatalogButton.IsEnabled = active && _catalogBack.Count > 0;
-        NextCatalogButton.IsEnabled = active && _catalogNext is not null;
+        PrevCatalogButton.IsEnabled = active && _catalogPages.CanGoBack;
+        NextCatalogButton.IsEnabled = active && _catalogPages.Next is not null;
         NoticeUseSlotCountButton.IsEnabled = TimelineUseSlotCountButton.IsEnabled = project;
         NextBurstButton.IsEnabled = active && _burstNext is not null;
         NextBurstButton.Visibility = _burstNext is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -952,11 +952,9 @@ public partial class MainWindow : Window
         bool switchedProject = _view?.Project.Project != view.Project.Project;
         if (switchedProject)
         {
-            _knownEdited.Clear();
-            _manualDecisions.Clear();
+            _sessionEdits.Clear();
             _simpleFilter = "all";
-            _simpleCatalogBack.Clear();
-            _simpleCatalogNext = _simpleCatalogAfter = null;
+            _simpleCatalogPages.Reset();
             _simpleCards = [];
             if (SimpleSlotsList is not null)
             {
@@ -964,8 +962,7 @@ public partial class MainWindow : Window
             }
             CatalogFilter.SelectedIndex = 0;
             CatalogList.ItemsSource = null;
-            _catalogBack.Clear();
-            _catalogNext = _catalogAfter = null;
+            _catalogPages.Reset();
             // Slot pages are positions, so a new revision of the same project keeps its page.
             _slotBack.Clear();
             _slotsAfter = null;

@@ -114,13 +114,17 @@ internal static class DurationFormatting
         {
             return false;
         }
-        decimal rawMs = Math.Round(seconds * 10m, MidpointRounding.AwayFromZero) * 100m;
-        if (rawMs != seconds * 1000m || rawMs < minMs || rawMs > maxMs)
+        if (seconds < minMs / 1000m || seconds > maxMs / 1000m)
+        {
+            return false;
+        }
+        decimal rawMs = seconds * 1000m;
+        if (rawMs % 100m != 0)
         {
             return false;
         }
         ms = (uint)rawMs;
-        return ms % 100 == 0;
+        return true;
     }
 }
 
@@ -158,6 +162,43 @@ internal sealed record PlanInfo(long Project, long Revision, string Output, int 
 internal sealed record ProjectView(ProjectInfo Project, PlanInfo? Plan);
 internal sealed record Hello(string Mode, bool CanExport);
 internal sealed record Page<T>(List<T> Items, long? NextAfter);
+
+internal sealed class PhotoPager
+{
+    private readonly Stack<(long? After, int FirstRow)> _back = new();
+    private int _count;
+    internal long? After { get; private set; }
+    internal long? Next { get; private set; }
+    private int _firstRow = 1;
+    internal bool CanGoBack => _back.Count > 0;
+    internal long? Previous => _back.Peek().After;
+    internal string RangeLabel => _count == 0 ? ""
+        : $"{_firstRow}〜{_firstRow + _count - 1}件目" + (Next is null ? "" : "（続きあり）");
+
+    internal void Reset() => SetPage(null, null, 0);
+
+    internal void SetPage(long? after, long? next, int count)
+    {
+        if (after is null)
+        {
+            _back.Clear();
+            _firstRow = 1;
+        }
+        else if (_back.TryPeek(out var previous) && previous.After == after)
+        {
+            _firstRow = _back.Pop().FirstRow;
+        }
+        else if (After != after)
+        {
+            _back.Push((After, _firstRow));
+            _firstRow += _count;
+        }
+        After = after;
+        Next = next;
+        _count = count;
+    }
+}
+
 internal sealed record SourcePage(List<SourceRow> Items, string? NextAfter);
 internal sealed record Quality(int Sharpness, int Exposure, int Resolution, int HighFrequency)
 {
@@ -183,7 +224,7 @@ internal sealed record BurstMember(int Index, AssetKey Asset, AssetKey Source, b
 internal sealed record CatalogRow(
     long MediaId, long? RevisionId, bool Available, bool PendingAnalysis,
     bool ThumbnailReady, string Format, Capture? Capture, string? Reason,
-    bool? Selected = null, int? Slot = null)
+    bool? Selected = null, int? Slot = null, string? ManualDecision = null, bool? HasManualEdit = null)
 {
     internal AssetKey? Asset => RevisionId is long revision && revision > 0 ? new(MediaId, revision) : null;
     internal string Status => Available && ThumbnailReady ? "準備OK" : PendingAnalysis ? "読み込み待ち" : "利用できません";
@@ -336,7 +377,7 @@ internal sealed class PhotoCard(
     AssetKey? asset, AssetKey? thumbnailKey, string label, string description,
     bool selected = false, Quality? quality = null, int? selectionSlot = null,
     string? cardTitle = null, string? cardSubtitle = null, string? badgeText = null,
-    bool excluded = false, bool hasSelectionState = false) : INotifyPropertyChanged
+    bool excluded = false, bool hasSelectionState = false, bool? hasManualEdit = null) : INotifyPropertyChanged
 {
     private BitmapSource? _thumbnail;
     internal AssetKey? Asset { get; } = asset;
@@ -345,6 +386,7 @@ internal sealed class PhotoCard(
     internal bool Selected { get; } = selected;
     internal bool Excluded { get; } = excluded;
     internal bool HasSelectionState { get; } = hasSelectionState;
+    internal bool? HasManualEdit { get; } = hasManualEdit;
     internal int? SelectionSlot { get; } = selectionSlot;
     public string Label { get; } = label;
     public string Description { get; } = description;

@@ -14,9 +14,7 @@ public partial class MainWindow
     private readonly Queue<AssetKey> _thumbnailOrder = new();
     private readonly HashSet<PhotoCard> _pendingThumbnails = [];
     private CancellationTokenSource _imageGeneration = new();
-    private long? _catalogAfter;
-    private long? _catalogNext;
-    private readonly Stack<long?> _catalogBack = new();
+    private readonly PhotoPager _catalogPages = new();
     private long? _burstNext;
     private bool _burstCanSplit;
     private long? _noticesNext;
@@ -130,7 +128,7 @@ public partial class MainWindow
         }
         if (ReviewTabs.SelectedIndex == 0)
         {
-            await LoadCatalogAsync(preserveCatalogPage ? _catalogAfter : null, resetPager: !preserveCatalogPage);
+            await LoadCatalogAsync(preserveCatalogPage ? _catalogPages.After : null);
         }
         await LoadReviewTabAsync();
     }
@@ -152,13 +150,13 @@ public partial class MainWindow
             default:
                 if (CatalogList.ItemsSource is null)
                 {
-                    await LoadCatalogAsync(null, resetPager: true);
+                    await LoadCatalogAsync(null);
                 }
                 break;
         }
     }
 
-    private async Task LoadCatalogAsync(long? after, bool resetPager = false)
+    private async Task LoadCatalogAsync(long? after)
     {
         PlanInfo? plan = _view?.Plan;
         string filter = plan is null ? "all" : CatalogFilterValue;
@@ -179,11 +177,7 @@ public partial class MainWindow
         {
             throw new HostFault("protocol_error");
         }
-        if (resetPager)
-        {
-            _catalogBack.Clear();
-        }
-        AssetKey? previous = after == _catalogAfter ? (CatalogList.SelectedItem as PhotoCard)?.Asset : null;
+        AssetKey? previous = after == _catalogPages.After ? (CatalogList.SelectedItem as PhotoCard)?.Asset : null;
         bool restoreFocus = CatalogList.IsKeyboardFocusWithin;
         CancelImageRequests();
         List<PhotoCard> cards = rows.Select(row =>
@@ -203,27 +197,17 @@ public partial class MainWindow
                 + (row.Reason is not null ? $" ・ {Labels.Error(row.Reason)}"
                     : row.PendingAnalysis ? " ・ 読み込み待ち"
                     : !row.Available ? " ・ 利用できません" : "");
-            bool manuallyExcluded = plan is not null && row.Slot is null &&
-                _manualDecisions.TryGetValue(row.MediaId, out string? manualDec) && manualDec == "Exclude";
-            string badge = plan is null
-                ? (row.PendingAnalysis ? "読込待ち" : "")
-                : row.Slot is int s
-                    ? (_slots.FirstOrDefault(item => item.Slot == s)?.Manual?.Decision == "Pin" ||
-                       (_manualDecisions.TryGetValue(row.MediaId, out string? pinDec) && pinDec == "Pin")
-                        ? $"★ 採用 #{s + 1}" : $"採用 #{s + 1}")
-                    : manuallyExcluded ? "✕ 外した" : "見送り";
+            (string badge, bool excluded) = plan is null
+                ? (row.PendingAnalysis ? "読込待ち" : "", false)
+                : CandidateBadge(row);
             return new PhotoCard(asset, row.Available && row.ThumbnailReady ? asset : null,
                 $"写真 #{row.MediaId}", caption, selectionSlot: row.Slot, selected: row.Selected == true,
                 cardTitle: (row.Format == "video" ? "🎬 " : "") + cardTitle, cardSubtitle: cardSubtitle, badgeText: badge,
-                excluded: manuallyExcluded, hasSelectionState: plan is not null);
+                excluded: excluded, hasSelectionState: plan is not null, hasManualEdit: row.HasManualEdit);
         }).ToList();
+        _catalogPages.SetPage(after, page.NextAfter, cards.Count);
         CatalogList.ItemsSource = cards;
-        _catalogAfter = after;
-        _catalogNext = page.NextAfter;
-        int startIndex = _catalogBack.Count * PageSize + 1;
-        CatalogPageText.Text = rows.Count == 0
-            ? ""
-            : $"{startIndex}〜{startIndex + rows.Count - 1}件目" + (_catalogNext is not null ? "（続きあり）" : "");
+        CatalogPageText.Text = _catalogPages.RangeLabel;
         int previousIndex = previous is null ? -1 : cards.FindIndex(card => card.Asset == previous);
         CatalogList.SelectedIndex = previousIndex >= 0 ? previousIndex : rows.Count > 0 ? 0 : -1;
         CatalogEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -235,6 +219,24 @@ public partial class MainWindow
             FocusSelectedItem(CatalogList);
         }
     }
+
+    private (string Text, bool Excluded) CandidateBadge(CatalogRow row)
+    {
+        string? decision = row.ManualDecision;
+        if (!row.HasManualEdit.HasValue && row.Asset is AssetKey key)
+        {
+            _sessionEdits.TryGetValue(key, out decision);
+            decision ??= _slots.FirstOrDefault(item => item.Selected == key)?.Manual?.Decision;
+        }
+        if (row.Slot is not int slot)
+        {
+            return decision == "Exclude" ? ("✕ 外した", true) : ("見送り", false);
+        }
+        return (decision == "Pin" ? $"★ 採用 #{slot + 1}" : $"採用 #{slot + 1}", false);
+    }
+
+    private bool CanClearPhoto(PhotoCard? card) => card?.Asset is AssetKey key &&
+        (card.HasManualEdit ?? (_sessionEdits.ContainsKey(key) || _slots.Any(slot => slot.Selected == key && slot.Manual is not null)));
 
     private static void FocusSelectedItem(ListBox list)
     {
@@ -429,7 +431,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task ApplyCoreAsync(object[] edits, AssetKey? edited = null, int? timelineSlot = null)
+    private async Task ApplyCoreAsync(object[] edits, AssetKey? edited = null, int? timelineSlot = null, Action? onSaved = null)
     {
         if (_view?.Project is not { } project)
         {
@@ -443,8 +445,9 @@ public partial class MainWindow
         }), fillSettings: false);
         if (edited is not null)
         {
-            _knownEdited.Add(edited.MediaId);
+            _sessionEdits.TryAdd(edited, null);
         }
+        onSaved?.Invoke();
         ShowPlanStatus();
         await ReloadAfterEditAsync(timelineFocus, timelineSlot);
     }
@@ -462,7 +465,7 @@ public partial class MainWindow
             {
                 project_id = project.Project, expected_revision = project.Revision, reselect = true
             }), fillSettings: false);
-            _manualDecisions.Clear();
+            _sessionEdits.Clear();
             ShowPlanStatus();
             await ReloadAfterEditAsync(timelineFocus);
         });
@@ -860,32 +863,23 @@ public partial class MainWindow
     {
         if (_loaded && _currentScreen == Screen.Review && _view?.Plan is not null)
         {
-            await RunAsync(() => LoadCatalogAsync(null, resetPager: true));
+            await RunAsync(() => LoadCatalogAsync(null));
         }
     }
 
     private async void NextCatalog(object sender, RoutedEventArgs args)
     {
-        if (_catalogNext is long next)
+        if (_catalogPages.Next is long next)
         {
-            await RunAsync(async () =>
-            {
-                long? previous = _catalogAfter;
-                await LoadCatalogAsync(next);
-                _catalogBack.Push(previous);
-            });
+            await RunAsync(() => LoadCatalogAsync(next));
         }
     }
 
     private async void PrevCatalog(object sender, RoutedEventArgs args)
     {
-        if (_catalogBack.TryPeek(out long? previous))
+        if (_catalogPages.CanGoBack)
         {
-            await RunAsync(async () =>
-            {
-                await LoadCatalogAsync(previous);
-                _catalogBack.Pop();
-            });
+            await RunAsync(() => LoadCatalogAsync(_catalogPages.Previous));
         }
     }
     private async void NextBurst(object sender, RoutedEventArgs args) => await RunAsync(() => LoadBurstAsync(_burstNext));
@@ -905,11 +899,7 @@ public partial class MainWindow
     {
         if (CurrentPhoto()?.Asset is AssetKey key)
         {
-            await RunAsync(async () =>
-            {
-                _manualDecisions[key.MediaId] = decision;
-                await ApplyCoreAsync([Edits.Media(key, "Decision", decision)], key);
-            });
+            await RunAsync(() => SetPhotoDecisionAsync(key, decision));
         }
     }
 
@@ -917,12 +907,7 @@ public partial class MainWindow
     {
         if (CurrentPhoto()?.Asset is AssetKey key)
         {
-            await RunAsync(async () =>
-            {
-                _manualDecisions.Remove(key.MediaId);
-                await ApplyCoreAsync([Edits.Clear(key)]);
-                _knownEdited.Remove(key.MediaId);
-            });
+            await RunAsync(() => ClearPhotoEditsAsync(key));
         }
     }
 
@@ -930,9 +915,15 @@ public partial class MainWindow
     {
         if (NoticesList.SelectedItem is NoticeEntry { Notice: { BlocksExport: true, Target: { } key } })
         {
-            await RunAsync(() => ApplyCoreAsync([Edits.Clear(key)]));
+            await RunAsync(() => ClearPhotoEditsAsync(key));
         }
     }
+
+    private Task SetPhotoDecisionAsync(AssetKey key, string decision) =>
+        ApplyCoreAsync([Edits.Media(key, "Decision", decision)], onSaved: () => _sessionEdits[key] = decision);
+
+    private Task ClearPhotoEditsAsync(AssetKey key) =>
+        ApplyCoreAsync([Edits.Clear(key)], onSaved: () => _sessionEdits.Remove(key));
 
     private async void BurstListKey(object sender, KeyEventArgs args)
     {
