@@ -11,7 +11,6 @@ public partial class MainWindow
     private MusicInfo? _musicInfo;
     private bool _syncingTiming;
     private bool _fillingEditor;
-    private uint? _suggestedDurationMs;
 
     private static string TransitionCodeFromIndex(int index) => index switch
     {
@@ -96,7 +95,7 @@ public partial class MainWindow
 
             OpeningSlideCheck.IsChecked = settings.OpeningSlide is not null;
             OpeningTitleBox.Text = settings.OpeningSlide?.Title ?? settings.Name;
-            OpeningSubtitleBox.Text = settings.OpeningSlide?.Subtitle ?? $"{settings.First} 〜 {settings.Last}";
+            OpeningSubtitleBox.Text = settings.OpeningSlide?.Subtitle ?? settings.PeriodLabel;
             OpeningDurationBox.Text = FormatSecondsInput(settings.OpeningSlide?.DurationMs ?? 3000);
             OpeningThemeCombo.SelectedIndex = ThemeIndexFromCode(settings.OpeningSlide?.Theme ?? "Dark");
 
@@ -428,7 +427,7 @@ public partial class MainWindow
     {
         if (_view?.Project.Settings is { } settings)
         {
-            OpeningSubtitleBox.Text = $"{settings.First} 〜 {settings.Last}";
+            OpeningSubtitleBox.Text = settings.PeriodLabel;
         }
     }
 
@@ -460,17 +459,6 @@ public partial class MainWindow
         UpdateDurationPreview();
     }
 
-    private void ApplySuggestedDuration(object sender, RoutedEventArgs args)
-    {
-        if (_suggestedDurationMs is uint suggested)
-        {
-            PhotoDurationBox.Text = FormatSecondsInput(suggested);
-            AutoMatchBgmCheck.IsChecked = true;
-            ApplyBgmAutoCount();
-            UpdateDurationPreview();
-        }
-    }
-
     private void ApplyBgmAutoCount()
     {
         if (_musicInfo is null)
@@ -480,8 +468,7 @@ public partial class MainWindow
         uint photoMs = CurrentPhotoDurationMsOrDefault();
         uint openingMs = _view?.Project.Settings.OpeningMs ?? 0;
         uint endingMs = _view?.Project.Settings.EndingMs ?? 0;
-        BgmCountPlan plan = BgmPlanner.Calculate(_musicInfo.DurationMs, photoMs, openingMs, endingMs, ExportSlotLimit);
-        _suggestedDurationMs = plan.SuggestedPhotoDurationMs;
+        BgmCountPlan plan = BgmPlanner.Calculate(_musicInfo.DurationMs, photoMs, openingMs, endingMs);
         if (AutoMatchBgmCheck.IsChecked == true)
         {
             _syncingTiming = true;
@@ -506,38 +493,23 @@ public partial class MainWindow
         if (_musicInfo is null)
         {
             BgmAutoPanel.Visibility = Visibility.Collapsed;
-            ApplySuggestedDurationButton.Visibility = Visibility.Collapsed;
-            _suggestedDurationMs = null;
             return;
         }
         BgmAutoPanel.Visibility = Visibility.Visible;
         uint photoMs = photoMsOverride ?? CurrentPhotoDurationMsOrDefault();
         uint openingMs = _view?.Project.Settings.OpeningMs ?? 0;
         uint endingMs = _view?.Project.Settings.EndingMs ?? 0;
-        BgmCountPlan plan = calculated ?? BgmPlanner.Calculate(_musicInfo.DurationMs, photoMs, openingMs, endingMs, ExportSlotLimit);
-        _suggestedDurationMs = plan.SuggestedPhotoDurationMs;
+        BgmCountPlan plan = calculated ?? BgmPlanner.Calculate(_musicInfo.DurationMs, photoMs, openingMs, endingMs);
 
         if (plan.TooShortForSlides)
         {
             BgmMatchHintText.Text = $"前後スライドの合計が BGM（{DurationFormatting.Span(_musicInfo.DurationMs)}）以上のため、1 枚をおすすめします。";
             BgmMatchHintText.Foreground = (Brush)FindResource("WarningInk");
-            ApplySuggestedDurationButton.Visibility = Visibility.Collapsed;
         }
         else if (plan.ClampedToMax)
         {
-            BgmMatchHintText.Text = plan.SuggestedPhotoDurationMs is uint suggested
-                ? $"BGM（{DurationFormatting.Span(_musicInfo.DurationMs)}）に対して 1枚 {DurationFormatting.Seconds(photoMs)} では上限 {ExportSlotLimit} 枚を超えるため {plan.RecommendedCount} 枚に設定。1枚 {DurationFormatting.Seconds(suggested)} にすると曲全体にぴったり合います。"
-                : $"BGM（{DurationFormatting.Span(_musicInfo.DurationMs)}）に対して上限 {ExportSlotLimit} 枚で計算しました。";
+            BgmMatchHintText.Text = $"前後スライドを含めて10分以内に収まる目標は {plan.RecommendedCount} 枚です。";
             BgmMatchHintText.Foreground = (Brush)FindResource("WarningInk");
-            if (plan.SuggestedPhotoDurationMs is uint s)
-            {
-                ApplySuggestedDurationButton.Content = $"1枚 {DurationFormatting.Seconds(s)} に合わせる";
-                ApplySuggestedDurationButton.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                ApplySuggestedDurationButton.Visibility = Visibility.Collapsed;
-            }
         }
         else if (AutoMatchBgmCheck.IsChecked == true)
         {
@@ -546,13 +518,11 @@ public partial class MainWindow
                 : "";
             BgmMatchHintText.Text = $"BGM（{DurationFormatting.Span(_musicInfo.DurationMs)}）{slideNote} ÷ 1枚 {DurationFormatting.Seconds(photoMs)} → {plan.RecommendedCount} 枚に自動設定しました。";
             BgmMatchHintText.Foreground = (Brush)FindResource("Moss");
-            ApplySuggestedDurationButton.Visibility = Visibility.Collapsed;
         }
         else
         {
             BgmMatchHintText.Text = $"BGM（{DurationFormatting.Span(_musicInfo.DurationMs)}）に合わせる場合の目安：{plan.RecommendedCount} 枚（手動指定中）";
             BgmMatchHintText.Foreground = (Brush)FindResource("Muted");
-            ApplySuggestedDurationButton.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -577,7 +547,7 @@ public partial class MainWindow
         uint photoMs = CurrentPhotoDurationMsOrDefault();
         uint openingMs = _view?.Project.Settings.OpeningMs ?? 0;
         uint endingMs = _view?.Project.Settings.EndingMs ?? 0;
-        BgmCountPlan plan = BgmPlanner.Calculate(info.DurationMs, photoMs, openingMs, endingMs, ExportSlotLimit);
+        BgmCountPlan plan = BgmPlanner.Calculate(info.DurationMs, photoMs, openingMs, endingMs);
         ShowStatus($"BGM「{fileName}」（{DurationFormatting.Span(info.DurationMs)}）を読み込みました。1枚 {DurationFormatting.Seconds(photoMs)} の目安は {plan.RecommendedCount} 枚です。");
     }
 
@@ -589,7 +559,7 @@ public partial class MainWindow
         }
         ProjectSettings current = project.Settings;
         BgmCountPlan plan = BgmPlanner.Calculate(
-            _musicInfo.DurationMs, current.PhotoDurationMs, current.OpeningMs, current.EndingMs, ExportSlotLimit);
+            _musicInfo.DurationMs, current.PhotoDurationMs, current.OpeningMs, current.EndingMs);
         ProjectSettings updated = current with { Target = plan.RecommendedCount };
         await RunAsync(async () =>
         {

@@ -179,11 +179,14 @@ internal static partial class Program
         Check(DurationFormatting.TryParseSecondsToMs("1.5", 500, 10_000, out uint parsedDur) && parsedDur == 1500 &&
             !DurationFormatting.TryParseSecondsToMs("0.3", 500, 10_000, out _) &&
             !DurationFormatting.TryParseSecondsToMs("1.25", 500, 10_000, out _), "photo duration parser");
-        BgmCountPlan exactBgm = BgmPlanner.Calculate(96_000, 1500, 3000, 3000, 120);
+        BgmCountPlan exactBgm = BgmPlanner.Calculate(96_000, 1500, 3000, 3000);
         Check(exactBgm.RecommendedCount == 60 && !exactBgm.ClampedToMax && !exactBgm.TooShortForSlides, "bgm exact count with slides");
-        BgmCountPlan clampedBgm = BgmPlanner.Calculate(186_000, 1000, 3000, 3000, 120);
-        Check(clampedBgm.RecommendedCount == 120 && clampedBgm.ClampedToMax && clampedBgm.SuggestedPhotoDurationMs == 1500, "bgm clamped count suggests duration");
-        BgmCountPlan shortBgm = BgmPlanner.Calculate(4000, 1000, 3000, 3000, 120);
+        Check(BgmPlanner.Calculate(186_000, 1000, 3000, 3000).RecommendedCount == 180, "a whole song above 120 photos");
+        Check(BgmPlanner.Calculate(600_000, 500, 0, 0).RecommendedCount == 1200, "ten minutes at half a second per photo");
+        BgmCountPlan clampedBgm = BgmPlanner.Calculate(ulong.MaxValue, 500, 3000, 3000);
+        Check(clampedBgm.RecommendedCount == 1188 && clampedBgm.ClampedToMax, "titles share the ten minute limit");
+        Check(BgmPlanner.Calculate(600_000, 700, 0, 0).RecommendedCount == 857, "partial final photo stays within ten minutes");
+        BgmCountPlan shortBgm = BgmPlanner.Calculate(4000, 1000, 3000, 3000);
         Check(shortBgm.RecommendedCount == 1 && shortBgm.TooShortForSlides, "bgm shorter than slides");
         Check(MainWindow.IsUnderKnownOneDrive(@"C:\OneDrive\albums\out.mp4", [@"c:\OneDrive\"]), "OneDrive folder");
         Check(!MainWindow.IsUnderKnownOneDrive(@"C:\OneDriveArchive\out.mp4", [null, @"C:\OneDrive"]), "OneDrive sibling");
@@ -267,8 +270,8 @@ internal static partial class Program
     private static int RunWindow(Fixtures fixtures)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var fixtureHost = new FixtureHost(fixtures);
-        var window = new MainWindow(fixtureHost, syntheticTest: true) { Title = "Looment — 合成通信テスト" };
+        var fixtureHost = new FixtureHost(fixtures, pagedEntries: true);
+        var window = new MainWindow(fixtureHost, syntheticTest: true, preferences: UiPreferences.ForPath(null)) { Title = "Looment — 合成通信テスト" };
         int status = 1;
         app.Startup += async (_, _) =>
         {
@@ -299,6 +302,25 @@ internal static partial class Program
                     && edits[1]!["Media"]!["change"]!["Decision"]!.GetValue<string>() == "Include"
                     && edits[2]!["Media"]!["change"]!["Order"]!.GetValue<int>() == 0, "swap is one typed edit");
                 var navigation = Element<ListBox>(window, "Navigation");
+
+                navigation.SelectedIndex = 1;
+                var sources = Element<ListBox>(window, "SourcesList");
+                var entryRows = Element<ListBox>(window, "SourceEntriesList");
+                var nextEntry = Element<Button>(window, "NextEntriesButton");
+                var prevEntry = Element<Button>(window, "PreviousEntriesButton");
+                await UntilAsync(() => nextEntry.IsEnabled && sources.Items.Count == 2);
+                Click(window, "NextEntriesButton");
+                await UntilAsync(() => prevEntry.IsEnabled && !nextEntry.IsEnabled);
+                Check(((SourceEntry)entryRows.Items[0]).LocationId == 21, "second folder page");
+                Click(window, "PreviousEntriesButton");
+                await UntilAsync(() => nextEntry.IsEnabled && !prevEntry.IsEnabled);
+                Check(((SourceEntry)entryRows.Items[0]).LocationId == 20, "previous returns to first folder page");
+                Click(window, "NextEntriesButton");
+                await UntilAsync(() => prevEntry.IsEnabled);
+                sources.SelectedIndex = 1;
+                await UntilAsync(() => !prevEntry.IsEnabled && nextEntry.IsEnabled);
+                Check(((SourceEntry)entryRows.Items[0]).SourceId == ((SourceRow)sources.SelectedItem).SourceId,
+                    "switching folders resets entry paging");
 
                 // Exercise duration setting, video editor (slides/transition/date), and per-photo caption.
                 navigation.SelectedIndex = 2;
@@ -368,7 +390,8 @@ internal static partial class Program
             }
             catch (Exception error)
             {
-                Console.Error.WriteLine(error.Message);
+                Console.Error.WriteLine(error);
+                Console.Error.WriteLine(Element<TextBlock>(window, "StatusText").Text);
             }
             finally
             {
@@ -731,7 +754,7 @@ internal static partial class Program
             Cases.First(node => node["name"]!.GetValue<string>() == operation)["response"]!["data"]!.DeepClone().AsObject();
     }
 
-    private sealed class FixtureHost(Fixtures fixtures, int candidateCount = 0, bool editableUnselected = false) : IHostSession
+    private sealed class FixtureHost(Fixtures fixtures, int candidateCount = 0, bool editableUnselected = false, bool pagedEntries = false) : IHostSession
     {
         internal JsonObject? LastEdits { get; set; }
         internal JsonObject? LastSettings { get; set; }
@@ -743,6 +766,21 @@ internal static partial class Program
                 return Task.FromResult((T)(object)MakeCandidatePage(candidateCount, arguments));
             }
             JsonObject data = fixtures.Data(operation == "project_candidates_page" ? "catalog_page" : operation);
+            if (pagedEntries && operation == "sources_page")
+            {
+                JsonNode second = data["items"]![0]!.DeepClone();
+                second["source_id"] = "00000000-0000-4000-8000-000000000002";
+                data["items"]!.AsArray().Add(second);
+            }
+            if (pagedEntries && operation == "source_entries_page")
+            {
+                JsonNode request = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!;
+                data["items"]![0]!["source_id"] = request["source_id"]!.DeepClone();
+                if (request["after"] is null)
+                    data["next_after"] = 20;
+                else
+                    data["items"]![0]!["location_id"] = 21;
+            }
             if (operation == "thumbnail")
             {
                 data["asset"] = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!["asset"]!.DeepClone();

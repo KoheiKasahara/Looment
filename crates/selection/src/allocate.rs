@@ -540,8 +540,23 @@ impl<'a> Allocation<'a> {
         if remaining == 0 || days.len() <= remaining {
             return;
         }
-        let first = u64::from(self.settings.period.first.ordinal());
-        let width = u64::from(self.settings.period.last.ordinal()) - first + 1;
+        let mut period = self.settings.period;
+        // Spread picks across the observed dates when a project leaves an endpoint open.
+        let used_days = self.day_usage.range(period.first..=period.last);
+        if period.first == Day::MIN {
+            let first_used = used_days.clone().next().map(|(day, _)| day);
+            if let Some(first) = self.days.keys().next().into_iter().chain(first_used).min() {
+                period.first = *first;
+            }
+        }
+        if period.last == Day::MAX {
+            let last_used = used_days.clone().next_back().map(|(day, _)| day);
+            if let Some(last) = self.days.keys().next_back().into_iter().chain(last_used).max() {
+                period.last = *last;
+            }
+        }
+        let first = u64::from(period.first.ordinal());
+        let width = u64::from(period.last.ordinal()) - first + 1;
         let count = u64::from(self.settings.target);
         let used: BTreeSet<u64> = self
             .day_usage

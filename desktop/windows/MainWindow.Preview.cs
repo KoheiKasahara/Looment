@@ -16,6 +16,11 @@ public partial class MainWindow
             ShowStatus("プレビューするには、先に「写真を選ぶ」で写真を選んでください。", warning: true);
             return;
         }
+        if (settings.TotalDurationMs(plan.SlotCount) > BgmPlanner.MaxExportDurationMs)
+        {
+            ShowStatus("プレビューするには動画の合計時間を10分以内にしてください。", warning: true);
+            return;
+        }
         List<SelectionSlot> slots = [];
         await RunAsync(async () =>
         {
@@ -28,9 +33,9 @@ public partial class MainWindow
                 });
                 slots.AddRange(Bounded(page, PageSize));
                 after = page.NextAfter;
-            } while (after is not null && slots.Count <= ExportSlotLimit);
+            } while (after is not null);
         });
-        if (slots.Count == 0)
+        if (slots.Count != plan.SlotCount)
         {
             return;
         }

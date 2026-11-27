@@ -477,8 +477,8 @@
       "type": "object",
       "properties": {
         "name": {"type":"string","minLength":1},
-        "first": {"$ref":"#/$defs/Day"},
-        "last": {"$ref":"#/$defs/Day"},
+        "first": {"anyOf":[{"$ref":"#/$defs/Day"},{"type":"null"}]},
+        "last": {"anyOf":[{"$ref":"#/$defs/Day"},{"type":"null"}]},
         "target": {"type":"integer","minimum":1},
         "per_month": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
         "per_day": {"type":"integer","minimum":0},

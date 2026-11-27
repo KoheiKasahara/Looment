@@ -507,8 +507,8 @@ public partial class MainWindow
         _syncingSimple = true;
         try
         {
-            SimpleFirstDate.SelectedDate = settings.First.ToDateTime();
-            SimpleLastDate.SelectedDate = settings.Last.ToDateTime();
+            SimpleFirstDate.SelectedDate = settings.First?.ToDateTime();
+            SimpleLastDate.SelectedDate = settings.Last?.ToDateTime();
             SimpleTargetCount.Text = settings.Target.ToString(CultureInfo.InvariantCulture);
             SimpleLayout.SelectedIndex = settings.Output switch
             {
@@ -546,14 +546,9 @@ public partial class MainWindow
             return;
         }
         uint photoMs = _view?.Project.Settings.PhotoDurationMs ?? 1000;
-        ulong totalMs = (ulong)count * photoMs;
+        ulong totalMs = (ulong)count * photoMs + (_view?.Project.Settings.OpeningMs ?? 0) + (_view?.Project.Settings.EndingMs ?? 0);
         string span = DurationFormatting.Span(totalMs);
-        if (count > ExportSlotLimit)
-        {
-            SimpleDurationPreviewText.Text = $"{span}（上限 {ExportSlotLimit}枚）";
-            SimpleDurationPreviewText.Foreground = (Brush)FindResource("WarningInk");
-        }
-        else if (totalMs > BgmPlanner.MaxExportDurationMs)
+        if (totalMs > BgmPlanner.MaxExportDurationMs)
         {
             SimpleDurationPreviewText.Text = $"{span}（上限 10分）";
             SimpleDurationPreviewText.Foreground = (Brush)FindResource("WarningInk");
@@ -638,7 +633,7 @@ public partial class MainWindow
         uint photoMs = _view?.Project.Settings.PhotoDurationMs ?? 1000;
         uint openingMs = _view?.Project.Settings.OpeningMs ?? 0;
         uint endingMs = _view?.Project.Settings.EndingMs ?? 0;
-        BgmCountPlan plan = BgmPlanner.Calculate(_musicInfo.DurationMs, photoMs, openingMs, endingMs, ExportSlotLimit);
+        BgmCountPlan plan = BgmPlanner.Calculate(_musicInfo.DurationMs, photoMs, openingMs, endingMs);
         _syncingSimple = true;
         try
         {
@@ -685,8 +680,9 @@ public partial class MainWindow
                 return;
             }
         }
-        if (SimpleFirstDate.SelectedDate is not DateTime first ||
-            SimpleLastDate.SelectedDate is not DateTime last || first > last ||
+        DateTime? first = SimpleFirstDate.SelectedDate;
+        DateTime? last = SimpleLastDate.SelectedDate;
+        if (first > last ||
             !uint.TryParse(SimpleTargetCount.Text.Trim(), out uint target) || target == 0)
         {
             ShowStatus("期間（開始日≦終了日）と写真の枚数を確認してください。", warning: true);
@@ -1085,7 +1081,7 @@ public partial class MainWindow
             _view.Project.Settings.TotalDurationMs(exportPlan.SlotCount) <= BgmPlanner.MaxExportDurationMs;
         SimplePreviewButton.IsEnabled = project && _view?.Plan is { SlotCount: > 0 } && !jobRunning;
         SimpleExportButton.IsEnabled = project && _canExport && _encoder?.State == "verified" &&
-            _view?.Plan is { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } &&
+            _view?.Plan is { SlotCount: > 0, BlockingNotices: 0 } &&
             exportDurationOk && !jobRunning;
         SimpleEncoderButton.IsEnabled = active;
         SimpleExportCancelButton.IsEnabled = active && _job is { Running: true } && _job.State != "cancelling";

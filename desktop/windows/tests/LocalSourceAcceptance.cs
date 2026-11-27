@@ -262,10 +262,16 @@ internal static partial class Program
         Check(list.SelectedItem is SourceRow { MetadataOnly: true, Available: true, Observed: 72, Pending: 70, Unsupported: 2 } selected &&
             selected.SourceId == source, "metadata scan counts and original source key");
         Check(entries.Items.Count == 40 && next.IsEnabled, "first metadata page is bounded");
+        var previous = Element<Button>(window, "PreviousEntriesButton");
+        Check(!previous.IsEnabled, "first page has no previous page");
         var rows = entries.Items.Cast<SourceEntry>().ToList();
         Click(window, "NextEntriesButton");
         await UntilAsync(() => Element<Button>(window, "ScanButton").IsEnabled && !next.IsEnabled);
         rows.AddRange(entries.Items.Cast<SourceEntry>());
+        Check(previous.IsEnabled, "last page has a previous page");
+        Click(window, "PreviousEntriesButton");
+        await UntilAsync(() => next.IsEnabled && !previous.IsEnabled);
+        Check(entries.Items.Cast<SourceEntry>().SequenceEqual(rows.Take(40)), "previous restores the first metadata page");
         Check(rows.Count == 72 && rows.Select(row => row.LocationId).Distinct().Count() == 72 &&
             rows.All(row => row.SourceId == source && row.MediaId is null && row.RevisionId is null) &&
             rows.Count(row => row.Status == "unsupported") == 2, "metadata pages expose zero payload keys");

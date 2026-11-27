@@ -69,6 +69,8 @@ internal static partial class Program
 
                 var simpleCount = Element<TextBox>(window, "SimpleTargetCount");
                 var simpleLayout = Element<ComboBox>(window, "SimpleLayout");
+                Element<DatePicker>(window, "SimpleFirstDate").SelectedDate = null;
+                Element<DatePicker>(window, "SimpleLastDate").SelectedDate = null;
                 simpleCount.Text = "30";
                 simpleLayout.SelectedIndex = 1; // Portrait1080p
 
@@ -79,6 +81,8 @@ internal static partial class Program
                     Element<ListBox>(window, "SimpleSlotsList").Items.Count == 2);
                 Check(host.LastSettings?["settings"]?["output"]?.GetValue<string>() == "Portrait1080p",
                     "simple mode sends chosen orientation to host");
+                Check(host.LastSettings!["settings"]!["first"] is null && host.LastSettings["settings"]!["last"] is null,
+                    "open period survives auto-selection");
                 Check(host.LastSettings?["settings"]?["target"]?.GetValue<uint>() == 30,
                     "simple mode sends chosen target photo count to host");
                 Check(Element<TextBlock>(window, "StepBadgeText").Text == "ステップ 3 / 3",
@@ -119,7 +123,11 @@ internal static partial class Program
                     1, null, 1, 1, true, "Landscape1080p");
                 var previewWindow = new PreviewWindow(window, previewSettings,
                     [new PreviewItem("Slide", null, null, null, null, new TitleSlide("テスト"), 0)],
-                    (_, _) => Task.FromResult<BitmapSource?>(null), [], null);
+                    (_, _) => Task.FromResult<BitmapSource?>(null), [new PreviewTrack("fixture.wav", 3000)], null);
+                var slider = (Slider)LogicalTreeHelper.FindLogicalNode(previewWindow, "PreviewVolume");
+                slider.Value = 37;
+                Check(((StackPanel)slider.Parent).Children.OfType<TextBlock>().Single().Text == "37%",
+                    "preview volume updates immediately");
                 Check(previewWindow.Resources.MergedDictionaries.Count > 0, "preview window loads Theme.xaml");
                 Check(previewWindow.TryFindResource("Primary") is Style, "preview window resolves Primary button style");
 

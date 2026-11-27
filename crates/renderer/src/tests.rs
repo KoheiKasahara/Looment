@@ -65,6 +65,17 @@ fn plan(job_id: u64, preset: Preset, assets: &[Vec<u8>]) -> RenderPlan {
     }
 }
 
+#[test]
+fn duration_bounds_large_photo_plans() {
+    let mut spec = plan(1, Preset::Landscape1080p, &vec![vec![1]; 1201]);
+    spec.photo_duration_ms = 500;
+    assert!(spec.validate().is_err());
+    spec.slots.pop();
+    assert!(spec.validate().is_ok());
+    let size = serde_json::to_vec(&spec).unwrap().len() as u64;
+    assert!(size > 256 * 1024 && size < MANIFEST_BYTES);
+}
+
 struct Scratch {
     _root: tempfile::TempDir,
     source: PathBuf,
@@ -295,6 +306,25 @@ fn rejects_a_byte_identical_replacement_with_another_native_file_id() {
     );
     assert_eq!(result, Err(Error::SourceChanged { position: 0 }));
     assert!(!output.exists());
+}
+
+#[test]
+#[ignore = "requires the Windows P0-B suite explicitly supplied by the operator"]
+fn renders_more_than_120_photos() {
+    let scratch = Scratch::new(121);
+    let renderer = verified_renderer(&scratch);
+    let spec = plan(121, Preset::Landscape1080p, &scratch.assets);
+    let result = renderer.render(
+        spec,
+        &scratch.output.join("121-photos.mp4"),
+        &scratch.protected(),
+        Duration::from_secs(300),
+        &Control::default(),
+        |key| scratch.resolve(key),
+    ).unwrap();
+    assert_eq!(result.frame_count, 121 * FPS);
+    assert_eq!(result.duration_seconds, 121);
+    scratch.assert_unchanged();
 }
 
 #[test]

@@ -18,6 +18,7 @@ internal sealed record AssetKey(long MediaId, long RevisionId)
 internal sealed record WireDay(int Year, int Month, int Day)
 {
     internal static WireDay From(DateTime value) => new(value.Year, value.Month, value.Day);
+    internal static WireDay? From(DateTime? value) => value.HasValue ? From(value.Value) : null;
     internal DateTime ToDateTime() => new(Year, Month, Day);
     public override string ToString() => $"{Year}/{Month:00}/{Day:00}";
 }
@@ -40,12 +41,19 @@ internal sealed record TitleSlide(
 internal sealed record MusicInfo(string Format, ulong DurationMs);
 
 internal sealed record ProjectSettings(
-    string Name, WireDay First, WireDay Last, uint Target, uint? PerMonth, uint PerDay,
+    string Name, WireDay? First, WireDay? Last, uint Target, uint? PerMonth, uint PerDay,
     uint PerEvent, bool GroupBursts, string Output,
     uint PhotoDurationMs = 1000, string Transition = "None", uint TransitionDurationMs = 500,
     bool ShowCaptureDate = false, TitleSlide? OpeningSlide = null, TitleSlide? EndingSlide = null,
     string PhotoFit = "Letterbox", string Motion = "None")
 {
+    internal string PeriodLabel => (First, Last) switch
+    {
+        (null, null) => "全期間",
+        (null, _) => $"{Last} まで",
+        (_, null) => $"{First} から",
+        _ => $"{First} 〜 {Last}"
+    };
     internal uint OpeningMs => OpeningSlide?.DurationMs ?? 0;
     internal uint EndingMs => EndingSlide?.DurationMs ?? 0;
     internal ulong TotalDurationMs(int photoCount) =>
@@ -57,7 +65,7 @@ internal sealed record ProjectInfo(long Project, long Revision, string Kind, Pro
 {
     public string Name => Settings.Name;
     public string Range =>
-        $"{Settings.First} 〜 {Settings.Last}　（目標 {Settings.Target} 枚・1枚 {DurationFormatting.Seconds(Settings.PhotoDurationMs)}・{DurationFormatting.Span(Settings.TotalDurationMs((int)Settings.Target))}）";
+        $"{Settings.PeriodLabel}　（目標 {Settings.Target} 枚・1枚 {DurationFormatting.Seconds(Settings.PhotoDurationMs)}・{DurationFormatting.Span(Settings.TotalDurationMs((int)Settings.Target))}）";
 }
 
 internal static class DurationFormatting
@@ -119,8 +127,7 @@ internal static class DurationFormatting
 internal sealed record BgmCountPlan(
     uint RecommendedCount,
     bool ClampedToMax,
-    bool TooShortForSlides,
-    uint? SuggestedPhotoDurationMs);
+    bool TooShortForSlides);
 
 internal static class BgmPlanner
 {
@@ -129,40 +136,18 @@ internal static class BgmPlanner
     internal const uint MaxPhotoDurationMs = 10_000;
 
     internal static BgmCountPlan Calculate(
-        ulong bgmDurationMs, uint photoDurationMs, uint openingMs, uint endingMs, uint maxSlots = 120)
+        ulong bgmDurationMs, uint photoDurationMs, uint openingMs, uint endingMs)
     {
         photoDurationMs = Math.Clamp(photoDurationMs, MinPhotoDurationMs, MaxPhotoDurationMs);
         ulong slidesMs = (ulong)openingMs + endingMs;
         if (bgmDurationMs <= slidesMs)
         {
-            return new(1, false, true, null);
+            return new(1, false, true);
         }
-        ulong availableMs = bgmDurationMs - slidesMs;
-        ulong maxByDuration = MaxExportDurationMs > slidesMs
-            ? (MaxExportDurationMs - slidesMs) / photoDurationMs
-            : 1;
-        uint effectiveMax = (uint)Math.Max(1, Math.Min(maxSlots, maxByDuration));
-        ulong raw = (availableMs + photoDurationMs / 2) / photoDurationMs;
-        if (raw < 1)
-        {
-            raw = 1;
-        }
-        if (raw > effectiveMax)
-        {
-            uint? suggested = null;
-            if (maxSlots > 0)
-            {
-                ulong needed = (availableMs + maxSlots - 1) / maxSlots;
-                ulong rounded = ((needed + 99) / 100) * 100;
-                if (rounded >= MinPhotoDurationMs && rounded <= MaxPhotoDurationMs &&
-                    slidesMs + rounded * maxSlots <= MaxExportDurationMs)
-                {
-                    suggested = (uint)rounded;
-                }
-            }
-            return new(effectiveMax, true, false, suggested);
-        }
-        return new((uint)raw, false, false, null);
+        ulong availableMs = Math.Min(bgmDurationMs, MaxExportDurationMs) - slidesMs;
+        ulong rounded = Math.Max(1UL, (availableMs + photoDurationMs / 2) / photoDurationMs);
+        ulong maxCount = (MaxExportDurationMs - slidesMs) / photoDurationMs;
+        return new((uint)Math.Min(rounded, maxCount), bgmDurationMs > MaxExportDurationMs || rounded > maxCount, false);
     }
 }
 

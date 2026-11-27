@@ -5,7 +5,7 @@
 ## 呼び出し契約
 
 - `Renderer::new` はアプリ管理のローカルジョブ領域と、検証済みの `VerifiedEncoder` を受け取る。ジョブ内の派生画像と manifest はローカルに保持する。この領域を共有・同期フォルダーに置かず、ユーザー ACL で管理する。
-- `RenderPlan` はジョブ ID、project と selection の revision、設定 SHA-256、選別前処理の版、縦横 preset、1〜120 個の連続する 0 ベースの slot と理由を持つ。各 slot の論理選択 `selected` と実際に読む `source` を opaque SQLite `i64` の組で別々に保持する。全体 SHA-256、バイト長と byte variant も記録する。
+- `RenderPlan` はジョブ ID、project と selection の revision、設定 SHA-256、選別前処理の版、縦横 preset、合計10分以内で連続する 0 ベースの slot と理由を持つ。各 slot の論理選択 `selected` と実際に読む `source` を opaque SQLite `i64` の組で別々に保持する。全体 SHA-256、バイト長と byte variant も記録する。
 - 呼び出し元のカタログは素材の revision を承認済みの root と相対ファイルへ引く。UI から root・入力パス・コマンドを受け取る API ではない。出力パスはバックエンドが確認した絶対パスに限り、末尾は `.mp4`。呼び出し元は未選択・新規登録分も含む全登録ルートを `ProtectedRoot` として毎回渡す。ホストはレンダー要求の確認・実行とルート登録を直列化する。異なる既存ファイルは競合として返す。
 - `Control` は処理段階と数値だけを返し、別スレッドからキャンセルできる。同期の `render` は UI スレッド外で実行する。timeout はジョブ全体で確認する。
 - BGM は `RenderPlan.soundtrack` にバイト長・SHA-256・コンテナ種別だけを固定する。ファイルのパスは計画と manifest に入れず、`render_with_soundtrack` の引数として別に渡す。無音の計画はこのフィールドを持たず、保存済みの計画と manifest の形は変わらない。`Soundtrack::inspect` は書き出し要求時に、写真と同じハンドル検査でローカルの通常ファイルを開き、先頭バイトで MP3・MP4／M4A・FLAC・WAV を判定して全体をハッシュする。上限は128MiB。
@@ -48,4 +48,4 @@ Windows 11 Home x64、Rust 1.100.0 GNU、P0-B のハッシュ照合済み FFmpeg
 
 ## 製品との統合
 
-#6／#7 の adapter で ID・revision・位置と byte variant を解決し、承認済みの同期状態と出力ルートを維持する。`recovered_publication` を上位ジョブ状態へ反映する接続、120枚制限の起動時表示、ジョブ保持期間と異常停止で残った一時ファイルの廃棄は製品で扱う。正常な失敗・キャンセルでは試行専用一時領域を破棄する。120枠の異常停止・Windowsネイティブ再生・容量不足のエラー注入は [Windows受入結果](renderer-acceptance.md) を参照する。実ボリュームの容量枯渇、別端末／Windows N、プロセス別通信と WER の最終受入は別の確認項目とする。
+#6／#7 の adapter で ID・revision・位置と byte variant を解決し、承認済みの同期状態と出力ルートを維持する。`recovered_publication` を上位ジョブ状態へ反映する接続、合計時間の上限表示、ジョブ保持期間と異常停止で残った一時ファイルの廃棄は製品で扱う。正常な失敗・キャンセルでは試行専用一時領域を破棄する。120枠の異常停止・Windowsネイティブ再生・容量不足のエラー注入は [Windows受入結果](renderer-acceptance.md) を参照する。実ボリュームの容量枯渇、別端末／Windows N、プロセス別通信と WER の最終受入は別の確認項目とする。
