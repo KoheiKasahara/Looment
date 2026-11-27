@@ -456,10 +456,42 @@ fn date_event_overrides_and_burst_pins_prevent_automatic_replacement() {
         ..config(second, 4)
     };
     let result = plan(&candidates, &edits, &settings).unwrap();
-    assert_eq!(result.slots.len(), 1);
+    assert_eq!(result.slots.len(), 2);
     assert_eq!(result.slots[0].event, Some(EventKey::Manual(21)));
     assert_eq!(result.slots[0].key, candidates[0].key);
     assert_eq!(result.slots[0].burst_anchor, Some(candidates[0].key));
     assert_eq!(result.unresolved_dates, [candidates[3].key]);
-    assert_eq!(result.unfilled, 3);
+    assert_eq!(result.slots[1].reason, SlotReason::Undated);
+    assert_eq!(result.unfilled, 2);
+}
+
+#[test]
+fn undated_folder_uses_quality_and_similarity_without_inventing_times_or_bursts() {
+    let date = day(1, 1);
+    let mut photos = [
+        photo(1, date, 0, 0),
+        photo(2, date, 0, 1),
+        photo(3, date, 0, u64::MAX),
+        photo(4, date, 0, 0xff00),
+        photo(5, date, 0, 0xffff),
+    ];
+    for item in &mut photos {
+        item.capture = Capture::Unresolved;
+    }
+    photos[1].features.quality.sharpness = 900;
+    photos[3].content = photos[2].content;
+    let settings = Settings::for_period(config(date, 5).period, 5);
+    let edits = [adjust(&photos[4], ManualDecision::Exclude, None)];
+    let keys = |photos: &[Candidate]| {
+        let plan = plan(photos, &edits, &settings).unwrap();
+        assert!(
+            plan.slots
+                .iter()
+                .all(|s| s.capture.is_none() && s.burst_anchor.is_none())
+        );
+        plan.slots.iter().map(|s| s.key.media.0).collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&photos), [2, 3]);
+    photos.reverse();
+    assert_eq!(keys(&photos), [2, 3]);
 }

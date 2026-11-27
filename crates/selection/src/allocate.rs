@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::group::{TimedCandidate, group_entries, validate};
 use crate::{
-    Candidate, CivilTime, Day, EventKey, ExactContent, GroupingStats, ItemKey, MediaId, Metrics,
-    SelectionError, Settings,
+    Candidate, CivilTime, Day, EventKey, ExactContent, Features, GroupingStats, ItemKey, MediaId,
+    Metrics, SelectionError, Settings,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -82,6 +82,7 @@ pub enum SlotReason {
     ManualOrder,
     TimeBin,
     RoundRobin,
+    Undated,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -155,6 +156,8 @@ pub fn plan(
     let mut eligible = BTreeMap::new();
     let mut exact = BTreeMap::new();
     let mut unresolved_dates = Vec::new();
+    let mut undated = Vec::new();
+    let mut dated_content = BTreeSet::new();
     let mut unavailable = Vec::new();
     for candidate in candidates {
         if !candidate.available {
@@ -172,9 +175,11 @@ pub fn plan(
                 && !forced_content.contains(&candidate.content)
             {
                 unresolved_dates.push(candidate.key);
+                undated.push(prepared);
             }
             continue;
         };
+        dated_content.insert(candidate.content);
         if !settings.period.contains(time.day()) {
             if is_forced {
                 review.push(Review {
@@ -236,6 +241,11 @@ pub fn plan(
     allocation.pin_conflicts(&excluded, &mut review);
     allocation.sparse_time_bins();
     allocation.round_robin();
+    if allocation.remaining() > 0 && !undated.is_empty() {
+        // Do not reintroduce a dated copy that lost its slot to a period or quota.
+        undated.retain(|item| !dated_content.contains(&item.candidate.content));
+        allocation.fill_undated(undated, candidates);
+    }
 
     let mut slots = allocation.slots;
     apply_order(&mut slots, &edits.valid, &mut review);
@@ -428,6 +438,48 @@ impl<'a> Allocation<'a> {
 
     fn remaining(&self) -> usize {
         (self.settings.target as usize).saturating_sub(self.slots.len())
+    }
+
+    fn fill_undated(&mut self, mut pool: Vec<Prepared<'_>>, candidates: &[Candidate]) {
+        pool.sort_unstable_by_key(|item| {
+            (
+                std::cmp::Reverse(item.candidate.features.quality.weighted()),
+                item.candidate.key,
+            )
+        });
+        let selected: BTreeSet<_> = self.slots.iter().map(|slot| slot.key).collect();
+        let mut representatives: Vec<&Features> = candidates
+            .iter()
+            .filter(|item| selected.contains(&item.key) && item.features.texture.usable())
+            .map(|item| &item.features)
+            .collect();
+        let mut contents: BTreeSet<_> = self.slots.iter().map(|slot| slot.content).collect();
+        for item in pool {
+            if self.remaining() == 0 {
+                break;
+            }
+            let slot = item.slot(SlotReason::Undated);
+            if slot
+                .event
+                .is_some_and(|event| self.event_used(event) >= self.settings.per_event)
+                || contents.contains(&slot.content)
+            {
+                continue;
+            }
+            let features = &item.candidate.features;
+            if features.texture.usable() && !item.separate_burst {
+                if representatives
+                    .iter()
+                    .any(|other| self.settings.similarity.matches(features, other))
+                {
+                    continue;
+                }
+                representatives.push(features);
+            }
+            contents.insert(slot.content);
+            self.charge(slot);
+            self.slots.push(slot);
+        }
     }
 
     fn event_used(&self, event: EventKey) -> u32 {

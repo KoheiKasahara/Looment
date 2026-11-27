@@ -9,6 +9,7 @@ internal static class Labels
         "ManualOrder" => "順番を手動設定",
         "TimeBin" => "期間全体からバランスよく選出",
         "RoundRobin" => "日付・場面ごとに選出",
+        "Undated" => "撮影日時不明の写真から自動選出",
         _ => "自動選出"
     };
 

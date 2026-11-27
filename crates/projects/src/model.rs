@@ -423,6 +423,7 @@ pub enum SlotReason {
     ManualOrder,
     TimeBin,
     RoundRobin,
+    Undated,
 }
 
 impl SlotReason {
@@ -433,6 +434,7 @@ impl SlotReason {
             Self::ManualOrder => "manual_order",
             Self::TimeBin => "time_bin",
             Self::RoundRobin => "round_robin",
+            Self::Undated => "undated",
         }
     }
 }
@@ -445,6 +447,7 @@ impl From<engine::SlotReason> for SlotReason {
             engine::SlotReason::ManualOrder => Self::ManualOrder,
             engine::SlotReason::TimeBin => Self::TimeBin,
             engine::SlotReason::RoundRobin => Self::RoundRobin,
+            engine::SlotReason::Undated => Self::Undated,
         }
     }
 }

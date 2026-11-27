@@ -600,7 +600,7 @@
                         <Border Style="{StaticResource Surface}" MaxWidth="820" HorizontalAlignment="Stretch" Padding="24,20">
                             <StackPanel>
                                 <TextBlock Text="どんなムービーにしますか？" Style="{StaticResource Section}" FontSize="18"/>
-                                <TextBlock Text="期間・1枚の表示秒数・枚数（またはBGMに合わせた自動枚数）を決めて「自動で選ぶ」を押してみましょう。"
+                                <TextBlock Text="期間内の写真を優先し、目標枚数に足りない分は撮影日時が不明な写真からも選びます。"
                                            Style="{StaticResource Body}" Margin="0,0,0,14"/>
 
                                 <!-- Title -->
@@ -1649,7 +1649,7 @@
                         <Border Style="{StaticResource Surface}" MaxWidth="780" HorizontalAlignment="Stretch" Padding="24,20">
                             <StackPanel>
                                 <TextBlock Text="期間と動画の長さを決めましょう" FontSize="19" FontWeight="Bold"/>
-                                <TextBlock Text="標準設定（1枚1秒・連写の自動選別）で、ちょうどよいムービーを自動で組み立てます。"
+                                <TextBlock Text="期間内の写真を優先し、目標枚数に足りない分は撮影日時が不明な写真からも選びます。"
                                            Style="{StaticResource Body}" Margin="0,4,0,16"/>
 
                                 <!-- 1. Date Range -->
