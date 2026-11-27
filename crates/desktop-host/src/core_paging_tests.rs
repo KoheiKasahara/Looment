@@ -5,6 +5,32 @@ const DEMO: &str = "10000000-0000-4000-8000-000000000001";
 const ENROLLED: &str = "10000000-0000-4000-8000-000000000002";
 const OUTSIDE: &str = "10000000-0000-4000-8000-000000000003";
 
+#[test]
+fn new_project_skips_deleted_ids_still_in_workspace_or_job_history() -> Result<()> {
+    for history in [
+        "INSERT INTO desktop_workspace VALUES(1,17)",
+        r#"INSERT INTO desktop_demo VALUES(1,CAST('{"project":17}' AS BLOB))"#,
+        "INSERT INTO desktop_job_projects VALUES(1,17)",
+        r#"UPDATE desktop_jobs SET plan=CAST('{"project_id":17}' AS BLOB) WHERE id=1"#,
+        r#"INSERT INTO desktop_export_plans VALUES(1,CAST('{"project_id":17}' AS BLOB))"#,
+    ] {
+        let mut db = rusqlite::Connection::open_in_memory()?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        let tx = db.transaction()?;
+        tx.execute_batch(include_str!("host.sql"))?;
+        tx.execute(
+            "INSERT INTO desktop_jobs(id,kind,state,target) VALUES(1,'export','failed','old.mp4')",
+            [],
+        )?;
+        tx.execute_batch(history)?;
+        migrate_database(&tx)?;
+        let project = projects::create_project(&tx, &demo::settings())?;
+        assert_eq!(project.project, ProjectId(18));
+        tx.commit()?;
+    }
+    Ok(())
+}
+
 fn candidate(id: i64) -> CatalogItem {
     CatalogItem {
         key: AssetKey {
@@ -71,6 +97,7 @@ fn open_fixture(namespace: &str, project: ProjectId) -> Result<Core> {
         }),
         project_ids: std::collections::BTreeSet::from([project.0]),
         enrollment,
+        candidate_edits: CandidateEdits::default(),
     })
 }
 
@@ -107,6 +134,15 @@ fn verify_pages(core: &mut Core, project: ProjectId, revision: Revision) -> Resu
             assert_eq!(row["revision_id"], id);
             assert_eq!(row["selected"], id == 1 || id == 3);
             assert_eq!(row["slot"].is_number(), id == 1 || id == 3);
+            assert_eq!(row["has_manual_edit"], matches!(id, 1 | 3 | 4));
+            assert_eq!(
+                row["manual_decision"],
+                match id {
+                    1 => json!("Pin"),
+                    4 => json!("Exclude"),
+                    _ => Value::Null,
+                }
+            );
             after = report["next_after"].as_i64();
             if after.is_none() {
                 break;
@@ -152,7 +188,7 @@ fn scope_keysets_and_saved_v2_plan_survive_open_and_restore() -> Result<()> {
         now & 0xffff_ffff_ffff
     );
     let mut catalog = Catalog::open_desktop_sandbox(&ns)?;
-    let plan = catalog.project_transaction(|tx| -> Result<PlanHeader> {
+    let (plan, undone, redone) = catalog.project_transaction(|tx| -> Result<_> {
         projects::migrate(tx)?;
         for (id, last) in [(DEMO, 1), (ENROLLED, 2), (OUTSIDE, 3)] {
             let mut identity = [0u8; 24];
@@ -173,17 +209,40 @@ fn scope_keysets_and_saved_v2_plan_survive_open_and_restore() -> Result<()> {
         settings.target = 3;
         settings.group_bursts = false;
         let project = projects::create_project(tx, &settings)?;
-        let snapshot = CatalogSnapshot::new([1, 3, 5].into_iter().map(candidate))?;
-        let plan = projects::regenerate(tx, project.project, project.revision, &snapshot)?;
+        let snapshot = CatalogSnapshot::new([1, 3, 4, 5].into_iter().map(candidate))?;
+        let edits = [
+            (1, projects::MediaEdit::Decision(Some(projects::Decision::Pin))),
+            (3, projects::MediaEdit::Caption(Some("保管".into()))),
+            (4, projects::MediaEdit::Decision(Some(projects::Decision::Exclude))),
+        ].map(|(id, change)| Edit::Media { base: candidate(id).key, change });
+        let edited = projects::apply_edits(tx, project.project, project.revision, &edits, &snapshot)?;
+        let plan = projects::regenerate(tx, project.project, edited.revision, &snapshot)?;
         assert_eq!(plan.slot_count, 3);
+        let undo = projects::undo(tx, project.project, plan.revision)?;
+        let undone = projects::regenerate(tx, project.project, undo.revision, &snapshot)?;
+        let redo = projects::redo(tx, project.project, undone.revision)?;
+        let redone = projects::regenerate(tx, project.project, redo.revision, &snapshot)?;
         // Recreate the v2 fixture before exercising the v3 and v4 migrations.
         tx.execute_batch("DROP TABLE detached_sources; DROP INDEX location_media_page; PRAGMA user_version=2")?;
-        Ok(plan)
+        Ok((plan, undone, redone))
     })?;
     let backup = catalog.backup()?;
     drop(catalog);
 
     let mut core = open_fixture(&ns, plan.project)?;
+    for (version, excluded) in [(&plan, true), (&undone, false), (&redone, true)] {
+        let page = core.candidate_page(CandidatePageArgs {
+            project_id: plan.project,
+            selection_revision: version.revision,
+            after: Some(3),
+            limit: 1,
+            filter: CandidateFilter::All,
+        })?;
+        let row = &page["items"][0];
+        assert_eq!(row["media_id"], 4);
+        assert_eq!(row["has_manual_edit"], excluded);
+        assert_eq!(row["manual_decision"], if excluded { json!("Exclude") } else { Value::Null });
+    }
     verify_pages(&mut core, plan.project, plan.revision)?;
     core.catalog.restore(&backup)?;
     drop(core);

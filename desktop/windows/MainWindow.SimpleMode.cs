@@ -31,9 +31,7 @@ public partial class MainWindow
     private bool _syncingSimple;
     private List<ProjectInfo> _allProjects = [];
     private string _simpleFilter = "all";
-    private long? _simpleCatalogAfter;
-    private long? _simpleCatalogNext;
-    private readonly Stack<long?> _simpleCatalogBack = new();
+    private readonly PhotoPager _simpleCatalogPages = new();
     private List<PhotoCard> _simpleCards = [];
 
     internal bool IsSimpleMode => _simpleMode;
@@ -233,7 +231,7 @@ public partial class MainWindow
                 break;
             case SimpleScreen.Save:
                 await LoadSlotsAsync(null, resetPager: true);
-                await LoadSimplePhotosAsync(null, resetPager: true);
+                await LoadSimplePhotosAsync(null);
                 await LoadEncoderAsync();
                 UpdateSimpleSaveUi();
                 break;
@@ -601,13 +599,6 @@ public partial class MainWindow
     private void SimplePresetCount90(object sender, RoutedEventArgs args) => SimpleTargetCount.Text = "90";
     private void SimplePresetCount120(object sender, RoutedEventArgs args) => SimpleTargetCount.Text = "120";
 
-    private void SimpleChooseMusic(object sender, RoutedEventArgs args)
-    {
-        // In Simple Mode, keep BGM strictly to 1 track with default options.
-        _extraMusic.Clear();
-        ChooseMusic(sender, args);
-    }
-
     private void SimpleAutoMatchBgmToggled(object sender, RoutedEventArgs args)
     {
         if (_syncingSimple || SimpleAutoMatchBgmCheck is null)
@@ -799,25 +790,21 @@ public partial class MainWindow
     private async Task ReloadSimpleSaveAsync()
     {
         await LoadSlotsAsync(null, resetPager: true);
-        await LoadSimplePhotosAsync(_simpleCatalogAfter, resetPager: false);
+        await LoadSimplePhotosAsync(_simpleCatalogPages.After);
         UpdateSimpleSaveUi();
     }
 
-    private async Task LoadSimplePhotosAsync(long? after, bool resetPager = false)
+    private async Task LoadSimplePhotosAsync(long? after)
     {
         if (SimpleSlotsList is null)
         {
             return;
         }
-        if (resetPager)
-        {
-            _simpleCatalogBack.Clear();
-        }
         PlanInfo? plan = _view?.Plan;
         if (plan is null)
         {
+            _simpleCatalogPages.Reset();
             _simpleCards = [];
-            _simpleCatalogAfter = _simpleCatalogNext = null;
             SimpleSlotsList.ItemsSource = null;
             if (SimplePhotosPageText is not null)
             {
@@ -842,7 +829,7 @@ public partial class MainWindow
         {
             throw new HostFault("protocol_error");
         }
-        AssetKey? previous = after == _simpleCatalogAfter ? (SimpleSlotsList.SelectedItem as PhotoCard)?.Asset : null;
+        AssetKey? previous = after == _simpleCatalogPages.After ? (SimpleSlotsList.SelectedItem as PhotoCard)?.Asset : null;
         CancelImageRequests();
         List<PhotoCard> cards = rows.Select(row =>
         {
@@ -853,14 +840,7 @@ public partial class MainWindow
                     : row.PendingAnalysis ? " ・ 読込待ち"
                     : !row.Available ? " ・ 利用不可" : "");
             bool isSelected = row.Selected == true && row.Slot.HasValue;
-            bool isPinned = isSelected && (
-                _slots.FirstOrDefault(item => item.Slot == row.Slot)?.Manual?.Decision == "Pin" ||
-                (_manualDecisions.TryGetValue(row.MediaId, out string? dec) && dec == "Pin"));
-            bool isExcluded = !isSelected &&
-                _manualDecisions.TryGetValue(row.MediaId, out string? exDec) && exDec == "Exclude";
-            string badge = row.Slot is int s
-                ? (isPinned ? $"★ 採用 #{s + 1}" : $"採用 #{s + 1}")
-                : isExcluded ? "✕ 外した" : "見送り";
+            (string badge, bool excluded) = CandidateBadge(row);
             return new PhotoCard(
                 asset,
                 row.Available && row.ThumbnailReady ? asset : null,
@@ -871,23 +851,20 @@ public partial class MainWindow
                 cardTitle: (row.Format == "video" ? "🎬 " : "") + cardTitle,
                 cardSubtitle: cardSubtitle,
                 badgeText: badge,
-                excluded: isExcluded,
-                hasSelectionState: true);
+                excluded: excluded,
+                hasSelectionState: true,
+                hasManualEdit: row.HasManualEdit);
         }).ToList();
 
+        _simpleCatalogPages.SetPage(after, page.NextAfter, cards.Count);
         _simpleCards = cards;
-        _simpleCatalogAfter = after;
-        _simpleCatalogNext = page.NextAfter;
         SimpleSlotsList.ItemsSource = cards;
         int previousIndex = previous is null ? -1 : cards.FindIndex(card => card.Asset == previous);
         SimpleSlotsList.SelectedIndex = previousIndex >= 0 ? previousIndex : cards.Count > 0 ? 0 : -1;
 
         if (SimplePhotosPageText is not null)
         {
-            int startIndex = _simpleCatalogBack.Count * PageSize + 1;
-            SimplePhotosPageText.Text = rows.Count == 0
-                ? ""
-                : $"{startIndex}〜{startIndex + rows.Count - 1}件目" + (_simpleCatalogNext is not null ? "（続きあり）" : "");
+            SimplePhotosPageText.Text = _simpleCatalogPages.RangeLabel;
         }
         UpdateSimpleSaveUi();
     }
@@ -925,32 +902,23 @@ public partial class MainWindow
         UpdateSimpleFilterVisuals();
         if (_view?.Plan is not null)
         {
-            await RunAsync(() => LoadSimplePhotosAsync(null, resetPager: true), clearStatus: false);
+            await RunAsync(() => LoadSimplePhotosAsync(null), clearStatus: false);
         }
     }
 
     private async void SimplePrevPhotos(object sender, RoutedEventArgs args)
     {
-        if (_simpleCatalogBack.TryPeek(out long? previous))
+        if (_simpleCatalogPages.CanGoBack)
         {
-            await RunAsync(async () =>
-            {
-                await LoadSimplePhotosAsync(previous, resetPager: false);
-                _simpleCatalogBack.Pop();
-            }, clearStatus: false);
+            await RunAsync(() => LoadSimplePhotosAsync(_simpleCatalogPages.Previous), clearStatus: false);
         }
     }
 
     private async void SimpleNextPhotos(object sender, RoutedEventArgs args)
     {
-        if (_simpleCatalogNext is long next)
+        if (_simpleCatalogPages.Next is long next)
         {
-            await RunAsync(async () =>
-            {
-                long? previous = _simpleCatalogAfter;
-                await LoadSimplePhotosAsync(next, resetPager: false);
-                _simpleCatalogBack.Push(previous);
-            }, clearStatus: false);
+            await RunAsync(() => LoadSimplePhotosAsync(next), clearStatus: false);
         }
     }
 
@@ -985,8 +953,7 @@ public partial class MainWindow
         {
             await RunAsync(async () =>
             {
-                _manualDecisions[key.MediaId] = "Pin";
-                await ApplyCoreAsync([Edits.Media(key, "Decision", "Pin")], key);
+                await SetPhotoDecisionAsync(key, "Pin");
                 ShowStatus("選んだ写真を動画に入れました！");
             });
         }
@@ -998,8 +965,7 @@ public partial class MainWindow
         {
             await RunAsync(async () =>
             {
-                _manualDecisions[key.MediaId] = "Exclude";
-                await ApplyCoreAsync([Edits.Media(key, "Decision", "Exclude")], key);
+                await SetPhotoDecisionAsync(key, "Exclude");
                 ShowStatus("選んだ写真を動画から外しました（「動画に入れる」や「元に戻す」で戻せます）。");
             });
         }
@@ -1011,9 +977,7 @@ public partial class MainWindow
         {
             await RunAsync(async () =>
             {
-                _manualDecisions.Remove(key.MediaId);
-                _knownEdited.Remove(key.MediaId);
-                await ApplyCoreAsync([Edits.Clear(key)]);
+                await ClearPhotoEditsAsync(key);
                 ShowStatus("選んだ写真の手動指定を取り消し、自動選別に戻しました。");
             });
         }
@@ -1043,7 +1007,7 @@ public partial class MainWindow
         {
             await RegenerateAsync();
             await LoadSlotsAsync(null, resetPager: true);
-            await LoadSimplePhotosAsync(null, resetPager: true);
+            await LoadSimplePhotosAsync(null);
         });
     }
 
@@ -1091,18 +1055,14 @@ public partial class MainWindow
         SimpleFilterAllButton.IsEnabled = hasPlan && !jobRunning;
         SimpleFilterSelectedButton.IsEnabled = hasPlan && !jobRunning;
         SimpleFilterUnselectedButton.IsEnabled = hasPlan && !jobRunning;
-        SimplePrevSlotsButton.IsEnabled = hasPlan && _simpleCatalogBack.Count > 0 && !jobRunning;
-        SimpleNextSlotsButton.IsEnabled = hasPlan && _simpleCatalogNext is not null && !jobRunning;
+        SimplePrevSlotsButton.IsEnabled = hasPlan && _simpleCatalogPages.CanGoBack && !jobRunning;
+        SimpleNextSlotsButton.IsEnabled = hasPlan && _simpleCatalogPages.Next is not null && !jobRunning;
 
         PhotoCard? selectedCard = SimpleSlotsList.SelectedItem as PhotoCard;
         bool hasPhotoSelected = project && selectedCard?.Asset is not null;
         SimpleIncludePhotoButton.IsEnabled = hasPhotoSelected && !selectedCard!.Selected && !jobRunning;
         SimpleExcludePhotoButton.IsEnabled = hasPhotoSelected && selectedCard!.Selected && !jobRunning;
-        bool hasManualEdit = hasPhotoSelected && selectedCard!.Asset is AssetKey editKey &&
-            (_knownEdited.Contains(editKey.MediaId) ||
-             _manualDecisions.ContainsKey(editKey.MediaId) ||
-             _slots.Any(slot => slot.Selected == editKey && slot.Manual is not null));
-        SimpleResetPhotoButton.IsEnabled = hasManualEdit && !jobRunning;
+        SimpleResetPhotoButton.IsEnabled = project && CanClearPhoto(selectedCard) && !jobRunning;
         SimpleZoomPhotoButton.IsEnabled = hasPhotoSelected && !jobRunning;
 
         UpdateSimpleFolderUi();

@@ -29,9 +29,17 @@ internal static partial class Program
             try
             {
                 var host = new FixtureHost(fixtures, editableUnselected: true);
+                string firstTrack = Path.Combine(tempDir, "first.mp3");
+                string secondTrack = Path.Combine(tempDir, "second.mp3");
+                File.WriteAllBytes(firstTrack, []);
+                File.WriteAllBytes(secondTrack, []);
+                prefs.SaveProjectMusic(1, new SavedProjectMusic([firstTrack, secondTrack], StartMs: 1234));
+                string? chosenMusic = null;
+                int musicChoices = 0;
                 window = new MainWindow(host, syntheticTest: true, showWelcomeOnLaunch: true, preferences: prefs)
                 {
-                    Title = "Looment — かんたんモード試験"
+                    Title = "Looment — かんたんモード試験",
+                    ChooseMusicFile = () => { musicChoices++; return chosenMusic; }
                 };
                 WelcomeDialog? modal = null;
                 window.Show();
@@ -67,6 +75,21 @@ internal static partial class Program
                 Check(Element<TextBlock>(window, "StepBadgeText").Text == "ステップ 2 / 3",
                     "step badge shows 2 / 3");
 
+                var playlist = Element<TextBlock>(window, "ExtraMusicText");
+                await UntilAsync(() => playlist.Text.Contains("second.mp3", StringComparison.Ordinal));
+                Check(Element<TextBox>(window, "MusicStartBox").Text == "1.234",
+                    "restored music keeps the saved millisecond offset");
+                Click(window, "SimpleMusicButton");
+                Check(musicChoices == 1 && playlist.Visibility == Visibility.Visible &&
+                    playlist.Text.Contains("second.mp3", StringComparison.Ordinal),
+                    "cancelling the simple-mode picker retains the existing playlist");
+                chosenMusic = firstTrack;
+                Click(window, "SimpleMusicButton");
+                Check(prefs.GetProjectMusic(1) is { StartMs: 1234, Tracks.Count: 1 } savedMusic &&
+                    savedMusic.Tracks[0] == firstTrack && playlist.Visibility == Visibility.Collapsed,
+                    "confirming the simple-mode picker replaces all tracks");
+                Click(window, "SimpleClearMusicButton");
+
                 var simpleCount = Element<TextBox>(window, "SimpleTargetCount");
                 var simpleLayout = Element<ComboBox>(window, "SimpleLayout");
                 Element<DatePicker>(window, "SimpleFirstDate").SelectedDate = null;
@@ -94,6 +117,25 @@ internal static partial class Program
                 var simpleList = Element<ListBox>(window, "SimpleSlotsList");
                 var includeBtn = Element<Button>(window, "SimpleIncludePhotoButton");
                 var excludeBtn = Element<Button>(window, "SimpleExcludePhotoButton");
+                var resetBtn = Element<Button>(window, "SimpleResetPhotoButton");
+                simpleList.SelectedIndex = 1;
+                Check(((PhotoCard)simpleList.SelectedItem).Excluded && resetBtn.IsEnabled,
+                    "a previously saved exclusion is visible and clearable on opening the project");
+                Click(window, "SimpleResetPhotoButton");
+                await UntilAsync(() => !((PhotoCard)simpleList.SelectedItem).Excluded && !resetBtn.IsEnabled);
+                Check(host.LastEdits?["edits"]?[0]?["Media"]?["change"]?.GetValue<string>() == "Clear",
+                    "reset clears the recovered edit");
+                Click(window, "SimpleUndoButton");
+                await UntilAsync(() => ((PhotoCard)simpleList.SelectedItem).Excluded && resetBtn.IsEnabled);
+                var pageText = Element<TextBlock>(window, "SimplePhotosPageText");
+                Click(window, "SimpleNextSlotsButton");
+                await UntilAsync(() => Element<Button>(window, "SimplePrevSlotsButton").IsEnabled);
+                Check(simpleList.Items.Count == 1 && pageText.Text == "3〜3件目",
+                    "advancing the simple photo list shows the range of the new page");
+                Click(window, "SimplePrevSlotsButton");
+                await UntilAsync(() => Element<Button>(window, "SimpleNextSlotsButton").IsEnabled);
+                Check(simpleList.Items.Count == 2 && pageText.Text == "1〜2件目（続きあり）",
+                    "returning to the first page restores its range");
                 // Item 0 is selected (slot 0) -> exclude enabled, include disabled.
                 simpleList.SelectedIndex = 0;
                 await UntilAsync(() => excludeBtn.IsEnabled && !includeBtn.IsEnabled);
@@ -138,6 +180,22 @@ internal static partial class Program
                 Check(!prefs.Load().SimpleMode, "detailed mode choice is persisted");
                 Check(Element<FrameworkElement>(window, "TimelinePane").Visibility == Visibility.Visible,
                     "switching from simple step 3 opens detailed timeline pane");
+                detailedNav.SelectedIndex = 3;
+                var catalog = Element<ListBox>(window, "CatalogList");
+                await UntilAsync(() => catalog.Items.Count == 2 && Element<Button>(window, "UndoButton").IsEnabled);
+                catalog.SelectedIndex = 1;
+                await UntilAsync(() => Element<Button>(window, "ClearSelectedButton").IsEnabled && Element<Button>(window, "UndoButton").IsEnabled);
+                Click(window, "UndoButton");
+                await UntilAsync(() => Element<Button>(window, "RedoButton").IsEnabled);
+                catalog.SelectedIndex = 1;
+                Check(catalog.SelectedItem is PhotoCard { Excluded: true } &&
+                    Element<Button>(window, "ClearSelectedButton").IsEnabled,
+                    "undo restores the excluded candidate and its reset action");
+                Click(window, "RedoButton");
+                await UntilAsync(() => Element<Button>(window, "UndoButton").IsEnabled && !Element<Button>(window, "RedoButton").IsEnabled);
+                Check(catalog.Items[1] is PhotoCard { Selected: true, Excluded: false } pinned &&
+                    pinned.BadgeText.StartsWith("★", StringComparison.Ordinal),
+                    "redo restores the adopted photo and its pin badge");
 
                 // 8. Switch back to Simple Mode via sidebar toggle.
                 Click(window, "SimpleModeButton");

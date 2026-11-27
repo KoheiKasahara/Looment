@@ -644,7 +644,9 @@ fn parse_mp3_duration_ms<R: Read + Seek>(reader: &mut R, byte_length: u64) -> Re
 
     // No VBR header: walk frame headers sequentially across the file (works for CBR and headerless VBR).
     let mut cursor = frame_start;
-    let mut total_micros: u128 = 0;
+    // This clock divides evenly by every supported MPEG sample rate, including 44.1 kHz.
+    const TICKS_PER_SECOND: u64 = 14_112_000;
+    let mut total_ticks = 0_u64;
     let mut frame_count: u32 = 0;
     const MAX_MP3_FRAMES: u32 = 2_000_000;
     while cursor + 4 <= byte_length && frame_count < MAX_MP3_FRAMES {
@@ -659,15 +661,15 @@ fn parse_mp3_duration_ms<R: Read + Seek>(reader: &mut R, byte_length: u64) -> Re
         if cursor + hdr.frame_bytes as u64 > byte_length {
             break;
         }
-        total_micros +=
-            (u128::from(hdr.samples_per_frame) * 1_000_000) / u128::from(hdr.sample_rate);
+        total_ticks +=
+            u64::from(hdr.samples_per_frame) * (TICKS_PER_SECOND / u64::from(hdr.sample_rate));
         cursor += hdr.frame_bytes as u64;
         frame_count += 1;
     }
     if frame_count == 0 {
         return Err(Error::SoundtrackUnsupported);
     }
-    u64::try_from(total_micros / 1000).map_err(|_| Error::SoundtrackUnsupported)
+    Ok(total_ticks / (TICKS_PER_SECOND / 1000))
 }
 
 #[cfg(test)]
@@ -725,6 +727,22 @@ mod tests {
         };
         let json = serde_json::to_string(&track).unwrap();
         assert_eq!(serde_json::from_str::<Soundtrack>(&json).unwrap(), track);
+    }
+
+    #[test]
+    fn keeps_fractional_frame_time_for_44100_hz_mp3() {
+        let mut frame = vec![0; 417];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0]);
+        // 1,225 frames of 1,152 samples at 44,100 Hz last exactly 32 seconds.
+        let track = frame.repeat(1225);
+        assert_eq!(
+            parse_duration_ms(
+                &mut Cursor::new(&track),
+                track.len() as u64,
+                SoundtrackFormat::Mp3
+            ),
+            Ok(32_000)
+        );
     }
 
     #[test]

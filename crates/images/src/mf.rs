@@ -11,10 +11,9 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::null_mut;
 
-use windows_sys::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows_sys::core::{GUID, HRESULT};
 
-use crate::Skip;
+use crate::{Skip, com::Apartment};
 
 #[link(name = "mfplat.dll", kind = "raw-dylib", modifiers = "+verbatim")]
 unsafe extern "system" {
@@ -38,7 +37,6 @@ const MFSTARTUP_LITE: u32 = 1;
 const FIRST_VIDEO_STREAM: u32 = 0xFFFF_FFFC;
 const ALL_STREAMS: u32 = 0xFFFF_FFFE;
 const END_OF_STREAM: u32 = 0x2;
-const RPC_E_CHANGED_MODE: HRESULT = 0x80010106_u32 as HRESULT;
 /// The required codec (for example HEVC) is not installed.
 const MF_E_TOPO_CODEC_NOT_FOUND: HRESULT = 0xC00D5212_u32 as HRESULT;
 const MF_E_INVALIDMEDIATYPE: HRESULT = 0xC00D36B4_u32 as HRESULT;
@@ -191,11 +189,8 @@ fn check(result: HRESULT) -> Result<(), Skip> {
 /// `path`. Returns its stored (unrotated) size and packed RGB8 pixels.
 pub(crate) fn decode_frame(path: &Path, position_100ns: i64) -> Result<(u32, u32, Vec<u8>), Skip> {
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let _apartment = Apartment::enter()?;
     unsafe {
-        let init = CoInitializeEx(null_mut(), COINIT_MULTITHREADED as u32);
-        if init < 0 && init != RPC_E_CHANGED_MODE {
-            return Err(Skip::CodecUnavailable);
-        }
         if MFStartup(MF_VERSION, MFSTARTUP_LITE) != 0 {
             return Err(Skip::CodecUnavailable);
         }

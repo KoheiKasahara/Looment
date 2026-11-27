@@ -33,6 +33,7 @@ public partial class MainWindow
     internal string? EncoderDialogDirectory { private get; init; }
     internal string? ExportDialogDirectory { private get; init; }
     internal string? MusicDialogDirectory { private get; init; }
+    internal Func<string?> ChooseMusicFile { private get; init; }
 
     private async Task LoadSourcesAsync(string? after, string? preferSource = null)
     {
@@ -157,7 +158,7 @@ public partial class MainWindow
         UpdateVideoEditorUi();
     }
 
-    private async void ChooseMusic(object sender, RoutedEventArgs args)
+    private string? ShowMusicFileDialog()
     {
         OpenFileDialog dialog = new()
         {
@@ -170,11 +171,16 @@ public partial class MainWindow
             RestoreDirectory = true,
             DereferenceLinks = false
         };
+        return RunNativeDialog(() => dialog.ShowDialog(this)) == true ? dialog.FileName : null;
+    }
+
+    private async void ChooseMusic(object sender, RoutedEventArgs args)
+    {
         await RunAsync(async () =>
         {
-            if (RunNativeDialog(() => dialog.ShowDialog(this)) == true)
+            if (ChooseMusicFile() is string path)
             {
-                await InspectSelectedMusicAsync(dialog.FileName);
+                await InspectSelectedMusicAsync(path);
             }
         });
     }
@@ -398,9 +404,7 @@ public partial class MainWindow
             }
             if (MusicStartBox is not null)
             {
-                MusicStartBox.Text = saved.StartMs % 1000 == 0
-                    ? (saved.StartMs / 1000).ToString(CultureInfo.InvariantCulture)
-                    : (saved.StartMs / 1000.0).ToString("0.0", CultureInfo.InvariantCulture);
+                MusicStartBox.Text = (saved.StartMs / 1000m).ToString("0.###", CultureInfo.InvariantCulture);
             }
             if (MusicVolumeSlider is not null)
             {

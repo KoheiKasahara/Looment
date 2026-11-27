@@ -7,9 +7,18 @@ use crate::{
     RevisionKind, SavedSlot, VIDEO_FPS, duration_ms_to_frames,
 };
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 pub fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
+    migrate_with_project_id_floor(tx, || Ok(0))
+}
+
+/// Read the largest ID still referenced by the caller when initializing the
+/// allocator. Subsequent opens use the durable value without reading old jobs.
+pub fn migrate_with_project_id_floor(
+    tx: &Transaction<'_>,
+    historical_max: impl FnOnce() -> rusqlite::Result<i64>,
+) -> Result<(), Error> {
     let foreign_keys: bool = tx.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
     if !foreign_keys {
         return Err(Error::ForeignKeysRequired);
@@ -36,17 +45,25 @@ pub fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
                 )?;
                 1
             }
-            Some(version @ (1 | 2)) => version,
+            Some(version @ 1..=3) => version,
             Some(SCHEMA_VERSION) => return Ok(()),
             Some(version) => return Err(Error::UnsupportedSchema(version)),
         };
         if version == 1 {
             tx.execute_batch(include_str!("schema_v2.sql"))?;
         }
-        tx.execute_batch(include_str!("schema_v3.sql"))?;
+        if version <= 2 {
+            tx.execute_batch(include_str!("schema_v3.sql"))?;
+        }
+        tx.execute_batch(
+            "ALTER TABLE project_schema ADD COLUMN last_project_id INTEGER NOT NULL
+             DEFAULT 0 CHECK (last_project_id >= 0)",
+        )?;
         tx.execute(
-            "UPDATE project_schema SET version = ?1 WHERE singleton = 1",
-            [SCHEMA_VERSION],
+            "UPDATE project_schema SET version = ?1,
+             last_project_id = max(?2, coalesce((SELECT max(id) FROM project_roots), 0))
+             WHERE singleton = 1",
+            [SCHEMA_VERSION, historical_max()?],
         )?;
         Ok(())
     })
@@ -89,10 +106,15 @@ pub fn create_project(
     settings.to_engine()?;
     atomic(tx, || {
         let project = ProjectId(tx.query_row(
-            "INSERT INTO project_roots(current_revision) VALUES (1) RETURNING id",
+            "UPDATE project_schema SET last_project_id = last_project_id + 1
+             WHERE singleton = 1 RETURNING last_project_id",
             [],
             |row| row.get(0),
         )?);
+        tx.execute(
+            "INSERT INTO project_roots(id, current_revision) VALUES (?1, 1)",
+            [project.0],
+        )?;
         append_version(
             tx,
             project,

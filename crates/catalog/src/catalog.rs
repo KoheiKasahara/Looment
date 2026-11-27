@@ -334,8 +334,6 @@ impl Catalog {
             self.metadata.retain(|(known, _, _)| *known != id);
             return Err(error);
         }
-        self.db
-            .execute("DELETE FROM detached_sources WHERE source_id=?1", [&id.0])?;
         Ok(Some(id))
     }
 
@@ -455,6 +453,8 @@ impl Catalog {
             params![id.0, root],
         )?;
         record_ancestors(&transaction, id, ancestors)?;
+        // Reattaching a removed folder restores its registration in the same transaction.
+        transaction.execute("DELETE FROM detached_sources WHERE source_id=?1", [&id.0])?;
         transaction.commit()?;
         Ok(())
     }
@@ -604,16 +604,18 @@ impl Catalog {
         }
         let known_descendant: bool = self.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM source_ancestors
-            WHERE identity=?1 AND source_id<>?2)",
+            WHERE identity=?1 AND source_id<>?2
+            AND source_id NOT IN (SELECT source_id FROM detached_sources))",
             params![&identity[..], except],
             |r| r.get(0),
         )?;
         if known_descendant {
             return Err(CatalogError::IneligibleSource);
         }
-        let mut query = self
-            .db
-            .prepare_cached("SELECT EXISTS(SELECT 1 FROM sources WHERE identity=?1 AND id<>?2)")?;
+        let mut query = self.db.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sources WHERE identity=?1 AND id<>?2
+             AND id NOT IN (SELECT source_id FROM detached_sources))",
+        )?;
         for ancestor in ancestors {
             if query.query_row(params![&ancestor[..], except], |r| r.get::<_, bool>(0))? {
                 return Err(CatalogError::IneligibleSource);
@@ -672,16 +674,25 @@ impl Catalog {
     }
 
     pub fn sources_page(&self, after: Option<&SourceId>, limit: u32) -> Result<Vec<SourceRow>> {
+        self.read_sources(after.map_or("", |id| &id.0), false, limit)
+    }
+
+    pub fn source_row(&self, id: &SourceId) -> Result<Option<SourceRow>> {
+        Ok(self.read_sources(&id.0, true, 1)?.into_iter().next())
+    }
+
+    fn read_sources(&self, key: &str, exact: bool, limit: u32) -> Result<Vec<SourceRow>> {
+        let filter = if exact { "s.id=?1" } else { "s.id>?1" };
         let mut query = self.db.prepare_cached(&format!(
             "SELECT s.id,s.kind,s.available,
              (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0),
              (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.pending=1),
              (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.format NOT IN ({ANALYZED_FORMATS})),
              (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.format IN ({ANALYZED_FORMATS}) AND l.issue IS NOT NULL)
-             FROM sources s WHERE s.id>?1 ORDER BY s.id LIMIT ?2"
+             FROM sources s WHERE {filter} ORDER BY s.id LIMIT ?2"
         ))?;
         let records = query.query_map(
-            params![after.map_or("", |id| &id.0), limit.min(PAGE)],
+            params![key, limit.min(PAGE)],
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,

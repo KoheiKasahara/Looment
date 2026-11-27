@@ -33,6 +33,13 @@ pub struct Core {
     workspace_project: Option<i64>,
     project_ids: BTreeSet<i64>,
     enrollment: LocalSourceEnrollment,
+    candidate_edits: CandidateEdits,
+}
+
+#[derive(Default)]
+struct CandidateEdits {
+    plan: Option<(ProjectId, Revision)>,
+    decisions: BTreeMap<AssetKey, Option<projects::Decision>>,
 }
 
 #[derive(Serialize)]
@@ -102,6 +109,8 @@ struct CandidateRow {
     media: CatalogRow,
     selected: bool,
     slot: Option<u32>,
+    has_manual_edit: bool,
+    manual_decision: Option<projects::Decision>,
 }
 
 #[derive(Serialize)]
@@ -197,6 +206,27 @@ struct HistoryArgs {
     reselect: bool,
 }
 
+fn migrate_database(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("host.sql"))?;
+    projects::migrate_with_project_id_floor(tx, || {
+        // A deleted project's ID may still be used by a workspace or retryable export.
+        tx.query_row(
+            "SELECT coalesce(max(id), 0) FROM (
+                SELECT project_id AS id FROM desktop_workspace
+                UNION ALL SELECT json_extract(CAST(scope AS TEXT), '$.project') FROM desktop_demo
+                UNION ALL SELECT project_id FROM desktop_job_projects
+                UNION ALL SELECT json_extract(CAST(plan AS TEXT), '$.project_id')
+                    FROM desktop_jobs WHERE kind='export' AND json_valid(CAST(plan AS TEXT))
+                UNION ALL SELECT json_extract(CAST(plan AS TEXT), '$.project_id')
+                    FROM desktop_export_plans WHERE json_valid(CAST(plan AS TEXT))
+             ) WHERE typeof(id) = 'integer'",
+            [],
+            |row| row.get(0),
+        )
+    })?;
+    Ok(())
+}
+
 impl Core {
     pub fn open(namespace: &str) -> Result<Self> {
         #[cfg(feature = "catalog-scale-test")]
@@ -215,8 +245,7 @@ impl Core {
         let workspace = Arc::new(workspace);
         let (scope, workspace_project, project_ids) = catalog.project_transaction(
             |tx| -> Result<(Option<demo::Scope>, Option<i64>, BTreeSet<i64>)> {
-                projects::migrate(tx)?;
-                tx.execute_batch(include_str!("host.sql"))?;
+                migrate_database(tx)?;
                 let scope: Option<Vec<u8>> = tx
                     .query_row("SELECT scope FROM desktop_demo WHERE id=1", [], |row| {
                         row.get(0)
@@ -264,6 +293,7 @@ impl Core {
             workspace_project,
             project_ids,
             enrollment,
+            candidate_edits: CandidateEdits::default(),
         })
     }
 
@@ -411,9 +441,7 @@ impl Core {
     }
 
     fn source_row_by_id(&self, id: &str) -> Result<SourceRow> {
-        let rows = self.catalog.sources_page(None, 500)?;
-        rows.into_iter()
-            .find(|row| row.id.0 == id)
+        self.catalog.source_row(&SourceId(id.to_owned()))?
             .ok_or_else(|| Fault::new("source_missing"))
     }
 
@@ -540,6 +568,21 @@ impl Core {
             identities.truncate((args.limit + 1) as usize);
             Ok(identities)
         })?;
+        let plan = (args.project_id, args.selection_revision);
+        if self.candidate_edits.plan != Some(plan) {
+            // Pages of an immutable plan share the same edit history.
+            let edits = self.catalog.project_transaction(|tx| {
+                projects::edits_at(tx, args.project_id, args.selection_revision)
+            })?;
+            self.candidate_edits = CandidateEdits {
+                plan: Some(plan),
+                decisions: edits
+                    .media
+                    .into_iter()
+                    .map(|edit| (edit.base, edit.decision))
+                    .collect(),
+            };
+        }
         let mut rows = Vec::with_capacity(identities.len());
         for (id, revision, slot) in identities {
             let media = self
@@ -548,10 +591,19 @@ impl Core {
                 .into_iter()
                 .find(|row| row.media_id.0 == id && row.revision_id.map(|id| id.0) == revision)
                 .ok_or_else(|| Fault::new("catalog_integrity_error"))?;
+            // Clear operates on the edit's original asset revision, even for identical copies.
+            let edit = revision.and_then(|revision_id| {
+                self.candidate_edits.decisions.get(&AssetKey {
+                    media_id: id,
+                    revision_id,
+                })
+            });
             rows.push(CandidateRow {
                 media: media.into(),
                 selected: slot.is_some(),
                 slot,
+                has_manual_edit: edit.is_some(),
+                manual_decision: edit.copied().flatten(),
             });
         }
         Ok(page(rows, args.limit, |row| row.media.media_id))

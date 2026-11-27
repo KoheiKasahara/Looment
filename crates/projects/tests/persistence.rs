@@ -716,7 +716,8 @@ fn retained_burst_members_allow_real_replacement_and_old_plan_survives_migration
     })
     .unwrap();
     db.execute_batch(
-        "DROP INDEX project_slot_selected_asset;
+        "ALTER TABLE project_schema DROP COLUMN last_project_id;
+         DROP INDEX project_slot_selected_asset;
          ALTER TABLE project_slots DROP COLUMN selected_media_id;
          ALTER TABLE project_slots DROP COLUMN selected_revision_id;
          DROP TABLE project_burst_members;
@@ -1141,4 +1142,40 @@ fn duplicate_and_delete_project_preserve_other_projects_and_clean_up_fk() {
     let remaining = transact(&mut db, |tx| project_page(tx, None, 10)).unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].project, copy.project);
+}
+
+#[test]
+fn deleted_project_ids_stay_retired_across_reopen_and_duplication() {
+    let (scratch, mut db) = fixture_database();
+    let kept = with_project(&mut db, settings(4));
+    let deleted = with_project(&mut db, settings(2));
+    db.execute_batch(
+        "ALTER TABLE project_schema DROP COLUMN last_project_id;
+         UPDATE project_schema SET version=3",
+    )
+    .unwrap();
+    transact(&mut db, migrate).unwrap();
+    transact(&mut db, |tx| delete_project(tx, deleted.project)).unwrap();
+    drop(db);
+
+    let mut db = connect(&scratch.database());
+    transact(&mut db, |tx| {
+        migrate_with_project_id_floor(tx, || panic!("historical IDs were already migrated"))
+    })
+    .unwrap();
+    let copy = transact(&mut db, |tx| duplicate_project(tx, kept.project, None)).unwrap();
+    assert!(copy.project.0 > deleted.project.0);
+    assert!(matches!(
+        transact(&mut db, |tx| update_settings(
+            tx,
+            deleted.project,
+            deleted.revision,
+            &settings(99)
+        )),
+        Err(Error::MissingProject)
+    ));
+    assert_eq!(
+        transact(&mut db, |tx| current_project(tx, copy.project)).unwrap(),
+        copy
+    );
 }

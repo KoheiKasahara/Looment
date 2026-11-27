@@ -1736,7 +1736,7 @@
                                             </StackPanel>
                                             <WrapPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,0,0">
                                                 <Button x:Name="SimpleMusicButton" Content="音楽ファイルを選ぶ" MinHeight="34" Padding="12,4"
-                                                        Margin="0,0,6,0" Click="SimpleChooseMusic"/>
+                                                        Margin="0,0,6,0" Click="ChooseMusic"/>
                                                 <Button x:Name="SimpleClearMusicButton" Content="外す" Style="{StaticResource GhostButton}"
                                                         MinHeight="34" Margin="0" Visibility="Collapsed" Click="ClearMusic"/>
                                             </WrapPanel>

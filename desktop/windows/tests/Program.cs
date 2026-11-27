@@ -179,6 +179,9 @@ internal static partial class Program
         Check(DurationFormatting.TryParseSecondsToMs("1.5", 500, 10_000, out uint parsedDur) && parsedDur == 1500 &&
             !DurationFormatting.TryParseSecondsToMs("0.3", 500, 10_000, out _) &&
             !DurationFormatting.TryParseSecondsToMs("1.25", 500, 10_000, out _), "photo duration parser");
+        Check(!DurationFormatting.TryParseSecondsToMs("79228162514264337593543950335", 500, 10_000, out _) &&
+            !DurationFormatting.TryParseSecondsToMs("-79228162514264337593543950335", 500, 10_000, out _),
+            "out-of-range durations are rejected without overflow");
         BgmCountPlan exactBgm = BgmPlanner.Calculate(96_000, 1500, 3000, 3000);
         Check(exactBgm.RecommendedCount == 60 && !exactBgm.ClampedToMax && !exactBgm.TooShortForSlides, "bgm exact count with slides");
         Check(BgmPlanner.Calculate(186_000, 1000, 3000, 3000).RecommendedCount == 180, "a whole song above 120 photos");
@@ -290,6 +293,11 @@ internal static partial class Program
                     !Element<Button>(window, "NextCatalogButton").IsEnabled &&
                     Element<Button>(window, "PinButton").IsEnabled);
                 Check(((PhotoCard)catalog.Items[0]).Asset?.MediaId == 6, "catalog cursor and end-of-page idle state");
+                var catalogRange = Element<TextBlock>(window, "CatalogPageText");
+                Check(catalogRange.Text == "3〜3件目", "detailed catalog page range after advancing");
+                Click(window, "PrevCatalogButton");
+                await UntilAsync(() => Element<Button>(window, "NextCatalogButton").IsEnabled);
+                Check(catalogRange.Text == "1〜2件目（続きあり）", "detailed catalog page range after going back");
 
                 var tabs = Element<TabControl>(window, "ReviewTabs");
                 tabs.SelectedIndex = 1;
@@ -756,6 +764,9 @@ internal static partial class Program
 
     private sealed class FixtureHost(Fixtures fixtures, int candidateCount = 0, bool editableUnselected = false, bool pagedEntries = false) : IHostSession
     {
+        private Dictionary<long, string> _decisions = new() { [5] = "Exclude" };
+        private readonly Stack<Dictionary<long, string>> _undo = new();
+        private readonly Stack<Dictionary<long, string>> _redo = new();
         internal JsonObject? LastEdits { get; set; }
         internal JsonObject? LastSettings { get; set; }
         public Task<T> CallAsync<T>(string operation, object arguments, CancellationToken cancellation = default)
@@ -805,20 +816,12 @@ internal static partial class Program
                         data["items"]![1]!["thumbnail_ready"] = true;
                         data["items"]![1]!["format"] = "jpeg";
                     }
-                    if (filter == "selected")
-                    {
-                        data["items"]!.AsArray().RemoveAt(1);
-                    }
-                    else if (filter == "not_selected")
-                    {
-                        data["items"]!.AsArray().RemoveAt(0);
-                    }
                 }
                 if (request["after"] is JsonNode after)
                 {
                     Check(after.GetValue<long>() == 5, "catalog next requested cursor");
                     data["items"]!.AsArray().RemoveAt(1);
-                    data["items"]![0]!["media_id"] = 6;
+                    data["items"]![0]!["media_id"] = 6L;
                     if (operation == "project_candidates_page")
                     {
                         data["items"]![0]!["selected"] = false;
@@ -828,6 +831,29 @@ internal static partial class Program
                 else
                 {
                     data["next_after"] = 5;
+                }
+                if (operation == "project_candidates_page")
+                {
+                    var items = data["items"]!.AsArray();
+                    string filter = request["filter"]!.GetValue<string>();
+                    foreach (JsonNode item in items.OfType<JsonNode>().ToArray())
+                    {
+                        if (editableUnselected)
+                        {
+                            long id = item["media_id"]!.GetValue<long>();
+                            _decisions.TryGetValue(id, out string? decision);
+                            bool chosen = decision == "Pin" || decision is null && id == 4;
+                            item["manual_decision"] = decision;
+                            item["has_manual_edit"] = decision is not null;
+                            item["selected"] = chosen;
+                            item["slot"] = chosen ? (id == 4 ? 0 : 1) : null;
+                        }
+                        bool selected = item["selected"]!.GetValue<bool>();
+                        if (filter == "selected" && !selected || filter == "not_selected" && selected)
+                            items.Remove(item);
+                    }
+                    if (filter != "all")
+                        data["next_after"] = null;
                 }
             }
             if (operation == "project_settings")
@@ -852,6 +878,32 @@ internal static partial class Program
                     data = fixtures.Data("reselect");
                     data["project"]!["revision"] = 5;
                     data["plan"]!["revision"] = 5;
+                }
+                if (editableUnselected)
+                {
+                    if (operation == "apply_edits")
+                    {
+                        _undo.Push(new Dictionary<long, string>(_decisions));
+                        _redo.Clear();
+                        JsonNode media = request["edits"]![0]!["Media"]!;
+                        long id = media["base"]!["media_id"]!.GetValue<long>();
+                        if (media["change"] is JsonObject change)
+                            _decisions[id] = change["Decision"]!.GetValue<string>();
+                        else
+                            _decisions.Remove(id);
+                    }
+                    else if (operation == "undo")
+                    {
+                        _redo.Push(_decisions);
+                        _decisions = _undo.Pop();
+                    }
+                    else
+                    {
+                        _undo.Push(_decisions);
+                        _decisions = _redo.Pop();
+                    }
+                    data["project"]!["can_undo"] = _undo.Count > 0;
+                    data["project"]!["can_redo"] = _redo.Count > 0;
                 }
             }
             if (operation == "reselect" && LastEdits is not null)
