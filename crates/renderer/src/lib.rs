@@ -40,8 +40,7 @@ use crate::{
 };
 
 const FPS: u32 = 30;
-const MAX_SLOTS: usize = 120;
-const MANIFEST_BYTES: u64 = 256 * 1024;
+const MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
 pub const DEFAULT_PHOTO_DURATION_MS: u32 = 1000;
 pub const MIN_PHOTO_DURATION_MS: u32 = 500;
 pub const MAX_PHOTO_DURATION_MS: u32 = 10_000;
@@ -276,7 +275,7 @@ impl RenderPlan {
     }
 
     fn validate(&self) -> Result<(), Error> {
-        if !(1..=MAX_SLOTS).contains(&self.slots.len())
+        if self.slots.is_empty()
             || !(MIN_PHOTO_DURATION_MS..=MAX_PHOTO_DURATION_MS).contains(&self.photo_duration_ms)
             || !self.photo_duration_ms.is_multiple_of(DURATION_STEP_MS)
             || !(MIN_TRANSITION_DURATION_MS..=MAX_TRANSITION_DURATION_MS)

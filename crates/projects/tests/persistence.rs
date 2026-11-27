@@ -89,8 +89,8 @@ fn capture(month: u8, date: u8, millis: u32) -> LocalCapture {
 fn settings(target: u32) -> ProjectSettings {
     ProjectSettings::new(
         "合成プロジェクト".to_owned(),
-        day(1, 1),
-        day(12, 31),
+        Some(day(1, 1)),
+        Some(day(12, 31)),
         target,
     )
 }
@@ -262,6 +262,30 @@ fn durable_edit_branch_undo_redo_and_settings_snapshots() {
     let historical_settings =
         transact(&mut db, |tx| get_revision(tx, old.project, old.revision)).unwrap();
     assert_eq!(historical_settings.settings.target, 3);
+}
+
+#[test]
+fn open_date_bounds_persist_and_filter_independently() {
+    let (_scratch, mut db) = fixture_database();
+    let snapshot = CatalogSnapshot::new(vec![
+        item(1, 1, Some(capture(1, 5, 1000))),
+        item(2, 1, Some(capture(12, 5, 1000))),
+    ]).unwrap();
+    for (first, last, expected) in [
+        (None, None, 2),
+        (Some(day(6, 1)), None, 1),
+        (None, Some(day(6, 1)), 1),
+        (Some(day(6, 1)), Some(day(6, 30)), 0),
+    ] {
+        let mut config = settings(4);
+        config.first = first;
+        config.last = last;
+        let created = with_project(&mut db, config.clone());
+        let saved = transact(&mut db, |tx| get_revision(tx, created.project, created.revision)).unwrap();
+        assert_eq!(saved.settings, config);
+        let plan = transact(&mut db, |tx| regenerate(tx, created.project, created.revision, &snapshot)).unwrap();
+        assert_eq!(plan.slot_count, expected);
+    }
 }
 
 #[test]
@@ -620,7 +644,7 @@ fn narrowed_period_keeps_pin_and_invalidates_current_manifest_until_review() {
     .unwrap();
     assert_eq!(original.blocking_notices, 0);
     let mut spring = settings(2);
-    spring.last = day(6, 30);
+    spring.last = Some(day(6, 30));
     let narrowed = transact(&mut db, |tx| {
         update_settings(tx, project.project, original.revision, &spring)
     })

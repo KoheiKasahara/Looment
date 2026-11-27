@@ -588,6 +588,7 @@
                                         <Button x:Name="AnalyzeSourceButton" Content="写真を読み込む（解析）" Click="AnalyzeSource"/>
                                         <Button x:Name="GoToSettingsFromSourcesButton" Content="次へ：期間と枚数を決める →"
                                                 Style="{StaticResource SoftButton}" Click="OpenSettings" Visibility="Collapsed"/>
+                                        <Button x:Name="PreviousEntriesButton" Content="← 前の項目" Style="{StaticResource GhostButton}" Click="PreviousEntries"/>
                                         <Button x:Name="NextEntriesButton" Content="次の項目 →" Style="{StaticResource GhostButton}" Click="NextEntries"/>
                                     </WrapPanel>
                                 </Grid>
@@ -609,7 +610,7 @@
                                          local:UiHints.Placeholder="例：2025年 夏の思い出"/>
 
                                 <!-- Date Range + Presets -->
-                                <Label Content="振り返る期間（撮影日）" Margin="0,4,0,0"/>
+                                <Label Content="振り返る期間（撮影日・空欄は指定なし）" Margin="0,4,0,0"/>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -672,7 +673,7 @@
                                             <ComboBoxItem Content="縦長（スマホ向け　1080 × 1920）"/>
                                             <ComboBoxItem Content="正方形（SNS投稿向け　1080 × 1080）"/>
                                         </ComboBox>
-                                        <TextBlock Text="※ 書き出しは最大120枚・最長10分まで作成できます。" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+                                        <TextBlock Text="※ 前後のスライドを含めて最長10分まで書き出せます。" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </Grid>
 
@@ -704,8 +705,6 @@
                                             <WrapPanel Margin="0,4,0,0">
                                                 <TextBlock x:Name="BgmMatchHintText" Style="{StaticResource Caption}" VerticalAlignment="Center"
                                                            Foreground="{StaticResource Moss}" FontWeight="Medium" Margin="0,0,8,0"/>
-                                                <Button x:Name="ApplySuggestedDurationButton" Content="おすすめ秒数に合わせる"
-                                                        Style="{StaticResource ChipButton}" Visibility="Collapsed" Click="ApplySuggestedDuration"/>
                                             </WrapPanel>
                                         </StackPanel>
                                     </StackPanel>
@@ -731,7 +730,7 @@
                                         <Button Content="30枚" ToolTip="30枚を設定" Style="{StaticResource ChipButton}" Click="PresetCount30"/>
                                         <Button Content="60枚" ToolTip="60枚を設定" Style="{StaticResource ChipButton}" Click="PresetCount60"/>
                                         <Button Content="90枚" ToolTip="90枚を設定" Style="{StaticResource ChipButton}" Click="PresetCount90"/>
-                                        <Button Content="120枚（最大）" ToolTip="120枚を設定" Style="{StaticResource ChipButton}" Click="PresetCount120"/>
+                                        <Button Content="120枚" ToolTip="120枚を設定" Style="{StaticResource ChipButton}" Click="PresetCount120"/>
                                     </WrapPanel>
                                 </StackPanel>
 
@@ -1653,7 +1652,7 @@
                                            Style="{StaticResource Body}" Margin="0,4,0,16"/>
 
                                 <!-- 1. Date Range -->
-                                <Label Content="① 振り返る期間（撮影日）"/>
+                                <Label Content="① 振り返る期間（撮影日・空欄は指定なし）"/>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>

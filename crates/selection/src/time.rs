@@ -8,6 +8,9 @@ pub struct Day {
 }
 
 impl Day {
+    pub const MIN: Self = Self { year: 1, month: 1, day: 1 };
+    pub const MAX: Self = Self { year: u16::MAX, month: 12, day: 31 };
+
     pub fn new(year: u16, month: u8, day: u8) -> Option<Self> {
         (year > 0 && (1..=month_days(year, month)).contains(&day)).then_some(Self {
             year,

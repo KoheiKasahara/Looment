@@ -11,10 +11,11 @@ namespace Looment.Desktop;
 
 public partial class MainWindow
 {
-    private const int ExportSlotLimit = 120;
     private readonly Func<string?> _chooseExportDestination;
     private readonly DispatcherTimer _jobTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
     private string? _sourcesNext;
+    private readonly Stack<long?> _entriesBack = new();
+    private long? _entriesAfter;
     private long? _entriesNext;
     private long? _olderJobs;
     private bool _loadingJobHistory;
@@ -52,10 +53,12 @@ public partial class MainWindow
         await LoadEntriesAsync(null);
     }
 
-    private async Task LoadEntriesAsync(long? after)
+    private async Task LoadEntriesAsync(long? after, bool resetPager = true, bool back = false)
     {
-        if (after is null)
+        if (resetPager)
         {
+            _entriesBack.Clear();
+            _entriesAfter = null;
             SourceEntriesList.ItemsSource = null;
             _entriesNext = null;
         }
@@ -85,6 +88,12 @@ public partial class MainWindow
             return;
         }
         SourceEntriesList.ItemsSource = Bounded(page, PageSize);
+        if (!resetPager)
+        {
+            if (back) _entriesBack.Pop();
+            else _entriesBack.Push(_entriesAfter);
+        }
+        _entriesAfter = after;
         _entriesNext = page.NextAfter;
     }
 
@@ -97,7 +106,17 @@ public partial class MainWindow
     }
     private async void RefreshSources(object sender, RoutedEventArgs args) => await RunAsync(() => LoadSourcesAsync(null));
     private async void NextSources(object sender, RoutedEventArgs args) => await RunAsync(() => LoadSourcesAsync(_sourcesNext));
-    private async void NextEntries(object sender, RoutedEventArgs args) => await RunAsync(() => LoadEntriesAsync(_entriesNext));
+    private async void NextEntries(object sender, RoutedEventArgs args)
+    {
+        if (_entriesNext is long next)
+            await RunAsync(() => LoadEntriesAsync(next, resetPager: false));
+    }
+
+    private async void PreviousEntries(object sender, RoutedEventArgs args)
+    {
+        if (_entriesBack.TryPeek(out long? previous))
+            await RunAsync(() => LoadEntriesAsync(previous, resetPager: false, back: true));
+    }
 
     private async void StartScan(object sender, RoutedEventArgs args)
     {
@@ -459,7 +478,7 @@ public partial class MainWindow
         if (project && idle && _musicInfo is not null && _view?.Project.Settings is { } settings)
         {
             BgmCountPlan bgmPlan = BgmPlanner.Calculate(
-                _musicInfo.DurationMs, settings.PhotoDurationMs, settings.OpeningMs, settings.EndingMs, ExportSlotLimit);
+                _musicInfo.DurationMs, settings.PhotoDurationMs, settings.OpeningMs, settings.EndingMs);
             int currentCount = _view.Plan?.SlotCount ?? (int)settings.Target;
             if (bgmPlan.RecommendedCount != currentCount)
             {
@@ -509,7 +528,7 @@ public partial class MainWindow
         {
             return;
         }
-        if (_view?.Plan is not { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } plan ||
+        if (_view?.Plan is not { SlotCount: > 0, BlockingNotices: 0 } plan ||
             _view.Project.Settings.TotalDurationMs(plan.SlotCount) > BgmPlanner.MaxExportDurationMs ||
             !_canExport || _encoder?.State != "verified")
         {

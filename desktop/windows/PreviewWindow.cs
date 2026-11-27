@@ -32,6 +32,7 @@ internal sealed class PreviewWindow : Window
     private readonly PreviewTimeline _timeline;
     private readonly Dictionary<int, BitmapSource?> _frames = [];
     private readonly HashSet<int> _loading = [];
+    private int _prefetchIndex = -1;
     private readonly CancellationTokenSource _closing = new();
     private readonly Stopwatch _clock = new();
     private readonly (int Width, int Height) _size;
@@ -48,6 +49,11 @@ internal sealed class PreviewWindow : Window
     private int _playerTrack = -1;
     private double _offsetMs;
     private double _playbackRate = 1.0;
+    private readonly Slider _previewVolume = new()
+    {
+        Name = "PreviewVolume", Minimum = 0, Maximum = 100, Value = 100, Width = 130,
+        SmallChange = 1, IsMoveToPointEnabled = true
+    };
     private bool _muted;
     private bool _seeking;
     private bool _rendering;
@@ -253,6 +259,23 @@ internal sealed class PreviewWindow : Window
 
         var footerStack = new StackPanel();
         footerStack.Children.Add(controls);
+        if (tracks.Count > 0)
+        {
+            var volumeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+            var volumeLabel = new Label { Content = "プレビュー音量", Target = _previewVolume };
+            System.Windows.Automation.AutomationProperties.SetName(_previewVolume, "プレビュー音量");
+            _previewVolume.VerticalAlignment = VerticalAlignment.Center;
+            var percent = new TextBlock { Text = "100%", Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            _previewVolume.ValueChanged += (_, _) =>
+            {
+                percent.Text = $"{_previewVolume.Value:0}%";
+                FadeMusic(NowMs);
+            };
+            volumeRow.Children.Add(volumeLabel);
+            volumeRow.Children.Add(_previewVolume);
+            volumeRow.Children.Add(percent);
+            footerStack.Children.Add(volumeRow);
+        }
         footerStack.Children.Add(_where);
         var footerBar = new Border
         {
@@ -290,12 +313,12 @@ internal sealed class PreviewWindow : Window
                 TogglePlay();
                 args.Handled = true;
             }
-            else if (args.Key == System.Windows.Input.Key.Left)
+            else if (args.Key == System.Windows.Input.Key.Left && !_previewVolume.IsKeyboardFocusWithin)
             {
                 StepItem(-1);
                 args.Handled = true;
             }
-            else if (args.Key == System.Windows.Input.Key.Right)
+            else if (args.Key == System.Windows.Input.Key.Right && !_previewVolume.IsKeyboardFocusWithin)
             {
                 StepItem(1);
                 args.Handled = true;
@@ -528,7 +551,15 @@ internal sealed class PreviewWindow : Window
 
     private async void Prefetch(int index)
     {
-        for (int i = Math.Max(0, index - 1); i < Math.Min(_items.Count, index + 4); i++)
+        if (index != _prefetchIndex)
+        {
+            _prefetchIndex = index;
+            foreach (int old in _frames.Keys.Where(i => i < index - 1 || i > index + 3).ToArray())
+            {
+                _frames.Remove(old);
+            }
+        }
+        for (int i = Math.Max(0, index - 1); index == _prefetchIndex && i < Math.Min(_items.Count, index + 4); i++)
         {
             if (_items[i].Slide is not null || _frames.ContainsKey(i) || !_loading.Add(i))
             {
@@ -537,7 +568,10 @@ internal sealed class PreviewWindow : Window
             try
             {
                 BitmapSource? frame = await _load(_items[i], _closing.Token);
-                _frames[i] = frame;
+                if (i >= _prefetchIndex - 1 && i <= _prefetchIndex + 3)
+                {
+                    _frames[i] = frame;
+                }
             }
             catch (OperationCanceledException)
             {
@@ -593,7 +627,7 @@ internal sealed class PreviewWindow : Window
         _player.Position = position;
         _player.IsMuted = _muted;
         _player.SpeedRatio = _playbackRate;
-        _player.Volume = MusicBaseVolume * Math.Min(_music.VolumePercent, (ushort)125) / 100.0;
+        FadeMusic(NowMs);
         _player.Play();
     }
 
@@ -623,7 +657,7 @@ internal sealed class PreviewWindow : Window
         }
         double remaining = _timeline.TotalMs - videoMs;
         double level = Math.Clamp(remaining / 2000.0, 0, 1);
-        _player.Volume = MusicBaseVolume * Math.Min(_music.VolumePercent, (ushort)125) / 100.0 * level;
+        _player.Volume = MusicBaseVolume * Math.Min(_music.VolumePercent, (ushort)125) / 100.0 * (_previewVolume.Value / 100.0) * level;
     }
 
     /// One picture layer: a photo (with zoom), its caption and date, or a title slide.

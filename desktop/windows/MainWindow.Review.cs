@@ -99,12 +99,6 @@ public partial class MainWindow
             ExportReadinessCard.Background = (Brush)FindResource("Warning");
             ExportReadinessCard.BorderBrush = (Brush)FindResource("WarningBorder");
         }
-        else if (plan.SlotCount > ExportSlotLimit)
-        {
-            ExportExplanation.Text = $"書き出しは最大 {ExportSlotLimit} 枚までです。「③ 期間と枚数」で枚数を減らしてください。";
-            ExportReadinessCard.Background = (Brush)FindResource("Warning");
-            ExportReadinessCard.BorderBrush = (Brush)FindResource("WarningBorder");
-        }
         else if (totalMs > BgmPlanner.MaxExportDurationMs)
         {
             ExportExplanation.Text = "動画の合計時間が上限（10分）を超えています。枚数や1枚の表示秒数を調整してください。";

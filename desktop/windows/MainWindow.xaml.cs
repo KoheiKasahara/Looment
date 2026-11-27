@@ -522,7 +522,7 @@ public partial class MainWindow : Window
         string summary = _view.Plan is { SlotCount: > 0 } plan
             ? $"　・　採用中 {plan.SlotCount} 枚（{DurationFormatting.Span(_view.Project.Settings.TotalDurationMs(plan.SlotCount))}）"
             : "";
-        PageContext.Text = $"プロジェクト：{_view.Project.Settings.Name}　（{_view.Project.Settings.First} 〜 {_view.Project.Settings.Last}）{summary}";
+        PageContext.Text = $"プロジェクト：{_view.Project.Settings.Name}　（{_view.Project.Settings.PeriodLabel}）{summary}";
     }
 
     private void UpdateStepIndicators()
@@ -584,7 +584,7 @@ public partial class MainWindow : Window
         UiHints.SetStepDone(NavTimeline, _exportedOnce);
         bool durationOk = _view?.Plan is { } currentPlan &&
             _view.Project.Settings.TotalDurationMs(currentPlan.SlotCount) <= BgmPlanner.MaxExportDurationMs;
-        bool canExportNow = _ready && _view?.Plan is { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } &&
+        bool canExportNow = _ready && _view?.Plan is { SlotCount: > 0, BlockingNotices: 0 } &&
             durationOk && _canExport && _encoder?.State == "verified";
         UiHints.SetStepBadge(NavTimeline, _exportedOnce ? "完成" : canExportNow ? "保存OK" : "");
         UiHints.SetStepAlert(NavTimeline, false);
@@ -661,6 +661,8 @@ public partial class MainWindow : Window
 
         NextSourcesButton.IsEnabled = active && _sourcesNext is not null;
         NextSourcesButton.Visibility = _sourcesNext is not null ? Visibility.Visible : Visibility.Collapsed;
+        PreviousEntriesButton.IsEnabled = active && _entriesBack.Count > 0;
+        PreviousEntriesButton.Visibility = _entriesBack.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         NextEntriesButton.IsEnabled = active && _entriesNext is not null;
         NextEntriesButton.Visibility = _entriesNext is not null ? Visibility.Visible : Visibility.Collapsed;
         SourcesList.IsEnabled = active;
@@ -674,7 +676,7 @@ public partial class MainWindow : Window
         bool exportDurationOk = _view?.Plan is { } exportPlan &&
             _view.Project.Settings.TotalDurationMs(exportPlan.SlotCount) <= BgmPlanner.MaxExportDurationMs;
         ExportButton.IsEnabled = project && _canExport && _encoder?.State == "verified" &&
-            _view?.Plan is { SlotCount: > 0 and <= ExportSlotLimit, BlockingNotices: 0 } &&
+            _view?.Plan is { SlotCount: > 0, BlockingNotices: 0 } &&
             exportDurationOk && !(_job?.Running ?? false);
         CancelButton.IsEnabled = active && _job is { Running: true } && _job.State != "cancelling";
         RetryButton.IsEnabled = active && _job is { Retryable: true };
@@ -1001,8 +1003,8 @@ public partial class MainWindow : Window
         try
         {
             SettingsName.Text = settings.Name;
-            FirstDate.SelectedDate = settings.First.ToDateTime();
-            LastDate.SelectedDate = settings.Last.ToDateTime();
+            FirstDate.SelectedDate = settings.First?.ToDateTime();
+            LastDate.SelectedDate = settings.Last?.ToDateTime();
             TargetCount.Text = settings.Target.ToString(CultureInfo.InvariantCulture);
             DayLimit.Text = settings.PerDay.ToString(CultureInfo.InvariantCulture);
             EventLimit.Text = settings.PerEvent.ToString(CultureInfo.InvariantCulture);
@@ -1059,12 +1061,7 @@ public partial class MainWindow : Window
         ulong totalMs = (ulong)count * photoMs + slidesMs;
         string span = $"{DurationFormatting.Span(totalMs)}のムービー"
             + (slidesMs > 0 ? $"（写真 {count}枚×{DurationFormatting.Seconds(photoMs)} ＋ 前後スライド）" : $"（1枚 {DurationFormatting.Seconds(photoMs)}）");
-        if (count > ExportSlotLimit)
-        {
-            DurationPreviewText.Text = $"{span}（上限は{ExportSlotLimit}枚）";
-            DurationPreviewText.Foreground = (Brush)FindResource("WarningInk");
-        }
-        else if (totalMs > BgmPlanner.MaxExportDurationMs)
+        if (totalMs > BgmPlanner.MaxExportDurationMs)
         {
             DurationPreviewText.Text = $"{span}（上限は10分）";
             DurationPreviewText.Foreground = (Brush)FindResource("WarningInk");
@@ -1119,8 +1116,9 @@ public partial class MainWindow : Window
 
     private ProjectSettings? ReadSettings()
     {
-        if (string.IsNullOrWhiteSpace(SettingsName.Text) || FirstDate.SelectedDate is not DateTime first ||
-            LastDate.SelectedDate is not DateTime last || first > last ||
+        DateTime? first = FirstDate.SelectedDate;
+        DateTime? last = LastDate.SelectedDate;
+        if (string.IsNullOrWhiteSpace(SettingsName.Text) || first > last ||
             !uint.TryParse(TargetCount.Text, out uint target) || target == 0 ||
             !uint.TryParse(DayLimit.Text, out uint perDay) || !uint.TryParse(EventLimit.Text, out uint perEvent))
         {

@@ -233,8 +233,8 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSettings {
     pub name: String,
-    pub first: LocalDay,
-    pub last: LocalDay,
+    pub first: Option<LocalDay>,
+    pub last: Option<LocalDay>,
     pub target: u32,
     pub per_month: Option<u32>,
     pub per_day: u32,
@@ -266,7 +266,7 @@ pub struct ProjectSettings {
 }
 
 impl ProjectSettings {
-    pub fn new(name: String, first: LocalDay, last: LocalDay, target: u32) -> Self {
+    pub fn new(name: String, first: Option<LocalDay>, last: Option<LocalDay>, target: u32) -> Self {
         Self {
             name,
             first,
@@ -289,8 +289,14 @@ impl ProjectSettings {
     }
 
     pub(crate) fn to_engine(&self) -> Result<engine::Settings, Error> {
-        let first = self.first.as_day().ok_or(Error::InvalidSettings)?;
-        let last = self.last.as_day().ok_or(Error::InvalidSettings)?;
+        let first = match self.first {
+            Some(day) => day.as_day().ok_or(Error::InvalidSettings)?,
+            None => engine::Day::MIN,
+        };
+        let last = match self.last {
+            Some(day) => day.as_day().ok_or(Error::InvalidSettings)?,
+            None => engine::Day::MAX,
+        };
         if first > last
             || self.name.trim().is_empty()
             || self.name.contains('\0')

@@ -176,7 +176,8 @@ fn scope_keysets_and_saved_v2_plan_survive_open_and_restore() -> Result<()> {
         let snapshot = CatalogSnapshot::new([1, 3, 5].into_iter().map(candidate))?;
         let plan = projects::regenerate(tx, project.project, project.revision, &snapshot)?;
         assert_eq!(plan.slot_count, 3);
-        tx.execute_batch("DROP INDEX location_media_page; PRAGMA user_version=2")?;
+        // Recreate the v2 fixture before exercising the v3 and v4 migrations.
+        tx.execute_batch("DROP TABLE detached_sources; DROP INDEX location_media_page; PRAGMA user_version=2")?;
         Ok(plan)
     })?;
     let backup = catalog.backup()?;

@@ -29,7 +29,6 @@ const WORKER_REQUEST_TIME: Duration = Duration::from_secs(300);
 // Upper bound per photo or video for one approved analysis run.
 const ANALYSIS_TIME_PER_ITEM: Duration = Duration::from_secs(3);
 const EXPORT_TIME: Duration = Duration::from_secs(360);
-const MAX_SLOTS: u32 = 120;
 const JOBS_PAGE_LIMIT: u32 = 100;
 // Old scan jobs were pinned to the single demo source. Old exports already
 // stored their owning project in the immutable render plan.
@@ -494,8 +493,12 @@ impl Host {
                             .into());
                         }
                         let header = projects::plan_header(tx, current.project, current.revision)?;
-                        if header.slot_count > MAX_SLOTS {
-                            return Err(Fault::new("export_slot_limit"));
+                        let settings = &current.settings;
+                        let duration = u64::from(header.slot_count) * u64::from(settings.photo_duration_ms)
+                            + u64::from(settings.opening_slide.as_ref().map_or(0, |s| s.duration_ms))
+                            + u64::from(settings.ending_slide.as_ref().map_or(0, |s| s.duration_ms));
+                        if duration > u64::from(renderer::MAX_DURATION_MS) {
+                            return Err(Fault::new("export_duration_limit"));
                         }
                         Ok(projects::manifest_seed(
                             tx,
@@ -641,9 +644,10 @@ impl Host {
                         plan.job_id =
                             u64::try_from(id).map_err(|_| Fault::new("host_data_invalid"))?;
                     }
+                    let bytes = serde_json::to_vec(plan)?;
                     tx.execute(
-                        "UPDATE desktop_jobs SET plan=?2 WHERE id=?1",
-                        params![id, serde_json::to_vec(plan)?],
+                        "INSERT INTO desktop_export_plans(job_id,plan) VALUES (?1,?2)",
+                        params![id, bytes],
                     )?;
                     for (position, music) in music.iter().enumerate() {
                         let path = music
@@ -873,7 +877,8 @@ fn load_work(tx: &Transaction<'_>, key: &JobKey) -> Result<Work> {
         }
         Kind::Export => {
             let (path, plan) = tx.query_row(
-                "SELECT target,plan FROM desktop_jobs WHERE id=?1",
+                "SELECT j.target,COALESCE(p.plan,j.plan) FROM desktop_jobs j
+                 LEFT JOIN desktop_export_plans p ON p.job_id=j.id WHERE j.id=?1",
                 [key.job_id],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
             )?;

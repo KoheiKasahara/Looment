@@ -29,6 +29,12 @@ CREATE TABLE IF NOT EXISTS desktop_jobs (
         OR (kind='export' AND source_id IS NULL AND target IS NOT NULL))
 ) STRICT;
 
+-- Store new plans here. Historical retries still read desktop_jobs.plan.
+CREATE TABLE IF NOT EXISTS desktop_export_plans (
+    job_id INTEGER PRIMARY KEY REFERENCES desktop_jobs(id) ON DELETE CASCADE,
+    plan BLOB NOT NULL CHECK(length(plan) <= 4194304)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS desktop_job_projects (
     job_id INTEGER PRIMARY KEY REFERENCES desktop_jobs(id) ON DELETE CASCADE,
     project_id INTEGER NOT NULL CHECK(project_id > 0)
