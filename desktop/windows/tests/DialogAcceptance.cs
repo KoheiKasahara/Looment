@@ -16,7 +16,7 @@ internal static partial class Program
         Check(HostProcess.IsLocalAppDirectory(directory), "local dialog output directory");
         string output = Path.Combine(directory, "Looment.mp4");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow
+        var window = new MainWindow(syntheticTest: true)
         {
             Title = "Looment 合成ダイアログ試験 — 準備中",
             EncoderDialogDirectory = encoderDirectory,

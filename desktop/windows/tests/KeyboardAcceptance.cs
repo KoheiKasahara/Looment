@@ -15,7 +15,7 @@ internal static partial class Program
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ja-JP");
         CultureInfo.CurrentUICulture = CultureInfo.CurrentCulture;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow { Title = "Looment 合成キー試験 — 準備中" };
+        var window = new MainWindow(syntheticTest: true) { Title = "Looment 合成キー試験 — 準備中" };
         int status = 1;
         app.Startup += async (_, _) =>
         {

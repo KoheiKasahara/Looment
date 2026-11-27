@@ -1,9 +1,13 @@
+#[cfg(feature = "synthetic-test")]
 use crate::protocol::{Fault, Result};
+#[cfg(feature = "synthetic-test")]
 use image::{
     ImageEncoder,
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
 };
-use looment_catalog::{SyntheticFile, SyntheticWorkspace};
+use looment_catalog::SyntheticFile;
+#[cfg(feature = "synthetic-test")]
+use looment_catalog::SyntheticWorkspace;
 use looment_projects::{LocalDay, ProjectSettings};
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +53,7 @@ pub fn personal_settings() -> ProjectSettings {
     )
 }
 
+#[cfg(feature = "synthetic-test")]
 pub fn create(workspace: &SyntheticWorkspace, directory: &str) -> Result<Vec<SyntheticFile>> {
     let mut fixtures = vec![
         ("coast-a.jpg", jpeg(0, 0, "2025:04:02 08:30:00")?),
@@ -96,9 +101,12 @@ pub fn create(workspace: &SyntheticWorkspace, directory: &str) -> Result<Vec<Syn
     Ok(files)
 }
 
+#[cfg(feature = "synthetic-test")]
 const WIDTH: u32 = 384;
+#[cfg(feature = "synthetic-test")]
 const HEIGHT: u32 = 288;
 
+#[cfg(feature = "synthetic-test")]
 fn pixels(scene: u32, tint: u32) -> Vec<u8> {
     let mut bytes = Vec::with_capacity((WIDTH * HEIGHT * 3) as usize);
     for y in 0..HEIGHT {
@@ -148,6 +156,7 @@ fn pixels(scene: u32, tint: u32) -> Vec<u8> {
     bytes
 }
 
+#[cfg(feature = "synthetic-test")]
 fn jpeg(scene: u32, tint: u32, capture: &str) -> Result<Vec<u8>> {
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 91)

@@ -68,7 +68,7 @@ internal static partial class Program
             {
                 // First launch: modal opens automatically; check "Don't show again" and close.
                 var host1 = new FixtureHost(fixtures);
-                first = new MainWindow(host1, showWelcomeOnLaunch: true, preferences: prefs)
+                first = new MainWindow(host1, syntheticTest: true, showWelcomeOnLaunch: true, preferences: prefs)
                 {
                     Title = "Looment — 初回ガイド試験（1回目）"
                 };
@@ -93,7 +93,7 @@ internal static partial class Program
 
                 // Second launch: modal should NOT open automatically, but GuideButton re-opens it.
                 var host2 = new FixtureHost(fixtures);
-                second = new MainWindow(host2, showWelcomeOnLaunch: true, preferences: prefs)
+                second = new MainWindow(host2, syntheticTest: true, showWelcomeOnLaunch: true, preferences: prefs)
                 {
                     Title = "Looment — 初回ガイド試験（2回目）"
                 };

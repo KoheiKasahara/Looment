@@ -39,7 +39,7 @@ internal static partial class Program
         var initial = new RecoveryFixtureHost(fixtures, first: true, poll);
         var replacement = new RecoveryFixtureHost(fixtures, first: false, poll);
         int attempts = 0;
-        var window = new MainWindow(initial, launchHost: () =>
+        var window = new MainWindow(initial, syntheticTest: true, launchHost: () =>
         {
             if (Interlocked.Increment(ref attempts) == 1 && firstLaunchError is not null)
             {

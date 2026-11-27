@@ -33,8 +33,11 @@ internal static partial class Program
 
             bool invoked = false;
             SetErrorMode(original & ~2u);
-            Check(!ProcessPrivacy.TryRunNativeDialog(testExe, () => invoked = true, out _) && !invoked,
-                "missing diagnostics control fails closed before showing a dialog");
+            Check(ProcessPrivacy.TryRunNativeDialog(testExe, ProcessPrivacy.HasRequiredErrorMode, out bool ready) && ready,
+                "dialog restores required diagnostics before asking for confirmation");
+            SetErrorMode(original & ~2u);
+            Check(!ProcessPrivacy.TryRunNativeDialog(testExe, () => invoked = true, out _, testRejectRemoteDestination: true) && !invoked,
+                "repairing the process mode still rejects a remote dump destination before confirmation");
 
             SetErrorMode(original);
             Check(!ProcessPrivacy.TryRunNativeDialog(testExe, () =>
@@ -123,7 +126,7 @@ internal static partial class Program
                 HostProcess.IsLocalAppDirectory(fixture), "dedicated local generated fixture container");
         }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow { Title = "Looment 合成保存元試験", SourceDialogDirectory = fixture };
+        var window = new MainWindow(syntheticTest: true) { Title = "Looment 合成保存元試験", SourceDialogDirectory = fixture };
         int status = 1;
         app.Startup += async (_, _) =>
         {

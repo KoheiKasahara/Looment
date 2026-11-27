@@ -11,7 +11,7 @@ internal static partial class Program
     private static int RunConnectedCandidatePaging()
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow { Title = "Looment — 採用候補の実ホスト試験" };
+        var window = new MainWindow(syntheticTest: true) { Title = "Looment — 採用候補の実ホスト試験" };
         int status = 1;
         app.Startup += async (_, _) =>
         {
@@ -71,7 +71,7 @@ internal static partial class Program
     {
         const int candidateCount = 50_000;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow(new FixtureHost(fixtures, candidateCount)) { Title = "Looment — 5万件のページ試験" };
+        var window = new MainWindow(new FixtureHost(fixtures, candidateCount), syntheticTest: true) { Title = "Looment — 5万件のページ試験" };
         int status = 1;
         app.Startup += async (_, _) =>
         {

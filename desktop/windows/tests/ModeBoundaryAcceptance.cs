@@ -36,14 +36,14 @@ internal static partial class Program
     private static async Task RefusesAsync(string expected, string returned, string gate, string error)
     {
         var host = new ModeProbeHost(returned, gate);
-        var window = new MainWindow(host, expectedMode: expected, launchHost: () => throw new HostFault(error)) { Title = "Looment 合成モード境界試験" };
+        var window = new MainWindow(host, syntheticTest: expected == "synthetic_only", launchHost: () => throw new HostFault(error)) { Title = "Looment 合成モード境界試験" };
         try
         {
             window.Show();
             await UntilAsync(() => Element<TextBlock>(window, "StatusText").Text == Labels.Error(error) && host.Closed);
             Check(!Element<Button>(window, "DemoButton").IsEnabled &&
                 !Element<Button>(window, "AddLocalSourceButton").IsEnabled &&
-                Element<TextBlock>(window, "PrivacyPreviewNotice").IsVisible == (expected == "personal_local"),
+                Element<TextBlock>(window, "LocalProcessingNotice").IsVisible,
                 "mode refusal does not enable project or source actions");
             string[] allowed = expected == returned ? ["hello", "local_sources_get"] : ["hello"];
             Check(host.Operations.SequenceEqual(allowed), "mode refusal occurs before reading saved projects or assets");

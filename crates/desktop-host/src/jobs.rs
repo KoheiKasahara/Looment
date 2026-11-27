@@ -82,16 +82,15 @@ struct JobsPageArg {
 }
 
 struct JobScope {
-    source: String,
+    source: Option<String>,
     project: i64,
 }
 
 impl JobScope {
     fn current(core: &Core) -> Option<Self> {
-        let scope = core.source().ok()?;
         Some(Self {
-            source: scope.source.clone(),
-            project: scope.project,
+            source: core.scope.as_ref().map(|scope| scope.source.clone()),
+            project: core.workspace_project()?,
         })
     }
 }
@@ -605,7 +604,7 @@ impl Host {
     }
 
     fn queue(&mut self, mut work: Work, previous: Option<i64>) -> Result<Value> {
-        let project = self.core()?.source()?.project;
+        let project = self.core()?.workspace_project().ok_or_else(|| Fault::new("project_missing"))?;
         let job = self
             .core()?
             .catalog
@@ -1104,7 +1103,6 @@ fn export(
         return Err(Fault::new("job_cancelled"));
     }
     core.require_project(projects::ProjectId(plan.project_id))?;
-    let scope = core.source()?;
     if plan.slots.iter().any(|slot| {
         !core.content_allowed(
             None,
@@ -1187,7 +1185,7 @@ fn export(
                 if !core.content_allowed(Some(&approved.source_id), evidence) {
                     return None;
                 }
-                if approved.source_id.0 == scope.source && lease.is_none() {
+                if let Some(scope) = &core.scope && approved.source_id.0 == scope.source && lease.is_none() {
                     lease = Some(
                         core.workspace
                             .pin_source(&scope.directory, &scope.files)
