@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from inventory import AuditError, Inventory, checked, rust_graph, sha256
-from native import artifact_inventory, gnu_link_evidence, pe_imports
+from native import artifact_inventory, ffmpeg_inventory, gnu_link_evidence, pe_imports
 
 
 def fixture_pe():
@@ -32,6 +32,30 @@ def fixture_pe():
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_encoder_inventory_selects_the_matching_recipe_and_rejects_mixed_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tools = root / "tools" / "encoder"
+            binaries = root / "encoder"
+            tools.mkdir(parents=True)
+            binaries.mkdir()
+            names = ("ffmpeg.exe", "ffprobe.exe", "avcodec-63.dll", "avfilter-12.dll",
+                     "avformat-63.dll", "avutil-61.dll", "swresample-7.dll", "swscale-10.dll")
+            for profile, suffix in (("P0-B", ""), ("BGM", "-bgm")):
+                (tools / f"build{suffix}.sh").write_text(profile, encoding="utf-8")
+                hashes = {}
+                for name in names:
+                    path = binaries / name
+                    path.write_bytes(fixture_pe() + profile.encode())
+                    hashes[name] = sha256(path)
+                (tools / f"binary-sha256{suffix}.json").write_text(json.dumps(hashes), encoding="utf-8")
+                report = ffmpeg_inventory(root, Inventory("candidate"), binaries, None)
+                self.assertEqual(report["profile"], profile)
+                self.assertEqual(report["build_recipe"], f"tools/encoder/build{suffix}.sh")
+            (binaries / names[0]).write_bytes(fixture_pe() + b"P0-B")
+            with self.assertRaises(AuditError):
+                ffmpeg_inventory(root, Inventory("candidate"), binaries, None)
+
     @unittest.skipUnless(os.name == "nt", "GNU link evidence uses Windows drive paths")
     def test_gnu_map_requires_its_recorded_hash_and_counts_unique_members(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -703,13 +703,10 @@ fn silent_plans_keep_their_stored_form() {
 }
 
 #[test]
-fn an_empty_ledger_registers_no_suite() {
-    assert!(encoder::registered(EncoderSuite::VideoOnly).is_some());
-    let bgm = include_str!("../../../tools/encoder/binary-sha256-bgm.json");
-    assert_eq!(
-        encoder::registered(EncoderSuite::Soundtrack).is_none(),
-        bgm.trim() == "{}"
-    );
+fn both_distribution_suites_have_complete_registered_hashes() {
+    let silent = encoder::registered(EncoderSuite::VideoOnly).unwrap();
+    let bgm = encoder::registered(EncoderSuite::Soundtrack).unwrap();
+    assert_ne!(silent, bgm);
 }
 
 #[test]

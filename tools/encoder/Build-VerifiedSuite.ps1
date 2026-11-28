@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $ToolchainArchive,
     [Parameter(Mandatory)] [string] $OutputDirectory,
     # P0-B is the silent suite. BGM adds local music decoding and aac_mf.
-    [ValidateSet('P0B', 'BGM')] [string] $Profile = 'P0B',
+    [ValidateSet('P0B', 'BGM')] [string] $Profile = 'BGM',
     # BGM only, before its ledger is registered: write the observed hashes to
     # this new file instead of comparing them. Rebuild with the registered
     # ledger to confirm the build reproduces before using the suite.

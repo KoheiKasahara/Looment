@@ -16,13 +16,13 @@
 - **OS**：Windows 10 / 11（x64、ローカル NTFS ドライブ）
 - **実行時ランタイム**：Windows x64 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)（10.0.15 以降）
 - **HEIC / 動画読み込み（任意）**：Microsoft Store の「HEIF 画像拡張機能」「HEVC ビデオ拡張機能」
-- **MP4 書き出し**：検証済み FFmpeg をアプリに同梱。利用者によるフォルダー指定は不要。
+- **MP4 書き出し**：BGM対応の検証済み FFmpeg を同梱しています。ZIPを展開し、アプリで曲を選ぶと、追加設定なしで音声入りMP4を書き出せます。
 - **ビルド時ツールチェーン**：PowerShell 7.2 以降、Git、.NET 10 SDK、Rust 1.100.0（`x86_64-pc-windows-gnu`）および MinGW-w64 ツールチェーン（`gcc.exe` / `ar.exe` / `dlltool.exe`）
 
 ## クイックスタート（ビルドと起動）
 
 ```powershell
-pwsh -NoProfile -File tools/dev/Build.ps1 -EncoderDirectory 'C:\path\to\verified-ffmpeg'
+pwsh -NoProfile -File tools/dev/Build.ps1 -EncoderDirectory 'C:\path\to\ffmpeg-bgm-verified'
 pwsh -NoProfile -File tools/dev/Launch.ps1
 ```
 

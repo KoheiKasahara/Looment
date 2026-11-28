@@ -1,4 +1,4 @@
-"""Run the real host, worker and optional exact P0-B encoder on generated fixtures."""
+"""Run the real host, worker and optional verified encoder on generated fixtures."""
 import argparse
 import base64
 import ctypes
@@ -163,8 +163,11 @@ def verify_music_mp4(encoder, output, slots):
     assert (audio["codec_name"], audio["sample_rate"], audio["channels"]) == ("aac", "48000", 2), report
     assert abs(float(audio["duration"]) - slots) <= 0.1, report
     assert not audio.get("tags", {}).keys() - {"language", "handler_name", "vendor_id", "encoder"}, report
-    subprocess.run([encoder / "ffmpeg.exe", "-v", "error", "-xerror", "-nostdin",
-                    "-i", output, "-map", "0:a:0", "-f", "null", "-"], check=True, timeout=70)
+    decoded = subprocess.run(
+        [encoder / "ffmpeg.exe", "-v", "error", "-xerror", "-nostdin", "-i", output,
+         "-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"],
+        check=True, capture_output=True, timeout=70)
+    assert any(abs(sample) > 500 for sample, in struct.iter_unpack("<h", decoded.stdout)), "silent BGM"
     print(f"MP4 with AAC {audio['sample_rate']} Hz x{audio['channels']} for {slots} s", flush=True)
 
 
