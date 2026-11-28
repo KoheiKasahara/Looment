@@ -414,6 +414,9 @@
                                 local:UiHints.Icon="{StaticResource IconBook}" HorizontalAlignment="Stretch"
                                 Click="OpenGuideClicked" Margin="0,10,0,0" MinHeight="32"
                                 ToolTip="このアプリでできることや使い方の流れを確認できます"/>
+                        <TextBlock x:Name="AuthorCreditText" Text="制作: kasa"
+                                   Foreground="{StaticResource RailFaint}" FontSize="11"
+                                   HorizontalAlignment="Right" Margin="0,7,2,0"/>
                     </StackPanel>
                 </Border>
             </Grid>

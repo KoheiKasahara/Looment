@@ -80,6 +80,17 @@ internal static partial class Program
                     return modal is not null && modal.IsVisible;
                 });
                 Check(modal is not null, "welcome modal opened on first launch");
+                var scroller = Element<ScrollViewer>(modal!, "ContentScrollViewer");
+                modal!.UpdateLayout();
+                if (SystemParameters.WorkArea.Width >= 900 && SystemParameters.WorkArea.Height >= 720)
+                {
+                    Check(scroller.ScrollableHeight <= 0.5,
+                        $"welcome dialog should fit without vertical scroll (size={modal.ActualWidth:F0}x{modal.ActualHeight:F0}, scrollable={scroller.ScrollableHeight:F1})");
+                }
+                Check(Element<TextBlock>(modal!, "AuthorCreditText").Text.Contains("kasa", StringComparison.Ordinal),
+                    "welcome dialog displays author credit");
+                Check(Element<TextBlock>(first, "AuthorCreditText").Text.Contains("kasa", StringComparison.Ordinal),
+                    "main window sidebar displays author credit");
                 var dontShow = Element<CheckBox>(modal!, "DontShowAgainCheck");
                 var startButton = Element<Button>(modal!, "StartButton");
                 Check(dontShow.IsChecked == false, "checkbox starts unchecked on first launch");
