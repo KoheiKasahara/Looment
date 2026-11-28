@@ -1,1 +1,10 @@
-{}
+{
+  "ffmpeg.exe": "bf9fda1adfb365cee4b4c261a762ef22ecd717db9b82fad518ff06b5a93fadcd",
+  "ffprobe.exe": "7b9b3c927f050677ec66c53c6dc44e213da473234aed403306ab926b60418daa",
+  "avcodec-63.dll": "5e21acdc930fd9190feab41715ea6247446ea097fefa891f58553411fb47577a",
+  "avfilter-12.dll": "4c7a0f704f21fc17c62af770b8bdbe1a2fdaf746f3670d91a2187ad187de53a1",
+  "avformat-63.dll": "c07b4b641ab1d82f60629aced6c8842665af55780d8e4c77e227313cd5dc2ecd",
+  "avutil-61.dll": "ffab19e6ca1299ce15f589c859654d66a636e0cecf51606781ec946bb7eb546a",
+  "swresample-7.dll": "503597afc2882517c980134e8a58a6deff97b85b01fa4e58b971776456c6f0a7",
+  "swscale-10.dll": "a9fef176389ed09da8aa3e6d6da6ee41babfaea4f5d1388dc15fec66755e2ad7"
+}

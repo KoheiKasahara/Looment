@@ -22,8 +22,12 @@ $buildLock = $null
 Push-Location -LiteralPath $Repo
 try {
     $null = Assert-LocalPath $LocalOut
-    if (!$EncoderDirectory) { $EncoderDirectory = Join-Path $Repo 'out/encoder' }
+    $useDefaultEncoder = !$EncoderDirectory
+    if ($useDefaultEncoder) { $EncoderDirectory = Join-Path $Repo 'out/encoder' }
     $encoder = Get-VerifiedEncoderPackage $EncoderDirectory
+    if ($useDefaultEncoder -and $encoder.Ledger -ne 'binary-sha256-bgm.json') {
+        throw 'The default package requires the verified BGM suite in out/encoder (see docs/encoder.md).'
+    }
     $hostManifest = Join-Path $Repo 'crates\desktop-host\Cargo.toml'
     $workerManifest = Join-Path $Repo 'crates\catalog\Cargo.toml'
     $wpfProject = Join-Path $Repo 'desktop\windows\Looment.Desktop.csproj'

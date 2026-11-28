@@ -35,7 +35,7 @@ cargo +1.100.0-x86_64-pc-windows-gnu test --locked --manifest-path crates/render
 
 BGM の統合試験（`renders_music_and_reuses_the_decoded_soundtrack` など）は、`LOOMENT_ENCODER_DIRECTORY` に登録済みの BGM 一式を指定して同じコマンドで実行する。P0-B を指定すると BGM の試験は失敗し、BGM の計画は `SoundtrackEncoder` で拒否される。
 
-`LOOMENT_ENCODER_DIRECTORY` は合成素材統合試験用。P0-B の FFmpeg 9.1（`74e4393595cf2b5857f0da925c4e0dd74ea306e5`）と同じ SHA-256 一式、または登録済みの BGM 一式を受け付ける。BGM の台帳 `binary-sha256-bgm.json` が空のうちは BGM 一式を受け付けない。別ビルドや未知の同梱 DLL は実行を拒否する。EXE と DLL は同梱せず、再配布条件、対応ソース／notice、ターゲット Windows での実測は [Issue #10](https://github.com/KoheiKasahara/Looment/issues/10) のゲートに残る。[P0-B のバイナリハッシュ](../tools/encoder/binary-sha256.json)
+`LOOMENT_ENCODER_DIRECTORY` は合成素材統合試験用。P0-B の FFmpeg 9.1（`74e4393595cf2b5857f0da925c4e0dd74ea306e5`）と同じ SHA-256 一式、または登録済みの BGM 一式を受け付ける。配布版は [BGM 構成の SHA-256 台帳](../tools/encoder/binary-sha256-bgm.json) に一致する8ファイルを同梱する。別ビルドや未知の同梱 DLL は実行を拒否する。配布用ZIPには対応するFFmpegソース、ビルドレシピ、ライセンスを収録する。[P0-B のバイナリハッシュ](../tools/encoder/binary-sha256.json)
 
 ### Windows 実測
 

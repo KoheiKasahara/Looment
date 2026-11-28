@@ -305,30 +305,36 @@ def ffmpeg_inventory(repo, inventory, binaries, archive, nm=None):
         values={"source_commit": FFMPEG_COMMIT, "source_archive_sha256": FFMPEG_ARCHIVE_SHA256},
     )
     if inventory.label == "candidate":
-        inventory.mark(ref, "windows-encoder", "external-prerequisite-observation")
+        inventory.mark(ref, "windows-encoder", "verified-suite" if binaries else "source-observation")
     else:
         inventory.mark(ref, "tools/encoder", "external-tested-suite")
-    recipe = checked(repo, "tools/encoder/build.sh")
+    recipe_path = "tools/encoder/build.sh"
     expected = json.loads(checked(repo, "tools/encoder/binary-sha256.json").read_text(encoding="utf-8"))
+    profile = "P0-B"
+    rows = {}
+    if binaries:
+        rows = {name: selected_file(checked(binaries, name), "third-party", f"FFmpeg {FFMPEG_VERSION}")
+                for name in sorted(expected)}
+        observed = {name: row["sha256"] for name, row in rows.items()}
+        if observed != expected:
+            soundtrack = json.loads(checked(repo, "tools/encoder/binary-sha256-bgm.json").read_text(encoding="utf-8"))
+            if observed != soundtrack:
+                raise AuditError("FFmpeg suite differs from the registered encoder hashes")
+            profile, recipe_path, expected = "BGM", "tools/encoder/build-bgm.sh", soundtrack
     result = {
+        "profile": profile,
         "version": FFMPEG_VERSION,
         "source_commit": FFMPEG_COMMIT,
         "upstream": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
         "source_archive_sha256": FFMPEG_ARCHIVE_SHA256,
         "source_archive_verified_locally": False,
-        "build_recipe": "tools/encoder/build.sh",
-        "build_recipe_sha256": sha256(recipe),
+        "build_recipe": recipe_path,
+        "build_recipe_sha256": sha256(checked(repo, recipe_path)),
         "expected_suite": expected,
         "status": "recorded_poc_provenance",
     }
     if binaries:
-        result["verified_local_files"] = {}
-        for name, expected_hash in sorted(expected.items()):
-            file = checked(binaries, name)
-            row = selected_file(file, "external-poc", f"FFmpeg {FFMPEG_VERSION}; P0-B")
-            if row["sha256"] != expected_hash:
-                raise AuditError("FFmpeg suite differs from the verified P0-B binary hashes")
-            result["verified_local_files"][name] = row
+        result["verified_local_files"] = rows
         result["status"] = "local_external_suite_verified"
         if nm:
             result["static_symbol_evidence"] = {}
@@ -350,7 +356,7 @@ def ffmpeg_inventory(repo, inventory, binaries, archive, nm=None):
     if archive:
         archive = checked(archive.parent, archive.name)
         if archive.stat().st_size > 128 * 1024 * 1024 or sha256(archive) != FFMPEG_ARCHIVE_SHA256:
-            raise AuditError("FFmpeg source archive differs from the authenticated P0-B archive")
+            raise AuditError("FFmpeg source archive differs from the authenticated source archive")
         files = {}
         with tarfile.open(archive, "r:xz") as tar:
             for name in ("COPYING.LGPLv2.1", "LICENSE.md", "CREDITS"):

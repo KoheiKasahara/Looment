@@ -40,7 +40,7 @@ cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --release --manifes
 ```powershell
 $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
 cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features synthetic-test
-py -B crates/desktop-host/tests/windows_host.py --namespace $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE --host (Join-Path $env:CARGO_TARGET_DIR 'release/looment-desktop-host.exe') --encoder '<検証済みのP0-B一式>'
+py -B crates/desktop-host/tests/windows_host.py --namespace $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE --host (Join-Path $env:CARGO_TARGET_DIR 'release/looment-desktop-host.exe') --encoder '<検証済みのBGM対応一式>'
 ```
 
 `--encoder` に P0-B を指定すると、BGM 付きの要求が `encoder_soundtrack_required` で拒否されることを確認する。登録済みの BGM 一式を指定すると、合成 WAV を BGM にした書き出し、読めない形式と存在しないファイルの拒否、AAC 48kHz・2ch の音声と全編デコード、エンコード中の取り消し後に元の音楽ファイルを消してからのリトライまでを確認する。
