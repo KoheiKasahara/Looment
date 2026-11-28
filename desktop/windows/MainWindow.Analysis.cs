@@ -90,6 +90,7 @@ public partial class MainWindow
             Language = Language,
             UseLayoutRounding = true
         };
+        WindowTheme.Apply(dialog);
         var summary = new TextBlock
         {
             Name = "AnalysisSummary",

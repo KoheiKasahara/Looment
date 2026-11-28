@@ -185,8 +185,26 @@ public partial class MainWindow
             EndingPreviewCard, EndingPreviewTitle, EndingPreviewBar, EndingPreviewSubtitle,
             EndingTitleBox.Text, EndingSubtitleBox.Text, ThemeCodeFromIndex(EndingThemeCombo.SelectedIndex));
 
+        SizeSlidePreview(OpeningPreviewCard);
+        SizeSlidePreview(EndingPreviewCard);
+
         UpdateEditorDurationSummary();
         UpdateVideoEditorDirtyUi();
+    }
+
+    /// The slide preview takes the movie's real shape (16:9, 9:16 or 1:1) so the
+    /// title wraps the way it will in the exported video.
+    private void SizeSlidePreview(Border card)
+    {
+        (double width, double height) = _view?.Project.Settings.Output switch
+        {
+            "Portrait1080p" => (68.0, 120.0),
+            "Square1080p" => (110.0, 110.0),
+            _ => (152.0, 86.0)
+        };
+        card.Width = width;
+        card.Height = height;
+        card.Padding = new Thickness(width < 100 ? 6 : 10);
     }
 
     internal bool HasUnsavedVideoEdits()
@@ -273,11 +291,15 @@ public partial class MainWindow
         {
             return true;
         }
-        MessageBoxResult answer = RunNativeDialog(() => MessageBox.Show(this,
-            $"「見せ方・タイトル・切替」タブに未反映の変更があります。\n\n" +
-            $"「はい」を選ぶと、変更を反映してから{actionLabel}します。\n" +
-            $"「いいえ」を選ぶと、反映済みの内容のまま{actionLabel}します。",
-            "未反映の編集内容があります", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Yes));
+        MessageBoxResult answer = RunNativeDialog(() => ThemedDialog.Ask(this, "未反映の編集内容があります",
+            "「見せ方・タイトル・切替」タブに未反映の変更があります。",
+            [$"「反映して続ける」：変更を反映してから{actionLabel}します。",
+             $"「反映せずに続ける」：反映済みの内容のまま{actionLabel}します。"],
+            "question",
+            [new("キャンセル", MessageBoxResult.Cancel, "GhostButton"),
+             new("反映せずに続ける", MessageBoxResult.No, "Button"),
+             new("反映して続ける", MessageBoxResult.Yes, "Primary")],
+            cancelResult: MessageBoxResult.Cancel, focusResult: MessageBoxResult.Yes));
         if (answer == MessageBoxResult.Cancel)
         {
             return false;

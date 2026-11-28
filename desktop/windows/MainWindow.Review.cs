@@ -61,8 +61,7 @@ public partial class MainWindow
             NoticeSummary.Text = "「③ 期間と枚数」で写真を自動で選ぶと、確認が必要な項目がここに表示されます。";
             ExportExplanation.Text = "まずは「③ 期間と枚数」から写真を自動で選んでください。";
             OpenNoticesButton.Visibility = Visibility.Collapsed;
-            ExportReadinessCard.Background = (Brush)FindResource("SurfaceSubtle");
-            ExportReadinessCard.BorderBrush = (Brush)FindResource("Line");
+            UiHints.SetTone(ExportReadinessCard, "neutral");
             return;
         }
 
@@ -88,34 +87,29 @@ public partial class MainWindow
         if (hasBlocking)
         {
             ExportExplanation.Text = $"書き出す前に、確認が必要な項目が {plan.BlockingNotices} 件あります。";
-            ExportReadinessCard.Background = (Brush)FindResource("Warning");
-            ExportReadinessCard.BorderBrush = (Brush)FindResource("WarningBorder");
+            UiHints.SetTone(ExportReadinessCard, "warning");
         }
         else if (plan.SlotCount == 0)
         {
             ExportExplanation.Text = "設定した期間に選べる写真がありません。「③ 期間と枚数」を見直してみてください。";
-            ExportReadinessCard.Background = (Brush)FindResource("Warning");
-            ExportReadinessCard.BorderBrush = (Brush)FindResource("WarningBorder");
+            UiHints.SetTone(ExportReadinessCard, "warning");
         }
         else if (totalMs > BgmPlanner.MaxExportDurationMs)
         {
             ExportExplanation.Text = "動画の合計時間が上限（10分）を超えています。枚数や1枚の表示秒数を調整してください。";
-            ExportReadinessCard.Background = (Brush)FindResource("Warning");
-            ExportReadinessCard.BorderBrush = (Brush)FindResource("WarningBorder");
+            UiHints.SetTone(ExportReadinessCard, "warning");
         }
         else if (_encoder is not null && _encoder.State != "verified")
         {
             ExportExplanation.Text = _personalLocal
                 ? "同梱の動画作成ツールを確認できません。パッケージ一式を入れ直してください。"
                 : "テスト用の動画作成ツールを指定してください。";
-            ExportReadinessCard.Background = (Brush)FindResource("Warning");
-            ExportReadinessCard.BorderBrush = (Brush)FindResource("WarningBorder");
+            UiHints.SetTone(ExportReadinessCard, "warning");
         }
         else
         {
             ExportExplanation.Text = "準備OK！順番を確認したら、下のボタンから動画（MP4）を保存できます。既存ファイルは上書きしません。";
-            ExportReadinessCard.Background = (Brush)FindResource("SoftMoss");
-            ExportReadinessCard.BorderBrush = (Brush)FindResource("SoftMossBorder");
+            UiHints.SetTone(ExportReadinessCard, "success");
         }
         UpdateSimpleSaveUi();
     }
@@ -202,8 +196,9 @@ public partial class MainWindow
                 : CandidateBadge(row);
             return new PhotoCard(asset, row.Available && row.ThumbnailReady ? asset : null,
                 $"写真 #{row.MediaId}", caption, selectionSlot: row.Slot, selected: row.Selected == true,
-                cardTitle: (row.Format == "video" ? "🎬 " : "") + cardTitle, cardSubtitle: cardSubtitle, badgeText: badge,
-                excluded: excluded, hasSelectionState: plan is not null, hasManualEdit: row.HasManualEdit);
+                cardTitle: cardTitle, cardSubtitle: cardSubtitle, badgeText: badge,
+                excluded: excluded, hasSelectionState: plan is not null, hasManualEdit: row.HasManualEdit,
+                isVideo: row.Format == "video");
         }).ToList();
         _catalogPages.SetPage(after, page.NextAfter, cards.Count);
         CatalogList.ItemsSource = cards;
@@ -289,13 +284,13 @@ public partial class MainWindow
             string subtitle = string.IsNullOrWhiteSpace(slot.Caption)
                 ? $"{Labels.Reason(slot.Reason)} ・ {slot.Quality.Label}"
                 : $"文字「{slot.Caption}」 ・ {Labels.Reason(slot.Reason)}";
-            string titlePrefix = slot.IsVideo ? "🎬 " : "";
             string pinPrefix = slot.Manual?.Decision == "Pin" ? "★ " : "";
             return new PhotoCard(slot.Selected, slot.Source,
                 slot.Label, $"{slot.Description}\n{slot.Quality.Label}", selected: true, slot.Quality,
-                cardTitle: $"{titlePrefix}{slot.Capture?.ShortLabel ?? slot.Selected.Label}",
+                cardTitle: slot.Capture?.ShortLabel ?? slot.Selected.Label,
                 cardSubtitle: subtitle,
-                badgeText: $"{pinPrefix}#{slot.Slot + 1} ({DurationFormatting.Clock(startMs)})");
+                badgeText: $"{pinPrefix}#{slot.Slot + 1} ({DurationFormatting.Clock(startMs)})",
+                isVideo: slot.IsVideo);
         }).ToList();
         TimelineList.ItemsSource = slotCards;
         TimelineList.SelectedIndex = _slots.Count > 0 ? 0 : -1;
@@ -512,17 +507,13 @@ public partial class MainWindow
         else if (photo.Selected)
         {
             ReviewStatusPill.Visibility = Visibility.Visible;
-            ReviewStatusPill.Background = (Brush)FindResource("SoftMoss");
-            ReviewStatusPill.BorderBrush = (Brush)FindResource("SoftMossBorder");
-            ReviewStatusPillText.Foreground = (Brush)FindResource("Moss");
+            UiHints.SetTone(ReviewStatusPill, "success");
             ReviewStatusPillText.Text = photo.SelectionSlot is int s ? $"動画に入る（{s + 1}番目）" : "動画に入る";
         }
         else
         {
             ReviewStatusPill.Visibility = Visibility.Visible;
-            ReviewStatusPill.Background = (Brush)FindResource("SurfaceHover");
-            ReviewStatusPill.BorderBrush = (Brush)FindResource("Line");
-            ReviewStatusPillText.Foreground = (Brush)FindResource("Muted");
+            UiHints.SetTone(ReviewStatusPill, "neutral");
             ReviewStatusPillText.Text = "動画に入らない";
         }
 
@@ -751,7 +742,7 @@ public partial class MainWindow
             TimelineSelectedInfo.Text = "選んだ写真にひとこと文字を入れる（任意・ドラッグで順番入替も可）";
             return;
         }
-        string kindTag = slot.IsVideo ? "🎬 動画 ・ " : "";
+        string kindTag = slot.IsVideo ? "動画 ・ " : "";
         TimelineSelectedInfo.Text = $"#{slot.Slot + 1}　{kindTag}{slot.Capture?.ShortLabel ?? slot.Selected.Label}　—　ひとこと文字（任意）";
         TimelineSelectedPreview.Source = (TimelineList.SelectedItem as PhotoCard)?.Thumbnail;
         if (_ready)
@@ -774,17 +765,19 @@ public partial class MainWindow
         {
             CatalogList.ItemTemplate = (DataTemplate)FindResource(grid ? "PhotoGridTemplate" : "PhotoTemplate");
             var panelFactory = grid
-                ? new FrameworkElementFactory(typeof(WrapPanel))
+                ? new FrameworkElementFactory(typeof(TileWrapPanel))
                 : new FrameworkElementFactory(typeof(VirtualizingStackPanel));
             if (grid)
             {
-                panelFactory.SetValue(WrapPanel.OrientationProperty, Orientation.Horizontal);
+                panelFactory.SetValue(TileWrapPanel.MinItemWidthProperty, 124.0);
             }
             CatalogList.ItemsPanel = new ItemsPanelTemplate(panelFactory);
+            CatalogList.ItemContainerStyle = grid ? (Style)FindResource("TileItem") : null;
         }
         if (CatalogViewModeButton is not null)
         {
-            CatalogViewModeButton.Content = grid ? "☰ リスト" : "⊞ グリッド";
+            CatalogViewModeButton.Content = grid ? "リスト" : "グリッド";
+            UiHints.SetIcon(CatalogViewModeButton, (Geometry)FindResource(grid ? "IconList" : "IconGrid"));
         }
         if (save)
         {
@@ -847,16 +840,20 @@ public partial class MainWindow
             MinHeight = 360,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false,
-            Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x22, 0x1F)),
+            Background = (Brush)FindResource("Stage"),
             FontFamily = FontFamily,
             FontSize = FontSize,
             Language = Language,
             UseLayoutRounding = true
         };
+        WindowTheme.Apply(dialog, dark: true);
         dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(); };
-        var img = new Image { Source = image, Stretch = Stretch.Uniform, Margin = new Thickness(14) };
+        var img = new Image { Source = image, Stretch = Stretch.Uniform, Margin = new Thickness(18) };
+        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+        UiHints.SetClipRadius(img, 8);
         img.MouseLeftButtonUp += (_, _) => dialog.Close();
         dialog.Content = img;
+        dialog.Loaded += (_, _) => Motion.Pop(img);
         dialog.ShowDialog();
     }
     private async void CatalogFilterChanged(object sender, SelectionChangedEventArgs args)

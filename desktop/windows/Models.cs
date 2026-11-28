@@ -215,7 +215,7 @@ internal sealed record SelectionSlot(
 {
     internal bool IsVideo => Format == "video";
     public string Number => (Slot + 1).ToString("00", CultureInfo.InvariantCulture);
-    public string Label => $"{Number}　{(IsVideo ? "🎬 動画　" : "")}{Capture?.ShortLabel ?? Selected.Label}";
+    public string Label => $"{Number}　{(IsVideo ? "動画 ・ " : "")}{Capture?.ShortLabel ?? Selected.Label}";
     public string Description => $"{Labels.Reason(Reason)} ・ {Capture?.ShortLabel ?? "撮影日時不明"}";
 }
 
@@ -234,7 +234,7 @@ internal sealed record SourceRow(string SourceId, string Kind, bool Available, s
     ulong Pending, ulong? Unsupported, ulong? Skipped, bool MetadataOnly = false, string? DisplayName = null)
 {
     public string Label => MetadataOnly
-        ? (string.IsNullOrWhiteSpace(DisplayName) ? "登録した写真フォルダー" : $"📁 {DisplayName}")
+        ? (string.IsNullOrWhiteSpace(DisplayName) ? "登録した写真フォルダー" : DisplayName)
         : Labels.Source(Kind);
     public string Status =>
         $"{(Available ? "利用OK" : "接続待ち")} ・ {Observed:N0} 件" +
@@ -377,7 +377,7 @@ internal sealed class PhotoCard(
     AssetKey? asset, AssetKey? thumbnailKey, string label, string description,
     bool selected = false, Quality? quality = null, int? selectionSlot = null,
     string? cardTitle = null, string? cardSubtitle = null, string? badgeText = null,
-    bool excluded = false, bool hasSelectionState = false, bool? hasManualEdit = null) : INotifyPropertyChanged
+    bool excluded = false, bool hasSelectionState = false, bool? hasManualEdit = null, bool isVideo = false) : INotifyPropertyChanged
 {
     private BitmapSource? _thumbnail;
     internal AssetKey? Asset { get; } = asset;
@@ -397,6 +397,7 @@ internal sealed class PhotoCard(
     public bool IsSelectedBadge => Selected;
     public bool IsExcludedBadge => Excluded;
     public bool IsUnselectedDim => HasSelectionState && !Selected;
+    public bool IsVideo { get; } = isVideo;
     public BitmapSource? Thumbnail
     {
         get => _thumbnail;

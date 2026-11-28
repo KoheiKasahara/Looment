@@ -38,7 +38,7 @@ public partial class MainWindow
         bool choosing = active && CanEnroll(_localSources?.State) && _view is not null;
         var selected = SourcesList.SelectedItem as SourceRow;
         AddLocalSourceButton.IsEnabled = choosing && _localSources?.CanAddMore == true;
-        AddLocalSourceButton.Content = _localSources?.All.Count > 0 ? "＋ 別のフォルダーも追加" : "写真フォルダーを選ぶ";
+        AddLocalSourceButton.Content = _localSources?.All.Count > 0 ? "別のフォルダーも追加" : "写真フォルダーを選ぶ";
         ReconnectLocalSourceButton.IsEnabled = choosing && selected is { MetadataOnly: true } &&
             _localSources?.All.Contains(selected.SourceId) == true;
         RemoveLocalSourceButton.Visibility = _personalLocal && _localSources?.All.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -54,7 +54,7 @@ public partial class MainWindow
             { State: "personal_local" } when _localSources.SourceId is null =>
                 "OneDrive等の同期フォルダー以外（PC本体や外付けHDDに保存された写真フォルダー）を選びます。あとから別のフォルダーも追加できます。",
             { State: "personal_local" } when _localSources.CanAddMore =>
-                $"{_localSources.All.Count} 個のフォルダーを登録済みです（最大 {_localSources.MaxSources} 個）。「＋ 別のフォルダーも追加」で増やせます。",
+                $"{_localSources.All.Count} 個のフォルダーを登録済みです（最大 {_localSources.MaxSources} 個）。「別のフォルダーも追加」で増やせます。",
             { State: "personal_local" } =>
                 $"登録できるフォルダーは {_localSources.MaxSources} 個までです。使わないフォルダーは「このフォルダーを外す」で一覧から外せます。",
             _ when _view is null => "試験用フォルダーを登録するには、プロジェクトを開いてください。",
@@ -73,13 +73,13 @@ public partial class MainWindow
 
         StyleStepCard(SourceStepA, SourceStepATitle, SourceStepADesc,
             done: stepADone, active: !stepADone,
-            doneTitle: "✓ A：フォルダー登録済み", activeTitle: "手順 A：フォルダーを選ぶ");
+            doneTitle: "フォルダー登録済み", activeTitle: "フォルダーを選ぶ");
         StyleStepCard(SourceStepB, SourceStepBTitle, SourceStepBDesc,
             done: stepBDone, active: stepADone && !stepBDone,
-            doneTitle: $"✓ B：{selected?.Observed ?? 0:N0}件を確認済み", activeTitle: "手順 B：一覧を確認");
+            doneTitle: $"{selected?.Observed ?? 0:N0}件を確認済み", activeTitle: "一覧を確認");
         StyleStepCard(SourceStepC, SourceStepCTitle, SourceStepCDesc,
             done: stepCDone, active: stepBDone && !stepCDone,
-            doneTitle: "✓ C：読み込み完了！", activeTitle: "手順 C：写真を読み込む");
+            doneTitle: "読み込み完了！", activeTitle: "写真を読み込む");
 
         var primaryStyle = (Style)FindResource("Primary");
         var defaultStyle = (Style)FindResource(typeof(Button));
@@ -90,32 +90,15 @@ public partial class MainWindow
         GoToSettingsFromSourcesButton.Style = stepCDone ? primaryStyle : (Style)FindResource("SoftButton");
     }
 
-    private void StyleStepCard(Border card, TextBlock title, TextBlock desc, bool done, bool active, string doneTitle, string activeTitle)
+    private static void StyleStepCard(Border card, TextBlock title, TextBlock desc, bool done, bool active, string doneTitle, string activeTitle)
     {
-        if (done)
+        string state = done ? "done" : active ? "active" : "idle";
+        if (UiHints.GetStepState(card) != state && state != "idle")
         {
-            card.Background = (Brush)FindResource("SoftMoss");
-            card.BorderBrush = (Brush)FindResource("SoftMossBorder");
-            title.Foreground = (Brush)FindResource("Moss");
-            title.Text = doneTitle;
-            desc.Foreground = (Brush)FindResource("InkSecondary");
+            Motion.Refresh(card);
         }
-        else if (active)
-        {
-            card.Background = (Brush)FindResource("Paper");
-            card.BorderBrush = (Brush)FindResource("Moss");
-            title.Foreground = (Brush)FindResource("Moss");
-            title.Text = activeTitle;
-            desc.Foreground = (Brush)FindResource("Ink");
-        }
-        else
-        {
-            card.Background = (Brush)FindResource("SurfaceSubtle");
-            card.BorderBrush = (Brush)FindResource("Line");
-            title.Foreground = (Brush)FindResource("Muted");
-            title.Text = activeTitle;
-            desc.Foreground = (Brush)FindResource("Muted");
-        }
+        UiHints.SetStepState(card, state);
+        title.Text = done ? doneTitle : activeTitle;
     }
 
     private async void AddLocalSource(object sender, RoutedEventArgs args) => await ChooseLocalSourceAsync(null);
@@ -185,12 +168,14 @@ public partial class MainWindow
             return;
         }
         string name = string.IsNullOrWhiteSpace(selected.DisplayName) ? "このフォルダー" : $"「{selected.DisplayName}」";
-        MessageBoxResult answer = RunNativeDialog(() => MessageBox.Show(this,
-            $"{name}を Looment の一覧から外しますか？\n\n" +
-            "・フォルダーの中の写真や動画は削除されません（元のファイルはそのままです）。\n" +
-            "・外したフォルダーの写真は、次に「写真を選ぶ」ときから使われなくなります。\n" +
-            "・同じフォルダーをもう一度追加すると、読み込み済みの情報を引き継げます。",
-            "フォルダーを一覧から外す", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No));
+        MessageBoxResult answer = RunNativeDialog(() => ThemedDialog.Ask(this, "フォルダーを一覧から外す",
+            $"{name}を Looment の一覧から外しますか？",
+            ["フォルダーの中の写真や動画は削除されません（元のファイルはそのままです）。",
+             "外したフォルダーの写真は、次に「写真を選ぶ」ときから使われなくなります。",
+             "同じフォルダーをもう一度追加すると、読み込み済みの情報を引き継げます。"],
+            "question",
+            [new("キャンセル", MessageBoxResult.No, "GhostButton"), new("一覧から外す", MessageBoxResult.Yes, "DangerSubtleButton")],
+            cancelResult: MessageBoxResult.No, focusResult: MessageBoxResult.No));
         if (answer != MessageBoxResult.Yes)
         {
             return;
@@ -233,10 +218,11 @@ public partial class MainWindow
             Language = Language,
             UseLayoutRounding = true
         };
+        WindowTheme.Apply(dialog);
         var heading = new TextBlock
         {
             Text = $"「{displayName}」を{(reconnecting ? "再指定" : "登録")}しますか？",
-            FontSize = 16.5,
+            FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource("Ink"),
             TextWrapping = TextWrapping.Wrap,
