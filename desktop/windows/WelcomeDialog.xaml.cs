@@ -18,6 +18,28 @@ public partial class WelcomeDialog : Window
         DetailedModeRadio.IsChecked = !simpleMode;
         StartButton.Content = isStartup ? "はじめる" : "閉じる";
         FitToWorkArea();
+        WindowTheme.Apply(this);
+        Loaded += (_, _) => RevealCards();
+    }
+
+    /// Feature cards arrive one after another instead of all at once.
+    private void RevealCards()
+    {
+        FrameworkElement[] sequence = [FeatureLocal, FeatureSelect, FeatureEffects, FeatureExport, ModeCard, TipsCard];
+        for (int index = 0; index < sequence.Length; index++)
+        {
+            FrameworkElement card = sequence[index];
+            card.Opacity = 0;
+            int delay = 60 + index * 55;
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(delay) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                card.Opacity = 1;
+                Motion.Enter(card, rise: 8);
+            };
+            timer.Start();
+        }
     }
 
     private void FitToWorkArea()

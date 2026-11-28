@@ -90,6 +90,7 @@ internal sealed class PreviewWindow : Window
             Source = new Uri("/Looment.Desktop;component/Theme.xaml", UriKind.Relative)
         });
         Background = (Brush)FindResource("Canvas");
+        WindowTheme.Apply(this);
         FontFamily = owner.FontFamily;
         FontSize = owner.FontSize;
         Language = owner.Language;
@@ -127,7 +128,7 @@ internal sealed class PreviewWindow : Window
 
         _play = new Button
         {
-            Content = "▶ 再生",
+            Content = "再生",
             Style = primaryStyle,
             MinWidth = 104,
             MinHeight = 36,
@@ -138,7 +139,7 @@ internal sealed class PreviewWindow : Window
         _play.Click += (_, _) => TogglePlay();
         var restart = new Button
         {
-            Content = "⏮",
+            Style = ghostStyle,
             MinWidth = 36,
             MinHeight = 34,
             Padding = new Thickness(8, 4, 8, 4),
@@ -146,10 +147,12 @@ internal sealed class PreviewWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "最初から再生"
         };
+        UiHints.SetIcon(restart, Glyph("IconRestart"));
+        UiHints.SetIcon(_play, Glyph("IconPlay"));
         restart.Click += (_, _) => Seek(0, keepPlaying: _clock.IsRunning);
         var prevItem = new Button
         {
-            Content = "◀",
+            Style = ghostStyle,
             MinWidth = 36,
             MinHeight = 34,
             Padding = new Thickness(8, 4, 8, 4),
@@ -157,10 +160,11 @@ internal sealed class PreviewWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "前の写真（←キー）"
         };
+        UiHints.SetIcon(prevItem, Glyph("IconArrowLeft"));
         prevItem.Click += (_, _) => StepItem(-1);
         var nextItem = new Button
         {
-            Content = "▶|",
+            Style = ghostStyle,
             MinWidth = 36,
             MinHeight = 34,
             Padding = new Thickness(8, 4, 8, 4),
@@ -168,6 +172,7 @@ internal sealed class PreviewWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "次の写真（→キー）"
         };
+        UiHints.SetIcon(nextItem, Glyph("IconArrowRight"));
         nextItem.Click += (_, _) => StepItem(1);
         _seek = new Slider
         {
@@ -211,7 +216,7 @@ internal sealed class PreviewWindow : Window
         _speed.SelectionChanged += (_, _) => ChangePlaybackRate();
         _mute = new Button
         {
-            Content = "🔊",
+            Style = ghostStyle,
             MinWidth = 38,
             MinHeight = 34,
             Padding = new Thickness(8, 4, 8, 4),
@@ -220,6 +225,7 @@ internal sealed class PreviewWindow : Window
             ToolTip = "BGM ミュート切替（Mキー）",
             Visibility = tracks.Count > 0 ? Visibility.Visible : Visibility.Collapsed
         };
+        UiHints.SetIcon(_mute, Glyph("IconVolume"));
         _mute.Click += (_, _) => ToggleMute();
         var close = new Button
         {
@@ -349,7 +355,7 @@ internal sealed class PreviewWindow : Window
     private void ToggleMute()
     {
         _muted = !_muted;
-        _mute.Content = _muted ? "🔇" : "🔊";
+        UiHints.SetIcon(_mute, Glyph(_muted ? "IconMute" : "IconVolume"));
         _player.IsMuted = _muted;
     }
 
@@ -378,7 +384,8 @@ internal sealed class PreviewWindow : Window
             _offsetMs = NowMs;
             _clock.Reset();
             _player.Pause();
-            _play.Content = "▶ 再生";
+            _play.Content = "再生";
+            UiHints.SetIcon(_play, Glyph("IconPlay"));
             StopRendering();
             return;
         }
@@ -387,7 +394,8 @@ internal sealed class PreviewWindow : Window
             _offsetMs = 0;
         }
         _clock.Restart();
-        _play.Content = "⏸ 一時停止";
+        _play.Content = "一時停止";
+        UiHints.SetIcon(_play, Glyph("IconPause"));
         SyncMusic(_offsetMs);
         if (!_rendering)
         {
@@ -429,7 +437,8 @@ internal sealed class PreviewWindow : Window
             _offsetMs = now;
             _clock.Reset();
             _player.Pause();
-            _play.Content = "▶ もう一度再生";
+            _play.Content = "もう一度再生";
+            UiHints.SetIcon(_play, Glyph("IconRestart"));
             StopRendering();
         }
         DrawAt(now);
@@ -800,6 +809,8 @@ internal sealed class PreviewWindow : Window
             _date.VerticalAlignment = string.IsNullOrWhiteSpace(caption) ? VerticalAlignment.Bottom : VerticalAlignment.Top;
         }
     }
+
+    private Geometry Glyph(string key) => (Geometry)FindResource(key);
 }
 
 internal enum MixKind { None, Crossfade, FadeBlack, SlideLeft }

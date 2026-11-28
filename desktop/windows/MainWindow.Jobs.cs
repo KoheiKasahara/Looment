@@ -152,8 +152,7 @@ public partial class MainWindow
             EncoderText.Text += $" ・ {Labels.Error(_encoder.Code)}";
         }
         EncoderButton.Content = verified ? "変更" : "フォルダー指定";
-        EncoderCard.Background = (Brush)FindResource(verified ? "SurfaceSubtle" : "Warning");
-        EncoderCard.BorderBrush = (Brush)FindResource(verified ? "Line" : "WarningBorder");
+        UiHints.SetTone(EncoderCard, verified ? "neutral" : "warning");
         RenderPlanSummary();
         UpdateVideoEditorUi();
     }
@@ -643,10 +642,11 @@ public partial class MainWindow
             Language = Language,
             UseLayoutRounding = true
         };
+        WindowTheme.Apply(dialog);
         var heading = new TextBlock
         {
             Text = "この内容で動画（MP4）を作成しますか？",
-            FontSize = 16.5,
+            FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource("Ink"),
             Margin = new Thickness(0, 0, 0, 10)

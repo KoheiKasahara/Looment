@@ -52,6 +52,8 @@ public partial class MainWindow : Window
     private long? _projectsNext;
     // Older hosts and non-candidate views can omit manual edit metadata.
     private readonly Dictionary<AssetKey, string?> _sessionEdits = [];
+    private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(7) };
+    private bool _screenShown;
 
     internal MainWindow(IHostSession? testHost = null, Func<string?>? chooseExportDestination = null,
         bool syntheticTest = false, bool showWelcomeOnLaunch = false, UiPreferences? preferences = null, Func<IHostSession>? launchHost = null)
@@ -75,6 +77,14 @@ public partial class MainWindow : Window
         }
         FitToWorkArea();
         _jobTimer.Tick += OnJobTimer;
+        _statusTimer.Tick += OnStatusTimer;
+        WindowTheme.Apply(this);
+        CelebrateWhenShown(JobOutputPanel, JobDoneRing, JobDoneTick);
+        CelebrateWhenShown(SimpleExportDoneCard, SimpleDoneRing, SimpleDoneTick);
+        LinkPresetChips(PhotoDurationBox, PhotoDurationPresets);
+        LinkPresetChips(TargetCount, CountPresets);
+        LinkPresetChips(TransitionDurationBox, TransitionPresets);
+        LinkPresetChips(SimpleTargetCount, SimpleCountPresets);
         UiPreferencesData initialPrefs = _preferences.Load();
         ApplyCatalogViewMode(initialPrefs.CatalogGridView, save: false);
         ApplySimpleMode(initialPrefs.SimpleMode, save: false);
@@ -182,7 +192,7 @@ public partial class MainWindow : Window
         _ready = true;
         _canExport = hello.CanExport;
         ConnectionCaption.Text = "準備OK（ローカル動作）";
-        ConnectionDot.Fill = new SolidColorBrush(Color.FromRgb(0x49, 0xB6, 0x75));
+        ConnectionDot.Fill = (Brush)FindResource("StatusOnline");
         await LoadProjectsAsync(null);
         if (recovering)
         {
@@ -233,7 +243,7 @@ public partial class MainWindow : Window
         _canExport = false;
         _localSources = null;
         ConnectionCaption.Text = "接続が切れました";
-        ConnectionDot.Fill = new SolidColorBrush(Color.FromRgb(0xE0, 0x6C, 0x5A));
+        ConnectionDot.Fill = (Brush)FindResource("StatusOffline");
         if (ProjectsList.Items.Count == 0)
         {
             ProjectsEmpty.Text = "接続できると、保存済みのプロジェクトを表示します。";
@@ -409,15 +419,40 @@ public partial class MainWindow : Window
     private void ShowStatus(string message, bool warning = false)
     {
         StatusText.Text = message;
-        StatusBar.Background = (Brush)FindResource(warning ? "Warning" : "SoftMoss");
-        StatusBar.BorderBrush = (Brush)FindResource(warning ? "WarningBorder" : "SoftMossBorder");
-        StatusText.Foreground = (Brush)FindResource(warning ? "WarningInk" : "Ink");
-        StatusDot.Fill = (Brush)FindResource(warning ? "WarningInk" : "Moss");
+        UiHints.SetTone(StatusBar, warning ? "warning" : "success");
+        bool appearing = StatusBar.Visibility != Visibility.Visible;
         StatusBar.Visibility = Visibility.Visible;
+        if (appearing)
+        {
+            Motion.Enter(StatusBar, rise: -6);
+        }
+        else
+        {
+            Motion.Refresh(StatusText);
+        }
+        // Confirmations step aside on their own; warnings stay until dismissed.
+        _statusTimer.Stop();
+        if (!warning)
+        {
+            _statusTimer.Start();
+        }
     }
 
-    private void DismissStatus(object sender, RoutedEventArgs args) =>
+    private void DismissStatus(object sender, RoutedEventArgs args)
+    {
+        _statusTimer.Stop();
         StatusBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnStatusTimer(object? sender, EventArgs args)
+    {
+        if (StatusBar.IsMouseOver || StatusBar.IsKeyboardFocusWithin)
+        {
+            return;
+        }
+        _statusTimer.Stop();
+        StatusBar.Visibility = Visibility.Collapsed;
+    }
 
     private void OnNavigation(object sender, SelectionChangedEventArgs args)
     {
@@ -437,11 +472,13 @@ public partial class MainWindow : Window
 
     private void ShowScreen(Screen screen)
     {
+        bool changed = _currentScreen != screen || !_screenShown;
         if (_currentScreen != screen)
         {
             CancelImageRequests();
         }
         _currentScreen = screen;
+        _screenShown = true;
         UIElement[] simplePanes = [SimpleFolderPane, SimpleSettingsPane, SimpleSavePane];
         foreach (UIElement simplePane in simplePanes)
         {
@@ -454,9 +491,12 @@ public partial class MainWindow : Window
         }
         PageTitle.Text = Titles[(int)screen];
         StepBadgeText.Text = StepBadges[(int)screen];
-        StepBadgePill.Background = (Brush)FindResource(screen == Screen.Recovery ? "SurfaceHover" : "SoftMoss");
-        StepBadgePill.BorderBrush = (Brush)FindResource(screen == Screen.Recovery ? "Line" : "SoftMossBorder");
-        StepBadgeText.Foreground = (Brush)FindResource(screen == Screen.Recovery ? "InkSecondary" : "Moss");
+        UiHints.SetTone(StepBadgePill, screen == Screen.Recovery ? "neutral" : "success");
+        if (changed)
+        {
+            Motion.Enter(panes[(int)screen]);
+            Motion.Refresh(PageHeader);
+        }
         GoToTimelineButton.Visibility = screen == Screen.Review ? Visibility.Visible : Visibility.Collapsed;
         NoProjectBanner.Visibility = _view is null && screen is Screen.Sources or Screen.Settings or Screen.Review or Screen.Timeline
             ? Visibility.Visible : Visibility.Collapsed;
@@ -713,7 +753,7 @@ public partial class MainWindow : Window
         _projectsNext = page.NextAfter;
         ProjectsList.SelectedIndex = items.Count > 0 ? 0 : -1;
         ProjectsEmpty.Text = items.Count == 0
-            ? (_personalLocal ? "まだプロジェクトがありません。上の「＋ 新しいムービーを作る」から始めましょう！"
+            ? (_personalLocal ? "まだプロジェクトがありません。上の「新しいムービーを作る」から始めましょう！"
                 : "まだプロジェクトがありません。上の「サンプルで試す」から始めましょう！")
             : "";
         ProjectsEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -810,11 +850,13 @@ public partial class MainWindow : Window
         {
             return;
         }
-        MessageBoxResult answer = RunNativeDialog(() => MessageBox.Show(this,
-            $"プロジェクト「{selected.Name}」を削除しますか？\n\n" +
-            "・このプロジェクトの設定・選別履歴は削除され、元に戻せません。\n" +
-            "・PC内の写真・動画・BGM ファイル自体は削除されません。",
-            "プロジェクトの削除", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No));
+        MessageBoxResult answer = RunNativeDialog(() => ThemedDialog.Ask(this, "プロジェクトの削除",
+            $"プロジェクト「{selected.Name}」を削除しますか？",
+            ["このプロジェクトの設定・選別履歴は削除され、元に戻せません。",
+             "PC内の写真・動画・BGM ファイル自体は削除されません。"],
+            "danger",
+            [new("キャンセル", MessageBoxResult.No, "GhostButton"), new("削除する", MessageBoxResult.Yes, "DangerButton")],
+            cancelResult: MessageBoxResult.No, focusResult: MessageBoxResult.No));
         if (answer != MessageBoxResult.Yes)
         {
             return;
@@ -849,6 +891,7 @@ public partial class MainWindow : Window
             Language = Language,
             UseLayoutRounding = true
         };
+        WindowTheme.Apply(dialog);
         var input = new TextBox
         {
             Text = initialValue,
@@ -1022,6 +1065,41 @@ public partial class MainWindow : Window
         FillSimpleSettings();
         UpdateBgmMatchHint();
         UpdateDurationPreview();
+    }
+
+    /// The finished-movie card pops in and its check mark draws itself the
+    /// moment an export completes; this is the payoff of the whole flow.
+    private static void CelebrateWhenShown(FrameworkElement card, System.Windows.Shapes.Shape ring, System.Windows.Shapes.Shape tick)
+    {
+        var visibility = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(VisibilityProperty, typeof(UIElement));
+        visibility.AddValueChanged(card, (_, _) =>
+        {
+            if (card.Visibility == Visibility.Visible)
+            {
+                Motion.Pop(card);
+                Motion.Draw(ring, 56.6, delayMs: 60);
+                Motion.Draw(tick, 12.5, delayMs: 320);
+            }
+        });
+    }
+
+    /// Highlights the preset chip whose Tag matches the field's value, so a
+    /// preset reads as the current choice rather than a one-shot command.
+    private static void LinkPresetChips(TextBox field, Panel presets)
+    {
+        void Sync()
+        {
+            bool parsed = double.TryParse(field.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double value);
+            foreach (Button chip in presets.Children.OfType<Button>())
+            {
+                bool match = parsed && chip.Tag is string tag &&
+                    double.TryParse(tag, NumberStyles.Float, CultureInfo.InvariantCulture, out double preset) &&
+                    Math.Abs(preset - value) < 0.0001;
+                UiHints.SetIsActive(chip, match);
+            }
+        }
+        field.TextChanged += (_, _) => Sync();
+        Sync();
     }
 
     private void TargetCountChanged(object sender, TextChangedEventArgs args)
