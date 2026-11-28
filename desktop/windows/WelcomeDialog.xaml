@@ -4,9 +4,9 @@
         xmlns:local="clr-namespace:Looment.Desktop"
         Title="Looment のご紹介"
         Icon="Assets/Looment.ico"
-        Width="660"
+        Width="880"
         SizeToContent="Height"
-        MaxHeight="740"
+        MaxHeight="760"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner"
@@ -35,7 +35,7 @@
         </Grid.RowDefinitions>
 
         <!-- Hero Header Banner -->
-        <Border x:Name="Hero" Padding="26,22,26,20">
+        <Border x:Name="Hero" Padding="24,14,24,14">
             <Border.Background>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                     <GradientStop Color="#1E2B24" Offset="0"/>
@@ -48,34 +48,36 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
-                <Border Width="58" Height="58" CornerRadius="16" Background="{StaticResource RailInset}"
-                        BorderBrush="{StaticResource RailButtonEdge}" BorderThickness="1" Margin="0,0,18,0" VerticalAlignment="Center">
-                    <Image Source="Assets/Looment.png" Width="40" Height="40"
+                <Border Width="48" Height="48" CornerRadius="14" Background="{StaticResource RailInset}"
+                        BorderBrush="{StaticResource RailButtonEdge}" BorderThickness="1" Margin="0,0,16,0" VerticalAlignment="Center">
+                    <Image Source="Assets/Looment.png" Width="34" Height="34"
                            RenderOptions.BitmapScalingMode="HighQuality"/>
                 </Border>
 
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <Border Background="#2B4436" BorderBrush="#40634F" BorderThickness="1"
-                            local:UiHints.AutoPill="True" Padding="10,2" HorizontalAlignment="Left" Margin="0,0,0,7">
-                        <TextBlock Text="はじめてのガイド" Foreground="#B9DCCB" FontSize="11" FontWeight="SemiBold"/>
-                    </Border>
-                    <TextBlock Text="Looment へようこそ！" Foreground="{StaticResource RailText}"
-                               FontSize="20" FontWeight="SemiBold"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="Looment へようこそ！" Foreground="{StaticResource RailText}"
+                                   FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <Border Background="#2B4436" BorderBrush="#40634F" BorderThickness="1"
+                                local:UiHints.AutoPill="True" Padding="10,2" VerticalAlignment="Center" Margin="10,0,0,0">
+                            <TextBlock Text="はじめてのガイド" Foreground="#B9DCCB" FontSize="11" FontWeight="SemiBold"/>
+                        </Border>
+                    </StackPanel>
                     <TextBlock Text="PCの中の写真や動画から、思い出の振り返りムービー（MP4）をかんたんに作れます。"
-                               Foreground="#C9D8CE" FontSize="13" TextWrapping="Wrap" Margin="0,5,0,0" LineHeight="19"/>
+                               Foreground="#C9D8CE" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,0" LineHeight="18"/>
                 </StackPanel>
             </Grid>
         </Border>
 
         <!-- Scrollable Content Body -->
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      Focusable="False" Padding="26,20,26,16">
+        <ScrollViewer x:Name="ContentScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Focusable="False" Padding="24,14,24,12">
             <StackPanel>
-                <TextBlock Text="このアプリでできること" Style="{StaticResource Section}" Margin="0,0,0,12"/>
+                <TextBlock Text="このアプリでできること" Style="{StaticResource Section}" Margin="0,0,0,8"/>
 
                 <!-- 2x2 Feature Cards -->
-                <UniformGrid x:Name="FeatureGrid" Columns="2" Margin="0,0,0,16">
-                    <local:Card x:Name="FeatureLocal" Padding="16,14" Margin="0,0,6,12">
+                <UniformGrid x:Name="FeatureGrid" Columns="2" Margin="0,0,0,10">
+                    <local:Card x:Name="FeatureLocal" Padding="14,10" Margin="0,0,6,8">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -89,13 +91,13 @@
                             </Border>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="安心" Style="{StaticResource Overline}" Foreground="{StaticResource Moss}"/>
-                                <TextBlock Text="ローカル完結・幅広い素材" FontWeight="SemiBold" FontSize="14" Margin="0,1,0,5"/>
-                                <TextBlock Style="{StaticResource Caption}" LineHeight="19"
+                                <TextBlock Text="ローカル完結・幅広い素材" FontWeight="SemiBold" FontSize="14" Margin="0,1,0,3"/>
+                                <TextBlock Style="{StaticResource Caption}" LineHeight="18"
                                            Text="写真や動画は外部へ送信せず、すべてこのPC内だけで処理します。JPEG・PNG・HEIC（iPhone写真）・MP4・MOVに対応（最大8フォルダー）。"/>
                             </StackPanel>
                         </Grid>
                     </local:Card>
-                    <local:Card x:Name="FeatureSelect" Padding="16,14" Margin="6,0,0,12">
+                    <local:Card x:Name="FeatureSelect" Padding="14,10" Margin="6,0,0,8">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -109,13 +111,13 @@
                             </Border>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="自動選別" Style="{StaticResource Overline}" Foreground="{StaticResource Moss}"/>
-                                <TextBlock Text="ベストショットを自動選出" FontWeight="SemiBold" FontSize="14" Margin="0,1,0,5"/>
-                                <TextBlock Style="{StaticResource Caption}" LineHeight="19"
+                                <TextBlock Text="ベストショットを自動選出" FontWeight="SemiBold" FontSize="14" Margin="0,1,0,3"/>
+                                <TextBlock Style="{StaticResource Caption}" LineHeight="18"
                                            Text="期間と枚数を決めるだけで、撮影日の偏りや連写・似た写真を考慮して自動でピックアップ。手動での入れ替え・固定・並べ替えも自由です。"/>
                             </StackPanel>
                         </Grid>
                     </local:Card>
-                    <local:Card x:Name="FeatureEffects" Padding="16,14" Margin="0,0,6,0">
+                    <local:Card x:Name="FeatureEffects" Padding="14,10" Margin="0,0,6,0">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -129,13 +131,13 @@
                             </Border>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="演出・BGM" Style="{StaticResource Overline}" Foreground="{StaticResource Moss}"/>
-                                <TextBlock Text="思いどおりにアレンジ" FontWeight="SemiBold" FontSize="14" Margin="0,1,0,5"/>
-                                <TextBlock Style="{StaticResource Caption}" LineHeight="19"
+                                <TextBlock Text="思いどおりにアレンジ" FontWeight="SemiBold" FontSize="14" Margin="0,1,0,3"/>
+                                <TextBlock Style="{StaticResource Caption}" LineHeight="18"
                                            Text="表示秒数（0.5〜10秒）、切替効果、ゆっくりズーム、文字・撮影日、前後スライド、BGM（複数曲連結・曲の長さに合わせた枚数自動計算）に対応。"/>
                             </StackPanel>
                         </Grid>
                     </local:Card>
-                    <local:Card x:Name="FeatureExport" Padding="16,14" Margin="6,0,0,0">
+                    <local:Card x:Name="FeatureExport" Padding="14,10" Margin="6,0,0,0">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -149,8 +151,8 @@
                             </Border>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="確認・保存" Style="{StaticResource Overline}" Foreground="{StaticResource Moss}"/>
-                                <TextBlock Text="プレビュー＆MP4書き出し" FontWeight="SemiBold" FontSize="14" Margin="0,1,0,5"/>
-                                <TextBlock Style="{StaticResource Caption}" LineHeight="19"
+                                <TextBlock Text="プレビュー＆MP4書き出し" FontWeight="SemiBold" FontSize="14" Margin="0,1,0,3"/>
+                                <TextBlock Style="{StaticResource Caption}" LineHeight="18"
                                            Text="横長（16:9）・縦長（9:16）・正方形（1:1）から選べます。書き出す前にアプリ内のプレビューで仕上がりを確認し、MP4として保存できます。"/>
                             </StackPanel>
                         </Grid>
@@ -158,13 +160,13 @@
                 </UniformGrid>
 
                 <!-- Mode Selection Card -->
-                <Border x:Name="ModeCard" Style="{StaticResource InsetCard}" Padding="16,14" Margin="0,0,0,12">
+                <Border x:Name="ModeCard" Style="{StaticResource InsetCard}" Padding="14,10" Margin="0,0,0,10">
                     <StackPanel>
                         <TextBlock Text="使い方のモードを選ぶ（あとからいつでも切替できます）" FontSize="13" FontWeight="SemiBold"
-                                   Foreground="{StaticResource Ink}" Margin="0,0,0,10"/>
+                                   Foreground="{StaticResource Ink}" Margin="0,0,0,6"/>
                         <UniformGrid Columns="2">
                             <Border Background="{StaticResource Paper}" BorderThickness="1.5" CornerRadius="{StaticResource RadiusInset}"
-                                    Padding="14,12" Margin="0,0,6,0">
+                                    Padding="12,9" Margin="0,0,6,0">
                                 <Border.Style>
                                     <Style TargetType="Border">
                                         <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
@@ -187,13 +189,13 @@
                                                 <TextBlock Text="おすすめ" Foreground="{StaticResource Moss}" FontSize="11" FontWeight="SemiBold"/>
                                             </Border>
                                         </StackPanel>
-                                        <TextBlock Style="{StaticResource Caption}" FontSize="12" Margin="0,5,0,0"
+                                        <TextBlock Style="{StaticResource Caption}" FontSize="12" LineHeight="17" Margin="0,3,0,0"
                                                    Text="①写真フォルダー → ②期間と枚数 → ③確認して保存 の3ステップ。標準設定で迷わず作れます。"/>
                                     </StackPanel>
                                 </RadioButton>
                             </Border>
                             <Border Background="{StaticResource Paper}" BorderThickness="1.5" CornerRadius="{StaticResource RadiusInset}"
-                                    Padding="14,12" Margin="6,0,0,0">
+                                    Padding="12,9" Margin="6,0,0,0">
                                 <Border.Style>
                                     <Style TargetType="Border">
                                         <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
@@ -210,7 +212,7 @@
                                              VerticalContentAlignment="Top">
                                     <StackPanel Margin="2,0,0,0">
                                         <TextBlock Text="詳細モード" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource Ink}"/>
-                                        <TextBlock Style="{StaticResource Caption}" FontSize="12" Margin="0,5,0,0"
+                                        <TextBlock Style="{StaticResource Caption}" FontSize="12" LineHeight="17" Margin="0,3,0,0"
                                                    Text="5ステップで切替効果・文字入れ・連写入替・BGM詳細など、こだわり編集ができます。"/>
                                     </StackPanel>
                                 </RadioButton>
@@ -220,7 +222,7 @@
                 </Border>
 
                 <!-- Step Flow Card -->
-                <Border x:Name="TipsCard" Style="{StaticResource ToneBanner}" local:UiHints.Tone="info" Padding="14,12">
+                <Border x:Name="TipsCard" Style="{StaticResource ToneBanner}" local:UiHints.Tone="info" Padding="14,10">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
@@ -231,11 +233,11 @@
                         </Viewbox>
                         <StackPanel Grid.Column="1">
                             <TextBlock Text="かんたん 3 ステップ ／ 詳細 5 ステップ" FontSize="13" FontWeight="SemiBold"
-                                       Style="{StaticResource ToneText}" Margin="0,0,0,4"/>
+                                       Style="{StaticResource ToneText}" Margin="0,0,0,3"/>
                             <TextBlock Text="左メニュー上部の「かんたん / 詳細」ボタンから、いつでもモードを切り替えられます。作成したプロジェクトはそのまま引き継がれます。"
-                                       Style="{StaticResource ToneText}" TextWrapping="Wrap" FontSize="12" LineHeight="18" Margin="0,0,0,2"/>
+                                       Style="{StaticResource ToneText}" TextWrapping="Wrap" FontSize="12" LineHeight="17" Margin="0,0,0,2"/>
                             <TextBlock Text="左下の「使い方ガイド」ボタンから、いつでもこの案内を開き直せます。"
-                                       Style="{StaticResource ToneText}" TextWrapping="Wrap" FontSize="12" LineHeight="18"/>
+                                       Style="{StaticResource ToneText}" TextWrapping="Wrap" FontSize="12" LineHeight="17"/>
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -244,23 +246,31 @@
 
         <!-- Footer Bar -->
         <Border Grid.Row="2" Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}"
-                BorderThickness="0,1,0,0" Padding="26,14">
+                BorderThickness="0,1,0,0" Padding="24,12">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <CheckBox x:Name="DontShowAgainCheck"
                           Content="次回からこの案内を表示しない"
                           VerticalAlignment="Center"
                           AutomationProperties.Name="次回からこの案内を表示しない"/>
+                <TextBlock x:Name="AuthorCreditText"
+                           Grid.Column="1"
+                           Text="制作: kasa"
+                           Foreground="{StaticResource Muted}"
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           Margin="12,0,4,0"/>
                 <Button x:Name="StartButton"
-                        Grid.Column="1"
+                        Grid.Column="2"
                         Content="はじめる"
                         Style="{StaticResource Primary}"
                         IsDefault="True"
                         MinWidth="132"
-                        MinHeight="42"
+                        MinHeight="40"
                         Margin="12,0,0,0"
                         Click="CloseClicked"/>
             </Grid>
