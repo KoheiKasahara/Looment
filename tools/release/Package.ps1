@@ -168,11 +168,14 @@ function Get-Notices([string] $Version, [string] $Revision, [IO.FileInfo[]] $Col
     $tree = "$RepositoryUrl/tree/$Revision"
     $rule = '=' * 78
     $text = [Text.StringBuilder]::new()
-    $add = { param([string] $value) $null = $text.Append($value.Replace("`r`n", "`n").TrimEnd("`n")).Append("`n") }
+    # Each piece ends with exactly one line break; blank lines between pieces are explicit.
+    $add = { param([string] $value) $null = $text.Append($value.Replace("`r`n", "`n").TrimEnd([char] 10)).Append("`n") }
+    $blank = { $null = $text.Append("`n") }
     $embed = { param([string] $label, [string] $path)
         & $add "---- $label ----"
         & $add (Read-Utf8 $path)
-        & $add "---- end of $label ----`n"
+        & $add "---- end of $label ----"
+        & $blank
     }
 
     & $add @"
@@ -230,8 +233,8 @@ FFmpeg の DLL と exe には、ビルドに使った w64devkit の次のラン�
 
 FFmpeg のライセンス文書 COPYING.LGPLv2.1、LICENSE.md、CREDITS は
 licenses/ffmpeg/ に収録しています。LICENSE.md は下にも掲載します。
-
 "@
+    & $blank
     & $embed 'tools/encoder/build-bgm.sh' (Join-Path $Repo 'tools\encoder\build-bgm.sh')
     & $embed 'tools/encoder/binary-sha256-bgm.json' (Join-Path $Repo 'tools\encoder\binary-sha256-bgm.json')
     & $embed 'licenses/ffmpeg/LICENSE.md' (Join-Path $FfmpegDirectory 'LICENSE.md')
@@ -240,7 +243,6 @@ licenses/ffmpeg/ に収録しています。LICENSE.md は下にも掲載しま�
     }
 
     & $add @"
-
 $rule
 2. Looment（MIT License）
 $rule
@@ -248,12 +250,12 @@ $rule
 Looment.Desktop.exe、Looment.Desktop.dll、looment-desktop-host.exe、
 looment-media-worker.exe とその設定ファイルは Looment 本体です。
 LICENSE.txt と同じ内容を掲載します。
-
 "@
+    & $blank
     & $add (Read-Utf8 (Join-Path $Repo 'LICENSE'))
+    & $blank
 
     & $add @"
-
 $rule
 3. Looment のホストとワーカーに含まれる第三者ソフトウェア
 $rule
@@ -271,11 +273,10 @@ looment-desktop-host.exe と looment-media-worker.exe（Rust 製）には、Rust
   build … ビルドのときだけ使う部品（proc macro や build script）
   test … テストだけで使う部品（配布物には含まれません）
   installed-host … 同梱していない .NET ランタイム（参考として記録）
-
 "@
+    & $blank
     foreach ($collected in $CollectedTexts) {
-        & $add "---- $($collected.Name) ----"
-        & $add (Read-Utf8 $collected.FullName)
+        & $embed "tools/release/collect.py: $($collected.Name)" $collected.FullName
     }
     return $text.ToString().Replace("`n", "`r`n")
 }

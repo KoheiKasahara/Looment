@@ -68,16 +68,16 @@ ZIP を展開すると `Looment-v<版>-win-x64/` の直下に次のものが並�
      --gnu-link-map "$stage/looment-desktop-host.map" --gnu-link-map "$stage/looment-media-worker.map" `
      --gnu-notice-dir 'C:\path\to\rust-1.100.0-gnu-notices' `
      --encoder-dir "$stage/app/encoder" --ffmpeg-source-archive 'C:\path\to\ffmpeg-9.1.tar.xz' `
-     --report release-v<版>
+     --report release-v1-0-0
    ```
 
-   `--manifest` は配布する2つの実行ファイル（ホストとメディアワーカー）のクレートに絞る。終了コード 2 は RustSec の監査結果に指摘がある場合で、内容を確認してから進める。
+   `--manifest` は配布する2つの実行ファイル（ホストとメディアワーカー）のクレートに絞る。レポート名には英数字・`-`・`_` だけが使える（`.` は不可）。`--dotnet-runtime` に検証済みの .NET 10.0.15 以降の `dotnet.exe` を渡すと、記録する .NET ランタイムをその版に限れる。終了コード 2 は RustSec の監査結果に指摘がある場合で、内容を確認してから進める。
 
 4. **ZIP を作る。** `-Build` を省くと最新のビルドを使う。
 
    ```powershell
    pwsh -NoProfile -File tools/release/Package.ps1 `
-     -NoticesReport tools/release/out/release-v<版> -FfmpegSourceArchive 'C:\path\to\ffmpeg-9.1.tar.xz'
+     -NoticesReport tools/release/out/release-v1-0-0 -FfmpegSourceArchive 'C:\path\to\ffmpeg-9.1.tar.xz'
    ```
 
    作成前に、`build.json` の `purpose` と `workingTreeChanges`、作業ツリーがビルドと同じコミットで変更がないこと、6ファイルの SHA-256、`encoder/` が `binary-sha256-bgm.json` と一致すること、FFmpeg ソースの SHA-256（`Build-VerifiedSuite.ps1` と同じ値）、csproj と各 `Cargo.toml` の版、`collect.py` の結果が同じビルドのファイルとリンクマップを指していることを確かめる。レビュー待ちの通知が残っていれば止まる（同梱しない .NET ランタイムの記録だけは許す）。`out/release/` に `Looment-v<版>-win-x64.zip`、`ffmpeg-9.1.tar.xz`、`SHA256SUMS.txt` を書き出す。同じ名前のファイルがあれば上書きせずに止まる。ZIP は .NET の `ZipFile` で作り、ファイル名は UTF-8 で記録する。
