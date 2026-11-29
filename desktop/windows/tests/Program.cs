@@ -200,6 +200,9 @@ internal static partial class Program
         Check(!DurationFormatting.TryParseSecondsToMs("79228162514264337593543950335", 500, 10_000, out _) &&
             !DurationFormatting.TryParseSecondsToMs("-79228162514264337593543950335", 500, 10_000, out _),
             "out-of-range durations are rejected without overflow");
+        Check(DurationFormatting.PlaybackClock(4_000) == "0:04.0" && DurationFormatting.PlaybackClock(4_560) == "0:04.5" &&
+            DurationFormatting.PlaybackClock(605_000) == "10:05.0" && DurationFormatting.Clock(4_000) == "0:04",
+            "preview clock always keeps the tenths digit; badge clock stays short");
         BgmCountPlan exactBgm = BgmPlanner.Calculate(96_000, 1500, 3000, 3000);
         Check(exactBgm.RecommendedCount == 60 && !exactBgm.ClampedToMax && !exactBgm.TooShortForSlides, "bgm exact count with slides");
         Check(BgmPlanner.Calculate(186_000, 1000, 3000, 3000).RecommendedCount == 180, "a whole song above 120 photos");

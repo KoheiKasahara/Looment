@@ -105,6 +105,15 @@ internal static class DurationFormatting
             : $"{minutes}:{seconds:00}.{tenths}";
     }
 
+    // Playback position for the preview controls. Unlike Clock, the tenths digit is always
+    // shown so the text keeps the same length while playing (no "0:04" -> "0:04.5" jumps).
+    internal static string PlaybackClock(ulong ms)
+    {
+        ulong totalSeconds = ms / 1000;
+        ulong tenths = (ms % 1000) / 100;
+        return $"{totalSeconds / 60}:{totalSeconds % 60:00}.{tenths}";
+    }
+
     internal static bool TryParseSecondsToMs(string text, uint minMs, uint maxMs, out uint ms)
     {
         ms = 0;
