@@ -27,6 +27,7 @@ internal static partial class Program
         {
             CheckWelcomePreferences();
             CheckPreviewMusicLoop();
+            CheckReleaseInfo();
             if (args.SequenceEqual(["--welcome-guide"]))
             {
                 return RunWelcomeGuideAcceptance(new Fixtures());
@@ -34,6 +35,14 @@ internal static partial class Program
             if (args.SequenceEqual(["--simple-mode"]))
             {
                 return RunSimpleModeAcceptance(new Fixtures());
+            }
+            if (args.SequenceEqual(["--about"]))
+            {
+                return RunAboutAcceptance(new Fixtures());
+            }
+            if (args.SequenceEqual(["--about-keyboard"]))
+            {
+                return RunAboutKeyboardAcceptance(new Fixtures());
             }
             Fixtures fixtures = new();
             CheckContract(fixtures);

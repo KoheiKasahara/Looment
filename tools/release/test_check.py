@@ -38,7 +38,7 @@ class PrCheckTests(unittest.TestCase):
         launches = [call.args[0] for call in commands.call_args_list
                     if call.args[0][0].endswith("Looment.Desktop.Tests.exe")]
         self.assertEqual([argv[1:] for argv in launches],
-                         [[], ["--welcome-guide"], ["--simple-mode"]])
+                         [[], ["--welcome-guide"], ["--simple-mode"], ["--about"]])
 
     def test_wpf_build_failure_never_executes_a_stale_binary(self):
         checks = check.Checks(30)

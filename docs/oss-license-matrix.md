@@ -126,13 +126,13 @@ MIT等の小さな処理を移植する場合も、元repo、固定SHA、元path
 
 採用版のCargo/npm lockから、実行時、build時、optional feature、テスト素材、配布binary、フォント/BGM等を一覧にする。SBOMと第三者表示を生成し、機械判定でunknown/複数license/例外が残ったものは本文を確認する。`cargo deny`/advisoryやnpm auditは補助であり、出力が通ることだけで配布適合を保証しない。
 
-`LICENSES/`・第三者表示・対応source配布物等の具体的な配置は配布Issueで決める。本書自体は将来installerへ必要な全文を代わりに同梱したものではない。公開OSSのサンプル写真にも別権利があり、ライセンス不明の画像や個人写真をfixtureにしない。MVPは無音とする。BGM は利用者が自分で選んだローカルの音楽だけを使い、Looment は音源を同梱しない。BGM 用の FFmpeg 一式で追加する部品は LGPL 2.1-or-later の範囲にある。UIフォント等を同梱する場合はその許諾も登録し、外部配信に依存しない。
+配布 ZIP での配置は [公開リリース手順](release-offline.md#公開リリース手順) で決めた。第三者表示は `THIRD_PARTY_NOTICES.txt`、本文は `licenses/`、FFmpeg の対応ソースは同じ Release の `ffmpeg-9.1.tar.xz` に置き、`tools/release/Package.ps1` が作る。本書自体は配布物に必要な全文を代わりに同梱したものではない。公開OSSのサンプル写真にも別権利があり、ライセンス不明の画像や個人写真をfixtureにしない。MVPは無音とする。BGM は利用者が自分で選んだローカルの音楽だけを使い、Looment は音源を同梱しない。BGM 用の FFmpeg 一式で追加する部品は LGPL 2.1-or-later の範囲にある。UIフォント等を同梱する場合はその許諾も登録し、外部配信に依存しない。
 
 ## 8. 未解決事項
 
 | 項目 | 現在の扱い | 完了条件 |
 |---|---|---|
-| **Looment自体のライセンス** | 未選定。依存がMITでも自動的にLoomentがMITになるわけではない | 個人専用/ソース公開/配布範囲を決め、所有者の方針に沿ってLICENSEを追加。本調査で勝手に選定しない |
+| **Looment自体のライセンス** | **確定: MIT**（Copyright (c) 2026 kasa）。所有者の方針で、リポジトリを公開し GitHub Releases から無料で一般配布する。ルートの `LICENSE` を配布 ZIP に `LICENSE.txt` として同梱し、アプリの「バージョン情報」にも表示する | 完了。同梱する第三者部品（FFmpeg は LGPL-2.1-or-later など）は Looment の MIT とは別の条件のままで、`THIRD_PARTY_NOTICES.txt` と `licenses/` に表示する（[公開リリース手順](release-offline.md#公開リリース手順)） |
 | 安定版と全依存 | アーキテクチャのみ選択、完全SCA未実施 | 実lock/feature/完成binaryに対してSBOM、license、advisoryを突合 |
 | FFmpeg同梱物 | binary・build方式未確定 | 第6節の証拠とWindows PoCを完了 |
 | WebView2 | OSSとは別のMicrosoft runtime | 配布方式・取得時の使用許諾・プライバシーPoCを完了 |

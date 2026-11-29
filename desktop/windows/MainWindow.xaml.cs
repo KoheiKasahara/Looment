@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
@@ -142,6 +143,22 @@ public partial class MainWindow : Window
     }
 
     private void OpenGuideClicked(object sender, RoutedEventArgs args) => ShowWelcomeGuide(isStartup: false);
+
+    /// Where the About dialog looks for THIRD_PARTY_NOTICES.txt; tests point it at a scratch folder.
+    internal string AboutDirectory { private get; init; } = AppContext.BaseDirectory;
+    /// Hands the releases page or the notices file to Windows; tests record the request instead.
+    internal Func<ProcessStartInfo, Process?> StartShell { private get; init; } = Process.Start;
+
+    private void OpenAboutClicked(object sender, RoutedEventArgs args) => ShowAbout();
+
+    internal void ShowAbout()
+    {
+        if (_closing || !IsLoaded)
+        {
+            return;
+        }
+        new AboutDialog(this, AboutDirectory, StartShell).ShowDialog();
+    }
 
     internal void ShowWelcomeGuide(bool isStartup)
     {

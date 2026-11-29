@@ -64,6 +64,7 @@ def check_wpf(checks, jobs):
         checks.step("WPF standard", [executable])
         checks.step("WPF welcome guide", [executable, "--welcome-guide"])
         checks.step("WPF simple mode", [executable, "--simple-mode"])
+        checks.step("WPF about dialog", [executable, "--about"])
 
 
 def local_app_data():

@@ -1,6 +1,6 @@
 # Windows x64 の配布前監査
 
-対象は固定したソースと、用意した場合は同じリビジョンのローカル成果物。監査レポートは `tools/release/out/` にローカル保存する。Looment の LICENSE、署名、再配布の許諾と配布範囲は別途確定する。配布前の残作業は [オフライン導入と受入](release-offline.md) に記載した。
+対象は固定したソースと、用意した場合は同じリビジョンのローカル成果物。監査レポートは `tools/release/out/` にローカル保存する。Looment 本体のライセンスは MIT（ルートの `LICENSE`、Copyright (c) 2026 kasa）で確定した。GitHub Releases から ZIP を無料で一般公開し、コード署名はしない。配布 ZIP はこの監査の結果から `tools/release/Package.ps1` で作る（[公開リリース手順](release-offline.md#公開リリース手順)）。配布前の残作業は [オフライン導入と受入](release-offline.md) に記載した。
 
 ## 手元で再現する
 
@@ -15,7 +15,7 @@ py -3.14 tools/release/collect.py --toolchain 1.100.0-x86_64-pc-windows-gnu `
 
 通常の `check.py` は監査スクリプトの単体テスト、プロトコル例、各クレートの fmt・test・build を実行する。整形エラーがあっても独立したテストを続け、最後に失敗項目をまとめて終了コード1を返す。既定は並列ジョブ数2、1ステップ180秒。初回ビルドが長い場合は `--step-timeout 600` を指定できる。複数のクレートでコンパイル済みの依存を共有するには、実行前に `$env:CARGO_TARGET_DIR = Join-Path $PWD 'out/pr-check/cargo'` を指定する。
 
-通常チェックは対話可能な Windows セッションで実行する。WPF テストを同梱のオフライン NuGet 設定と lock で復元し、Release ビルド後に標準操作・初回ガイド・かんたんモードの3試験を実行する。さらに専用の GUID を埋め込んだ合成テスト用ホストとワーカーを一時ディレクトリに配置し、Python 経由で索引、選別、編集、再起動を試す。`--manifest` を指定すると Rust の対象を絞り、実ホスト結合試験は desktop-host を含む場合に実行する。絞り込み時に WPF も実行するには `--dotnet-project desktop/windows/Looment.Desktop.csproj` を併用する。
+通常チェックは対話可能な Windows セッションで実行する。WPF テストを同梱のオフライン NuGet 設定と lock で復元し、Release ビルド後に標準操作・初回ガイド・かんたんモード・バージョン情報の4試験を実行する。さらに専用の GUID を埋め込んだ合成テスト用ホストとワーカーを一時ディレクトリに配置し、Python 経由で索引、選別、編集、再起動を試す。`--manifest` を指定すると Rust の対象を絞り、実ホスト結合試験は desktop-host を含む場合に実行する。絞り込み時に WPF も実行するには `--dotnet-project desktop/windows/Looment.Desktop.csproj` を併用する。
 
 `--encoder-directory out/encoder` を加えると、登録済みの BGM 対応一式を使って動画素材・ズーム写真の MP4 を検証する。さらに、新しい個人用テストカタログと製品と同じ `encoder/` 配置で起動し、手動設定を介さず BGM 入り MP4 を生成してデコードする。大規模索引やエンコーダー強制終了の手順は[デスクトップ受入](desktop-acceptance.md)と[レンダラー受入](renderer-acceptance.md)に記載している。
 
@@ -31,7 +31,7 @@ py -3.14 tools/release/collect.py --toolchain 1.100.0-x86_64-pc-windows-gnu `
 ## 収集される証拠
 
 - `candidate.cdx.json` は CycloneDX 1.6。Cargo の Windows フィルターと解決グラフを使用し、runtime、target build、proc macro、テストをそれぞれの manifest ごとに記録する。[Cargo metadata](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html)・[Cargo tree](https://doc.rust-lang.org/cargo/commands/cargo-tree.html)・[CycloneDX](https://cyclonedx.org/specification/overview/)
-- `THIRD_PARTY_NOTICES.*.txt` と `*.notice-index.json` は、取得元ごとの SPDX 宣言と、収集した LICENSE・NOTICE・COPYING 等を指す。本文の原バイトは SHA-256 名で `licenses/` に保存する。未取得の本文、複数条件、ネイティブコード、配布物固有の通知はレビュー対象。最終配布物の表示・同梱テキストは採用物とライセンス条項に照らして確定する。
+- `THIRD_PARTY_NOTICES.*.txt` と `*.notice-index.json` は、取得元ごとの SPDX 宣言と、収集した LICENSE・NOTICE・COPYING 等を指す。本文の原バイトは SHA-256 名で `licenses/` に保存する。未取得の本文、複数条件、ネイティブコード、配布物固有の通知はレビュー対象。配布 ZIP の `THIRD_PARTY_NOTICES.txt` は `Package.ps1` がこれらをまとめて作り、FFmpeg の節（対応ソースと静的ランタイムの通知）を冒頭に置く。レビュー待ちの項目が残っていれば `Package.ps1` は止まる。
 - `evidence.json` はリビジョン、ターゲット、lock の SHA-256、監査ツールと結果、SQLite の source ID と amalgamation hash、明示した実ファイルの SHA-256 と PE インポートを記録する。配布ステージに未指定ファイルやリパースポイントがあれば停止する。ステージにはアプリ・設定・通知・正規インストーラー等の検査対象だけを置く。私的な写真、個人パス、実データ由来ログを用いない。
 - PE の通常・遅延インポートは、OS 提供の CRT と同梱ランタイム DLL を調べる出発点。静的リンクと動的ロードは、最終バイナリのリンクマップ、リンカ入力の版・ハッシュ、実行時にロードされた DLL で照合する。Rust 標準ライブラリ、GCC/libgcc、MinGW-w64 CRT、利用時の MSVC 再配布物は、crate の依存表とは別に確認する。パッケージファイルが別に存在するだけでは配布への採用を意味しない。[PE 形式](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format)・[Rust のライセンス](https://rust-lang.org/policies/licenses/)・[GCC Runtime Library Exception](https://www.gnu.org/licenses/gcc-exception.html)・[MinGW-w64 のライセンス](https://www.mingw-w64.org/getting-started/license/)・[MSVC 再配布条件](https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution)
 - SQLite 3.54.1 の public-domain notice は同梱される `sqlite3.c` そのものから収集する。Rust wrapper のライセンスは別に収集する。FFmpeg 9.1 は [ビルドレシピ](../tools/encoder/build.sh) と一式の SHA-256 に対応し、ソースの LGPL 2.1 本文・LICENSE.md・CREDITS を抽出する。最終同梱する場合は供給する対応ソース、改変と構成、必須通知、置換や再リンクに関する条件、生成物に実際に含まれる別ランタイムを確定する。[SQLite の著作権](https://sqlite.org/copyright.html)・[FFmpeg の法的情報](https://ffmpeg.org/legal.html)

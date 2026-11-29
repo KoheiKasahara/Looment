@@ -414,9 +414,19 @@
                                 local:UiHints.Icon="{StaticResource IconBook}" HorizontalAlignment="Stretch"
                                 Click="OpenGuideClicked" Margin="0,10,0,0" MinHeight="32"
                                 ToolTip="このアプリでできることや使い方の流れを確認できます"/>
-                        <TextBlock x:Name="AuthorCreditText" Text="制作: kasa"
-                                   Foreground="{StaticResource RailFaint}" FontSize="11"
-                                   HorizontalAlignment="Right" Margin="0,7,2,0"/>
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="AboutButton" Content="バージョン情報" Style="{StaticResource RailSegment}"
+                                    Click="OpenAboutClicked" FontSize="11" Padding="6,2" MinHeight="22" Margin="-6,0,0,0"
+                                    AutomationProperties.Name="バージョン情報"
+                                    ToolTip="バージョンの確認、最新版の確認、ライセンスを表示します"/>
+                            <TextBlock x:Name="AuthorCreditText" Grid.Column="1" Text="制作: kasa"
+                                       Foreground="{StaticResource RailFaint}" FontSize="11"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,2,0"/>
+                        </Grid>
                     </StackPanel>
                 </Border>
             </Grid>
