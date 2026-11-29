@@ -94,7 +94,7 @@ impl Allocation<'_> {
         }
         pool.sort_unstable_by_key(|item| {
             (
-                Reverse(item.candidate.representative_score(settings.prefer_people)),
+                Reverse(item.candidate.own_score(settings.prefer_people)),
                 item.candidate.key,
             )
         });

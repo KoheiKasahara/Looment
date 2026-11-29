@@ -217,8 +217,7 @@ pub(crate) fn group_entries(mut entries: Vec<TimedCandidate<'_>>, settings: &Set
 struct State {
     anchor: usize,
     latest: u32,
-    representative: usize,
-    members: Vec<ItemKey>,
+    members: Vec<usize>,
 }
 
 fn group_event(
@@ -281,20 +280,14 @@ fn group_event(
             let state = &mut states[state_index];
             active.remove(&(state.latest, state_index));
             state.latest = time;
-            state.members.push(entry.candidate.key);
-            if rank(entry, settings.prefer_people)
-                < rank(&entries[state.representative], settings.prefer_people)
-            {
-                state.representative = index;
-            }
+            state.members.push(index);
             active.insert((time, state_index));
         } else {
             let state_index = states.len();
             states.push(State {
                 anchor: index,
                 latest: time,
-                representative: index,
-                members: vec![entry.candidate.key],
+                members: vec![index],
             });
             if allow_match {
                 active.insert((time, state_index));
@@ -302,20 +295,44 @@ fn group_event(
             }
         }
     }
-    result.bursts.extend(states.into_iter().map(|state| Burst {
-        anchor: entries[state.anchor].candidate.key,
-        event,
-        members: state.members,
-        representative: entries[state.representative].candidate.key,
+    result.bursts.extend(states.into_iter().map(|state| {
+        // Judge shake against the clearest shot of the same burst.
+        let sharpest = state
+            .members
+            .iter()
+            .map(|&i| entries[i].candidate.features.quality.sharpness)
+            .max()
+            .unwrap_or_default();
+        let representative = state
+            .members
+            .iter()
+            .map(|&i| &entries[i])
+            .min_by_key(|entry| rank(entry, settings.prefer_people, sharpest))
+            .expect("a burst has members");
+        Burst {
+            anchor: entries[state.anchor].candidate.key,
+            event,
+            members: state
+                .members
+                .iter()
+                .map(|&i| entries[i].candidate.key)
+                .collect(),
+            representative: representative.candidate.key,
+        }
     }));
 }
 
 fn rank(
     entry: &TimedCandidate<'_>,
     prefer_people: bool,
+    sharpest: u16,
 ) -> (Reverse<u32>, CivilTime, [u8; 32], ItemKey) {
     (
-        Reverse(entry.candidate.representative_score(prefer_people)),
+        Reverse(
+            entry
+                .candidate
+                .representative_score(prefer_people, sharpest),
+        ),
         entry.time,
         entry.candidate.content.sha256,
         entry.candidate.key,

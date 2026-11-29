@@ -18,7 +18,7 @@ pub use group::{
 };
 pub use time::{Capture, CivilTime, Day, Period};
 
-pub const SELECTION_VERSION: &str = "looment-selection-v4";
+pub const SELECTION_VERSION: &str = "looment-selection-v5";
 pub const IMAGE_NORMALIZATION_VERSION: &str = looment_images::NORMALIZATION_VERSION;
 pub const IMAGE_HASH_VERSION: &str = looment_images::HASH_VERSION;
 
@@ -56,14 +56,31 @@ pub struct Candidate {
     pub people_score: u16,
 }
 
+/// Added for pictures without heavy camera shake. Larger than every other
+/// part of the score, so a shaken picture is used only when no steadier
+/// alternative is available.
+const STEADY_BONUS: u32 = 1 << 20;
+
 impl Candidate {
-    fn representative_score(&self, prefer_people: bool) -> u32 {
+    /// `sharpest` is the highest sharpness among the alternatives compared
+    /// with this picture; pass its own sharpness when there are none.
+    fn representative_score(&self, prefer_people: bool, sharpest: u16) -> u32 {
         let bonus = if prefer_people {
             self.people_score.min(1000)
         } else {
             0
         };
-        self.features.quality.weighted() + 20 * u32::from(bonus)
+        let quality = self.features.quality;
+        let steady = if quality.shaken(sharpest) {
+            0
+        } else {
+            STEADY_BONUS
+        };
+        steady + quality.weighted() + 20 * u32::from(bonus)
+    }
+
+    fn own_score(&self, prefer_people: bool) -> u32 {
+        self.representative_score(prefer_people, self.features.quality.sharpness)
     }
 }
 

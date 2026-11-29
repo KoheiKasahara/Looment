@@ -723,3 +723,69 @@ fn undated_series_spreads_by_rank_after_duplicates_and_keeps_folders_distinct() 
         plan(&photos, &[pin], &settings).unwrap().slots
     );
 }
+
+fn quality(sharpness: u16, exposure: u16, motion: u16) -> Metrics {
+    Metrics {
+        sharpness,
+        exposure,
+        resolution: 1000,
+        high_frequency: 0,
+        motion,
+    }
+}
+
+#[test]
+fn heavily_shaken_photo_yields_to_a_steadier_alternative_but_still_fills_alone() {
+    let date = day(3, 3);
+    let mut photos = [photo(1, date, 10, 0), photo(2, date, 11, 0)];
+    // Better exposure and a face, but smeared in one direction and less
+    // than half as sharp as the other shot of the same moment.
+    photos[0].features.quality = quality(300, 1000, 700);
+    photos[0].people_score = 1000;
+    photos[1].features.quality = quality(650, 300, 60);
+    assert!(photos[0].features.quality.shaken(650));
+    assert!(!photos[0].features.quality.shaken(300));
+    let settings = config(date, 1);
+    let people = Settings {
+        prefer_people: true,
+        ..settings
+    };
+    let burst = Settings {
+        similarity: Similarity::Hashes {
+            max_dhash: 4,
+            max_phash: 4,
+        },
+        ..people
+    };
+    for settings in [settings, people, burst] {
+        let selection = plan(&photos, &[], &settings).unwrap();
+        assert_eq!(selection.slots[0].key, photos[1].key, "{settings:?}");
+    }
+    let report = group(&photos, &burst).unwrap();
+    assert_eq!(report.bursts[0].representative, photos[1].key);
+    // With nothing steadier nearby the picture is still used.
+    assert_eq!(
+        plan(&photos[..1], &[], &settings).unwrap().slots[0].key,
+        photos[0].key
+    );
+    // A manual choice always wins.
+    let pinned = [adjust(&photos[0], ManualDecision::Pin, None)];
+    assert_eq!(
+        plan(&photos, &pinned, &settings).unwrap().slots[0].key,
+        photos[0].key
+    );
+}
+
+#[test]
+fn soft_streaked_undated_photo_is_ranked_after_steady_ones() {
+    let date = day(3, 3);
+    let mut photos = [photo(1, date, 0, 1), photo(2, date, 0, 2)];
+    for p in &mut photos {
+        p.capture = Capture::Unresolved;
+        p.folder = 3;
+    }
+    photos[0].features.quality = quality(200, 1000, 800);
+    photos[1].features.quality = quality(200, 200, 100);
+    let selection = plan(&photos, &[], &config(date, 1)).unwrap();
+    assert_eq!(selection.slots[0].key, photos[1].key);
+}

@@ -615,7 +615,8 @@
         "sharpness": {"type":"integer","minimum":0},
         "exposure": {"type":"integer","minimum":0},
         "resolution": {"type":"integer","minimum":0},
-        "high_frequency": {"type":"integer","minimum":0}
+        "high_frequency": {"type":"integer","minimum":0},
+        "motion": {"type":"integer","minimum":0,"maximum":1000}
       },
       "required": ["sharpness","exposure","resolution","high_frequency"],
       "additionalProperties": false

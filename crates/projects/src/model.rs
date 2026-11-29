@@ -491,6 +491,9 @@ pub struct Quality {
     pub exposure: u16,
     pub resolution: u16,
     pub high_frequency: u16,
+    /// Saved before shake detection: treated as no shake.
+    #[serde(default)]
+    pub motion: u16,
 }
 
 impl From<engine::Metrics> for Quality {
@@ -500,6 +503,7 @@ impl From<engine::Metrics> for Quality {
             exposure: metrics.exposure,
             resolution: metrics.resolution,
             high_frequency: metrics.high_frequency,
+            motion: metrics.motion,
         }
     }
 }

@@ -202,7 +202,7 @@ internal sealed class PhotoPager
 }
 
 internal sealed record SourcePage(List<SourceRow> Items, string? NextAfter);
-internal sealed record Quality(int Sharpness, int Exposure, int Resolution, int HighFrequency)
+internal sealed record Quality(int Sharpness, int Exposure, int Resolution, int HighFrequency, int Motion = 0)
 {
     public string Label => $"画質：鮮明さ {Sharpness / 10}% ・ 明るさ {Exposure / 10}% ・ 解像度 {Resolution / 10}%";
 }

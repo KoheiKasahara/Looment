@@ -58,7 +58,7 @@ fn candidate(id: i64) -> CatalogItem {
         features: Some(FeatureRecord {
             normalization_version: "looment-srgb8-fit256-v1".into(),
             image_hash_version: "looment-image-hash64-v1".into(),
-            feature_version: "looment-selection-metrics-v1-poc".into(),
+            feature_version: "looment-selection-metrics-v2".into(),
             configuration_version: 1,
             dhash: [id as u8; 8],
             phash: [id as u8; 8],
@@ -67,6 +67,7 @@ fn candidate(id: i64) -> CatalogItem {
                 exposure: 720,
                 resolution: 620,
                 high_frequency: 300,
+                motion: 80,
             },
             interdecile_range: 100,
             edge_permille: 100,

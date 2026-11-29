@@ -126,6 +126,11 @@ fn push_interval(
     let radius = distance + (last.position - first.position) / 8;
     let window_start = part.partition_point(|s| s.position < center.saturating_sub(radius));
     let window_end = part.partition_point(|s| s.position <= center.saturating_add(radius));
+    let sharpest = part[window_start..window_end]
+        .iter()
+        .map(|s| s.photo.features.quality.sharpness)
+        .max()
+        .unwrap_or_default();
     let best = (window_start..window_end)
         .max_by_key(|&i| {
             let s = &part[i];
@@ -133,7 +138,7 @@ fn push_interval(
                 .into_iter()
                 .flatten()
                 .any(|n| similar(s.photo, n.photo));
-            let score = s.photo.representative_score(prefer_people)
+            let score = s.photo.representative_score(prefer_people, sharpest)
                 + if repeats_neighbor { 0 } else { 15_000 };
             (score, Reverse(s.position.abs_diff(center)), Reverse(i))
         })

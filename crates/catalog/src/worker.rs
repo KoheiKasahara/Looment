@@ -1127,6 +1127,7 @@ fn finish_analysis(
             exposure: selection.quality.exposure,
             resolution: selection.quality.resolution,
             high_frequency: selection.quality.high_frequency,
+            motion: selection.quality.motion,
             interdecile_range: selection.texture.interdecile_range,
             edge_permille: selection.texture.edge_permille,
         }),
