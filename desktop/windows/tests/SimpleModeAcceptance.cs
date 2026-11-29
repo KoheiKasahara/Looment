@@ -44,6 +44,30 @@ internal static partial class Program
             await UntilAsync(() => requests.Contains(("frame", 14)));
             Check(requests.Skip(3).Take(3).SequenceEqual([("poster", 8), ("poster", 9), ("frame", 8)]) &&
                 requests.Count == 12, "seek prioritizes the final position and caps prefetch at six frames ahead");
+
+            // The time label must keep one width at whole and fractional positions, otherwise the
+            // seek bar beside it resizes and the controls jitter during playback.
+            Slider seek = GalleryChildren<Slider>(preview)
+                .Single(s => System.Windows.Automation.AutomationProperties.GetName(s) == "再生位置");
+            TextBlock time = GalleryChildren<TextBlock>(preview)
+                .Single(t => System.Text.RegularExpressions.Regex.IsMatch(t.Text, @"^\d+:\d\d\.\d / \d+:\d\d\.\d$"));
+            preview.UpdateLayout();
+            (double timeWidth, double seekWidth, int length) = (time.ActualWidth, seek.ActualWidth, time.Text.Length);
+            var seen = new List<string>();
+            foreach (double ms in new[] { 0.0, 1_000, 1_500, 2_000, 2_500 }.Where(ms => ms < seek.Maximum))
+            {
+                seek.Value = ms;
+                seek.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                    { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
+                await UntilAsync(() => time.Text.StartsWith(DurationFormatting.PlaybackClock((ulong)seek.Value), StringComparison.Ordinal));
+                preview.UpdateLayout();
+                seen.Add(time.Text);
+                Check(time.Text.Length == length && time.ActualWidth == timeWidth && seek.ActualWidth == seekWidth,
+                    $"preview time label keeps its width at {time.Text}");
+            }
+            Check(seen.Any(text => text.Split(" / ")[0].EndsWith(".0", StringComparison.Ordinal)) &&
+                seen.Any(text => text.Split(" / ")[0].EndsWith(".5", StringComparison.Ordinal)),
+                $"preview time label covers whole and half seconds: {string.Join(", ", seen)}");
         }
         finally
         {
