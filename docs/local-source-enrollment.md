@@ -1,61 +1,42 @@
-# Windowsのローカル保存元を登録する境界
+# 写真フォルダーの登録と解析の承認
 
-#6と#8の段階実装。個人用ホストは利用者によるローカルフォルダーの登録と、走査後の画像解析の確認を受け付ける。外部の合成フォルダーを許可していない合成試験用ホストは `privacy_gate_pending` を返す。その状態での確認要求は固定エラーで停止し、選択パスを使った属性取得、列挙、画像読込は開始しない。
+Looment は、利用者が画面で選び、確認画面で承認したフォルダーだけを読みます。フォルダーの登録と、写真の中身を読む解析は、それぞれ別の確認を経てから始まります。この文書は、その流れとホスト側の検査をまとめたものです。操作の形式は [通信プロトコル v1](../desktop/protocol/README.md) を参照してください。
 
-## 処理と状態
+## フォルダーの登録
 
-1. ホストはネイティブ選択結果の `directory` と、新規登録または既存 `source_id` の再接続を受け取る。合成試験の許可範囲では、最初の操作でパスの字句上の範囲を検証し、表示名と確認IDを返す。
-2. 90秒以内の確認を受け、固定ワーカーでフォルダーのボリューム・ファイルIDと親フォルダーを照合する。確認IDは現在のホストで一度だけ使え、次の選択や起動し直しで無効になる。利用者が選んだフルパスは応答に含めない。
-3. 既存のローカル登録・再接続処理に渡す。新規登録ではsource UUIDを発行し、再接続では同一フォルダーIDの確認後に元のUUIDを維持する。登録・再接続の直後は走査待ち状態。
-4. `scan_start` はこの登録に対してメタデータ走査を起動する。`sources_page` と `source_entries_page` は保存元IDで状態を表示する。画像は解析待ちとして返し、走査が完了したときに不在項目を確定する。ドライブやルートを開けない場合は既存の項目を保持し、保存元を利用不能にする。
-5. フォルダー名変更による再接続で同一ボリューム・同一フォルダーIDを保つ。個々のファイルの改名は同じ認可済みファイルを新しい相対パスで観測し、旧パスは不在とする。明示解析で内容の一致を確認できれば、元の素材ID・revisionを新しい相対パスに引き継ぎ、古い不在行を整理する。メタデータ段階では画像の内容同一性を証明せず、メディアのrevisionは発行しない。
+1. WPF が Windows 標準のフォルダー選択ダイアログで選んだパスを `local_source_prepare` に渡します。新規の登録は `reconnect_source_id:null`、既存フォルダーの再指定はその `source_id` を付けます。
+2. ホストはパスの形（ドライブ文字から始まる絶対パスで、ドライブ直下ではないこと）と登録できる数だけを確かめ、表示用の名前（最後の 1 階層だけ）と確認 ID を返します。この段階ではフォルダーを開かず、フルパスも応答に含めません。
+3. WPF が「『〇〇』を登録しますか？」の確認画面を出し、承認されたら `local_source_confirm` に確認 ID を渡します。確認 ID は 90 秒以内に 1 回だけ使え、次のフォルダー選択やホストの再起動で無効になります。
+4. 承認の後で、ホストはワーカーを使ってフォルダーを開き、NTFS のローカルドライブにあること、途中の階層に再解析ポイントやクラウド同期のプレースホルダーがないこと、登録済みのフォルダーと重ならないことを確かめて、ボリュームとファイル ID を記録します。新規の登録では UUID を発行し、再指定では同じフォルダー ID であることを確かめて元の UUID を引き継ぎます。別のフォルダーを選んだ場合は拒否します。
 
-カタログはメタデータ先行の登録を保存する。v5では有効なフォルダーの登録順を記録する。フォルダーを外して追加し直すと、同じUUIDを保ったまま末尾に移る。登録済みフォルダーを再接続すると順序を保つ。旧版のカタログとバックアップは開くときに移行し、以前の初回登録順を引き継ぐ。登録しただけの保存元は従来の一括解析の入口から本文を読めない。カタログの既存drive providerとデモ用JPEG/PNG経路は従来どおり扱う。
+登録できるのは 8 フォルダーまでです（`local_sources_get` の `max_sources`）。登録した直後は、写真一覧の読み取り待ちの状態です。
 
-## 明示確認後の合成画像解析
+## 一覧の順番と、フォルダーを外す操作
 
-隔離試験では、生成時にファイルIDと長さに加えてSHA-256を記録したJPEGとPNGを実解析できる。`local_source_analysis_prepare {source_id}` は完了済みのメタデータ走査の版と解析対象件数を固定し、確認IDを返す。 `local_source_analysis_confirm {confirmation_id}` が、既存のbackground jobと実workerを起動する。確認は一度限りで、新しい走査・再接続・再起動後は新しい確認を使う。履歴では従来のscanジョブに `action: "image_analysis"` を付ける。 `job_retry` は解析の承認を引き継がない。
+- フォルダーは登録した順に並べて保存します（カタログのスキーマ v5）。
+- 「このフォルダーを外す」（`local_source_remove`）は一覧から外すだけで、元のファイルもカタログの記録も消しません。同じフォルダーを登録し直すと、同じ UUID と解析結果を引き継ぎ、一覧の末尾に並びます。
+- 「フォルダーを再指定」（フォルダーの名前を変えたり移動したりしたとき）は、一覧の順番を保ちます。
+- 外したフォルダーも、MP4 の保存先としては引き続き選べません。
 
-workerは開いているファイルハンドルからIDと長さを照合し、同じハンドルから作るスナップショットのSHA-256を照合してから画像を復号する。同じID・長さ・変更時刻で内容が変わった場合は `source_changed` として解析前に保留し、旧素材revisionは保持する。対応外形式はメタデータに残す。登録済み素材を既存の候補・プレビュー・選別版へ渡し、手動採用済みの内容変更は要確認へ反映する。書き出し時は同じ保存元IDと素材revisionに対応するルートID・ファイルID・長さ・SHA-256を再照合し、登録済み保存元の内部への出力を拒否する。
+## 写真一覧の読み取り
 
-合成試験では、試験権限のない保存元、SHA-256が記録されていないメタデータ試験用素材、選択外のフォルダーは従来のメタデータ境界を維持する。
+「写真一覧を読み取る」（`scan_start`）は、ファイルの名前・サイズ・更新時刻・ファイル ID だけを記録し、中身は開きません。フォルダーやドライブを開けない場合は、既存の記録を残したままフォルダーを「使えない」状態にします。詳しくは [カタログとメディアワーカー](catalog-runtime.md#走査) を参照してください。
 
-## 合成試験での有効化
+## 解析の承認
 
-試験用の外部フォルダーは通常デモとは別の空のローカル試験領域に生成する。`local-source-test` featureを明示した隔離試験バイナリにだけ、生成時の親・ルートIDと512件以下のファイルID・長さを組み込む。起動時の引数やIPCでは認可情報を渡せない。この登録は通常のネスト走査に通し、認可済みのファイルを認可済みルート内からのみ返す。走査時のチェックポイント16,384件、メタデータジョブの既存期限、最大100件の応答ページがある。64件は別の固定デモの上限。ワーカー内部のv4メッセージを用いるため、ホストとワーカーを同じソースから作る。
+1. 「写真を読み込む」を押すと、WPF は `local_source_analysis_prepare` を呼びます。ホストは完了済みの走査の版と、解析する件数（JPEG・PNG・HEIC・MP4・MOV）を固定して確認 ID を返します。
+2. 確認画面に件数と、サムネイルと自動選別用の情報を作ること、元の写真を変更しないことを表示します。既定のボタンは「取り消す」です。
+3. 承認されたら `local_source_analysis_confirm` に確認 ID を渡し、解析のジョブが始まります。ジョブの履歴では `kind:"scan"`・`action:"image_analysis"` と表示されます。
+4. 確認 ID は 1 回だけ使え、新しい走査、フォルダーの再指定、ホストの再起動で無効になります。解析のジョブは `job_retry` で再試行できず（`source_analysis_confirmation_required`）、もう一度確認画面から始めます。
 
-```powershell
-# 固定NTFS上に、既存データを含まない試験用の親ディレクトリを用意する
-$testRoot = '<ローカル試験領域の絶対パス>'
-$fixture = Join-Path $testRoot 'external-fixture'
-$grant = Join-Path $testRoot 'scope-proof.json'
-$env:CARGO_TARGET_DIR = Join-Path (Get-Location) 'crates/desktop-host/target'
-$env:LOOMENT_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
-cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/catalog/Cargo.toml --bin looment-media-worker
-cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features synthetic-test
-$hostExe = Join-Path $env:CARGO_TARGET_DIR 'release/looment-desktop-host.exe'
-py -B crates/desktop-host/tests/windows_local_source.py locked --host $hostExe
-py -B crates/desktop-host/tests/windows_local_analysis.py locked --host $hostExe
+## ファイルの同一性の確認
 
-py -B crates/desktop-host/tests/windows_local_source.py seed --container $fixture --grant $grant
-$env:LOOMENT_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
-$env:LOOMENT_LOCAL_SOURCE_TEST_SCOPE_JSON = Get-Content -Raw -Encoding utf8 -LiteralPath $grant
-cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features local-source-test
-py -B crates/desktop-host/tests/windows_local_source.py run --host $hostExe --namespace $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE --container $fixture
-```
+- 解析では、開いたファイルのハンドルからファイル ID と長さを照合し、同じハンドルから作ったコピーの SHA-256 を記録してからデコードします。同じファイル ID・長さ・更新時刻のまま内容が変わっていた場合は `source_changed` として解析せず、以前の版を残します。
+- 選別済みの写真の内容が変わると、その写真は「確認が必要」に表示され、手動で選んだ写真の場合は書き出しを止めます。
+- 書き出しでは、同じフォルダー ID と版に対応するファイル ID・長さ・SHA-256 をもう一度照合します。
 
-最初のビルドは組込み許可を設定していないシェルで実施する。GNUのローカル環境は[ホスト手順](desktop-host.md)を参照する。試験はUnicodeと複数階層の合成72件を対象とし、確認の再利用・別ルートを拒否する。合成ルート名を移動して利用不能を再現し、別IDの拒否、同じIDの再接続、再走査、原本のSHA-256と更新時刻、画像本文に由来するDB行がないことを確認する。実写真、実機HDD／Drive、公開版への組込みは試験範囲外。WPFの選択・確認とモーダル表示中の診断上の制約は[デスクトップの受入](desktop-acceptance.md#合成保存元の選択と再接続)を参照する。
+## テスト用ビルドでの扱い
 
-実解析の試験では、新しい試験ディレクトリとGUIDで `windows_local_analysis.py seed` に同じ `--container`・`--grant` を渡し、SHA256付きのJPEG・PNGおよび未対応HEICを生成する。試験用ホストを上記と同じfeatureで再ビルドし、次を実行する。
+`synthetic_only` のホスト（`--features synthetic-test`）では、個人のフォルダーは登録できず、`local_sources_get` は `privacy_gate_pending` を返します。その状態での登録や解析の要求は、パスの属性取得や列挙を始める前に固定のエラーで止まります。
 
-```powershell
-py -B crates/desktop-host/tests/windows_local_analysis.py run --host $hostExe --namespace $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE --container $fixture --encoder '<検証済みP0-Bの絶対パス>'
-```
-
-試験はメタデータから明示解析へ遷移し、PNGサムネイル、重複のバイト比較、固定と再選別、1080p・90フレームのH.264 MP4のフルデコードを検証する。固定したPNGを改名しても同じ素材ID・revisionを保つ。同一ID・長さ・変更時刻でバイトを変えると、旧計画は再走査前も再解析後も `source_unavailable` で停止する。再選別は固定素材に書き出しを阻止する要確認項目を返す。復元と再解析後は同じ素材ID・revisionが再び候補になり、旧選別版とジョブ履歴を再起動後も読み出せる。
-
-## WPFの画像解析確認
-
-登録済みの合成保存元のメタデータ走査後に「画像解析を確認」を押す。確認画面はホストが返したJPEG・PNGの対象件数と、比較情報・サムネイルの作成を説明する。既定の選択は「取り消す」。開始したジョブを中止した場合は保存元に戻り、新たな確認から再開する。完了画面から候補レビューを開き、再選別と書き出しへ進める。通常ビルドではボタンは無効。
-
-実WPFの受入では、v4ホストとworkerを `Looment.Desktop.Tests.exe` に隣接配置する。隔離試験ビルドには新しいGUIDと、`windows_local_analysis.py seed` で `external-fixture` に生成した認可情報を使う。`--local-source-analysis <external-fixtureの絶対パス> <検証済みP0-Bの絶対パス>` が事前登録後の実UIを操作し、取消時に解析ジョブ・素材revision・サムネイルが作られないこと、中止後の再承認、レビューとMP4作成を確認する。外部フォルダーの認可がない場合は、`synthetic-test` でビルドした別GUIDのホストを使い、`--local-source-analysis-locked` で確認できる。受入では試験ハーネスが合成出力先を指定する。
+`--features local-source-test` のホストには、テスト用に生成したフォルダーの親・ルートの ID と、512 件以下のファイル ID・長さ（解析の試験では SHA-256 も）をビルド時に組み込みます（`LOOMENT_LOCAL_SOURCE_TEST_SCOPE_JSON`）。起動時の引数や通信で許可を渡すことはできません。生成と試験の手順は [テストと検証](testing.md#写真フォルダーの登録と解析) を参照してください。

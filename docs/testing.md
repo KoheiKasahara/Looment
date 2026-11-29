@@ -1,0 +1,202 @@
+# テストと検証
+
+Looment のテストは、すべて生成した合成素材で行います。私的な写真をテストに使ったり、リポジトリ・Issue・CI に載せたりしないでください。テストは `%LOCALAPPDATA%` に GUID 付きの専用フォルダーを作り、通常版のデータ（[データの保存場所](architecture.md#データの保存場所)）には触れません。
+
+## 準備
+
+- Windows 11 x64 の、操作できるデスクトップセッション（WPF のテストは実際のウィンドウを開きます）
+- PowerShell 7.2 以降、Git、Python 3.14（標準ライブラリだけを使います）
+- .NET 10 SDK と .NET 10 Desktop Runtime x64（10.0.15 以降）
+- Rust 1.100.0（`x86_64-pc-windows-gnu`）と MinGW-w64 の `gcc.exe`・`ar.exe`・`dlltool.exe`（w64devkit など）
+- 書き出しのテストには、登録済みの FFmpeg 一式（[エンコーダー](encoder.md)）。以下の例では BGM 構成を `out/encoder` に置いています。
+
+Cargo の依存は、接続できるときに `cargo fetch --locked --manifest-path crates/<クレート>/Cargo.toml` で取得しておけば、以降は `--offline` で動きます。NuGet は外部パッケージを使わず、[`tools/dev/NuGet.offline.config`](../tools/dev/NuGet.offline.config) で復元します。
+
+`tools/dev/Build.ps1` は GNU のリンクに必要な環境変数を自分で設定します。`check.py` や `cargo` を直接実行する場合は、同じ PowerShell で先に次を設定します。`gcc.exe` を `PATH` に置くだけでは、Rust 同梱のランタイムを使えず `cannot find -lgcc_eh` でリンクに失敗します。
+
+```powershell
+$kit = 'C:\path\to\w64devkit\bin'   # gcc.exe・ar.exe・dlltool.exe のあるフォルダー
+$env:PATH = "$kit;$env:PATH"
+$env:CC_x86_64_pc_windows_gnu = Join-Path $kit 'gcc.exe'
+$env:AR_x86_64_pc_windows_gnu = Join-Path $kit 'ar.exe'
+$env:CARGO_ENCODED_RUSTFLAGS = @('-C', 'link-self-contained=yes', '-C', "dlltool=$(Join-Path $kit 'dlltool.exe')") -join [char]0x1f
+```
+
+## 通常のチェック（`check.py`）
+
+変更を出す前に、リポジトリのルートで次を実行します。
+
+```powershell
+# Rust 全クレート、プロトコル、WPF の実画面、実ホストとワーカー
+py -3.14 tools/release/check.py --toolchain 1.100.0-x86_64-pc-windows-gnu
+
+# 同梱する FFmpeg で、BGM 付き MP4・動画素材・ズームと、通常版ホストの初回の書き出しも確かめる
+py -3.14 tools/release/check.py --toolchain 1.100.0-x86_64-pc-windows-gnu --encoder-directory out/encoder --step-timeout 600
+```
+
+実行する内容は次のとおりです。失敗しても残りのステップを続け、最後に失敗したステップをまとめて表示して終了コード 1 を返します。
+
+1. `tools/release` のスクリプトの単体テストと、[プロトコル](../desktop/protocol/README.md) の全例の検査
+2. WPF のテストハーネスを lock どおりに復元・ビルドし、標準の画面、初回ガイド（`--welcome-guide`）、かんたんモード（`--simple-mode`）、バージョン情報（`--about`）を実行
+3. `crates/*` の各クレートで `cargo fmt --check`、`cargo test`、`cargo build`
+4. 新しい GUID を埋め込んだ合成試験用のホスト（`synthetic-test`）とワーカーを一時フォルダーに入れ、`crates/desktop-host/tests/windows_host.py` で索引・選別・編集・再起動を確かめる
+5. `--encoder-directory` を付けた場合は、さらに次の 2 つを実行する
+   - レンダラーの `streaming_acceptance`（動画素材の中央の切り出しと音声の除外、写真のズームとパン、つないだ曲の開始位置とくり返し）
+   - 新しい GUID の個人用テストホストの隣に `encoder\` を置き、`windows_personal_local.py` で手動設定なしの BGM 入り MP4 の書き出しと、複数フォルダーの登録・除外・再登録を確かめる
+
+| オプション | 内容 |
+| --- | --- |
+| `--manifest <Cargo.toml>` | Rust のチェックを指定したクレートに絞る（複数可）。指定すると WPF は `--dotnet-project` を付けたときだけ実行する。ホストの結合テストは `crates/desktop-host` を含むときだけ実行する |
+| `--dotnet-project <csproj>` | WPF のチェックを実行する |
+| `--toolchain` | 使う Rust ツールチェーン |
+| `--jobs` | 並列ジョブ数（1〜8、既定 2） |
+| `--step-timeout` | 1 ステップの制限時間（30〜900 秒、既定 180 秒）。初回のビルドが長いときは 600 などにする |
+
+コンパイル済みの依存は `out/pr-check/cargo`（`CARGO_TARGET_DIR` で変更可）に置き、次回以降も使い回します。
+
+## Rust のクレート
+
+各クレートは単独でテストできます。
+
+```powershell
+cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --manifest-path crates/<クレート>/Cargo.toml
+```
+
+| テスト | 実行のしかた | 内容 |
+| --- | --- | --- |
+| `crates/catalog` の Windows 実行時テスト | 通常（`-- --test-threads=1` を推奨） | ファイル ID、改名、同じ更新時刻のままの書き換え、ジャンクション、ハードリンク、長い日本語のパス、ワーカーの時間切れ、バックアップからの復元 |
+| `crates/images` の `measure_synthetic_workloads` | `--release ... -- --ignored --nocapture` | 合成画像の解析時間とメモリの計測 |
+| `crates/renderer` の実書き出しテスト | `LOOMENT_ENCODER_DIRECTORY` を設定して `-- --ignored --test-threads=1` | 下の「MP4 の書き出し」を参照 |
+| `crates/selection` の評価プログラム | `run --release --example evaluate` | 合成画像での連写の判定方法の比較（[写真の自動選別](selection.md#評価用のプログラム)） |
+
+## MP4 の書き出し
+
+`crates/renderer` の `#[ignore]` のテストは、実際に FFmpeg で MP4 を作り、ffprobe と全編デコードで検査します。`LOOMENT_ENCODER_DIRECTORY` に登録済みの一式を指定します。BGM・ズーム・動画素材のテストには BGM 構成が必要です。
+
+```powershell
+$env:LOOMENT_ENCODER_DIRECTORY = (Resolve-Path out/encoder).Path
+# すべての実書き出しテスト
+cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --release --manifest-path crates/renderer/Cargo.toml -- --ignored --test-threads=1
+# 名前で絞る例
+cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --release --manifest-path crates/renderer/Cargo.toml release_acceptance -- --ignored --test-threads=1 --nocapture
+```
+
+| テスト | 内容 |
+| --- | --- |
+| `streaming_acceptance` の 3 件 | 音声付きの合成動画から中央 1 秒を切り出し、色の順序と元の音声の除外を確かめる。縞模様の写真のズームとパンによる変化を確かめる。周波数の違う 3 曲をつなぎ、開始位置 4 秒からのくり返しと曲の切り替わりを、書き出した音声の周波数で確かめる |
+| `release_acceptance_120_slots_survives_unexpected_encoder_exit` | 120 枠の書き出し中に FFmpeg を強制終了し、完成ファイルが公開されないこと、再試行で元のファイルを読まずに派生画像から作り直せること、Windows の WPF `MediaPlayer` で再生できることを確かめる。空き容量 3 GiB 以上が必要 |
+| `release_acceptance_simulated_destination_full_does_not_publish` | 出力の転送中に容量不足（`ERROR_DISK_FULL`）を注入し、何も公開されないことと、注入を外した再試行で書き出せることを確かめる |
+| そのほか | 縦横の出力と素材の証拠の照合、120 枚を超える写真、取り消し後の作業ファイルの再利用、BGM の書き出しと PCM の再利用、読めない曲の拒否、表示秒数・キャプション・タイトルスライド・切替、ダンプ保存先の検査、同じ内容で別のファイル ID の差し替えの拒否 |
+
+## WPF の受入テスト
+
+`desktop/windows/tests` の `Looment.Desktop.Tests.exe` は、製品と同じ画面を実際に開いて操作します。
+
+```powershell
+dotnet restore desktop/windows/tests/Looment.Desktop.Tests.csproj --locked-mode --configfile tools/dev/NuGet.offline.config
+dotnet build desktop/windows/tests/Looment.Desktop.Tests.csproj -c Release --no-restore
+$test = 'desktop/windows/tests/bin/Release/net10.0-windows'
+& "$test/Looment.Desktop.Tests.exe"
+```
+
+実ホストを使うモードでは、そのモードに合ったビルドのホストとワーカーを `$test` に置きます（作り方は次の節）。`<encoder>` は登録済みの FFmpeg 一式のフォルダーです。
+
+| 引数 | 必要なホスト | 内容 |
+| --- | --- | --- |
+| （なし） | なし | 通信の例、ダイアログの方針、フレームの計算、画面の標準操作 |
+| `--welcome-guide` ／ `--simple-mode` ／ `--about` | なし | 初回ガイド、かんたんモード、バージョン情報（ブラウザーや既定のアプリは実際には起動しない） |
+| `--about-keyboard` | なし | バージョン情報を実際のキー入力で操作する |
+| `--host-recovery` ／ `--desktop-mode-boundary` | なし（模擬ホスト） | ホストの自動復旧が 1 回だけで、元の操作を再送しないこと。通常版とテスト用ホストの取り違えを拒否すること |
+| `--host-launch-policy` | 合成試験用 | エラーモードが足りないときのホスト起動の拒否と、正常時の接続 |
+| `--host` ／ `--host-export <encoder>` | 合成試験用 | 永続化と連写の入れ替え。書き出しの中止と再試行 |
+| `--capture` ／ `--burst-split` ／ `--keyboard` | 合成試験用 | 実ウィンドウでの編集、連写からの分離と Undo、実際のキー入力 |
+| `--native-export <encoder>` | 合成試験用 | 最小サイズ（900×620 DIP）のウィンドウでの書き出し、キャンセル、再試行、同名ファイルの保護 |
+| `--dialogs <encoder>` | 合成試験用 | Windows 標準のフォルダー選択・保存ダイアログ、保存前の案内、完成した MP4 の場所 |
+| `--candidate-host` | 合成試験用（`LOOMENT_SYNTHETIC_TEST_WIDE=1`） | 40 枠を超える採用・不採用の候補ページ |
+| `--candidate-scale` | なし | アプリ内の仮想データ 5 万件で一覧のページ移動と仮想化 |
+| `--candidate-host-scale` | `catalog-scale-test` | 実 SQLite の 5 万件で候補レビュー（下の「5 万件の索引」） |
+| `--local-source-locked` ／ `--local-source-analysis-locked` | 合成試験用 | 許可のないホストでフォルダーの登録と解析が無効になること |
+| `--local-source-dialogs <fixture>` | `local-source-test` | フォルダーの登録・取消・再指定・走査 |
+| `--source-dialog-mode-probe <fixture>` | `local-source-test` | ダイアログ表示中・表示後のエラーモードの観測 |
+| `--local-source-analysis <fixture> <encoder>` | `local-source-test` | 解析の承認・取消・再承認、レビュー、MP4 の作成 |
+| `--local-personal-analysis <fixture> <encoder>` | 個人用テスト | 通常版と同じ動作での解析と書き出し |
+| `--job-history` | — | `windows_job_history.py` から使う |
+
+`--keyboard`、`--about-keyboard`、`--dialogs` は、次に行う操作をウィンドウのタイトルに表示します。
+
+## 実ホストの結合テスト
+
+`crates/desktop-host/tests/*.py` は、実際のホストとワーカーを起動して通信します。どのテストも、ビルドのたびに新しい GUID を使います。
+
+```powershell
+$env:CARGO_TARGET_DIR = Join-Path (Get-Location) 'crates/desktop-host/target'
+$env:LOOMENT_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
+cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/catalog/Cargo.toml --bin looment-media-worker
+cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features synthetic-test
+$hostExe = Join-Path $env:CARGO_TARGET_DIR 'release/looment-desktop-host.exe'
+py -B crates/desktop-host/tests/windows_host.py --host $hostExe --namespace $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE --encoder (Resolve-Path out/encoder).Path
+```
+
+| スクリプト | ホストのビルド | 内容 |
+| --- | --- | --- |
+| `windows_host.py` | `synthetic-test` | 索引、選別、サムネイル、連写の入れ替え、再起動と Undo/Redo、強制終了後の再試行。`--encoder` を付けると書き出し・衝突・取り消し・回復と、BGM（無音構成では `encoder_soundtrack_required` で拒否されること） |
+| `windows_burst_split.py` | `synthetic-test`（WIDE なし） | 連写の分離、イベントの上限、版の競合、再起動と再選別、元のファイルの SHA-256 と更新時刻 |
+| `windows_candidates.py` | `synthetic-test` + `LOOMENT_SYNTHETIC_TEST_WIDE=1` | 48 枠の採用・不採用ページを保存済みの枠と照合 |
+| `windows_job_history.py` | 旧版と新版の `synthetic-test` | 旧版で保存したジョブを新版で見つけ、中断した書き出しを WPF から再試行（`--old-host`・`--host`・`--desktop-test`・`--encoder`・`--namespace`） |
+| `windows_personal_local.py` | 既定 + `LOOMENT_PERSONAL_TEST_NAMESPACE` | 通常版と同じ動作で、隣の `encoder\` を使った BGM 入り MP4 と、複数フォルダーの登録順（`--scratch` に新しいフォルダー） |
+| `windows_local_source.py` ／ `windows_local_analysis.py` | `local-source-test` | 下の「写真フォルダーの登録と解析」 |
+| `windows_index_scale.py` | `catalog-scale-test` | 下の「5 万件の索引」 |
+
+### 写真フォルダーの登録と解析
+
+許可をビルドに組み込むテストです。最初の `locked` は、許可を設定していないシェルでビルドしたホストで実行します。
+
+```powershell
+$testRoot = 'C:\path\to\new-empty-folder'   # 固定 NTFS 上の、既存データのない親フォルダー
+$fixture = Join-Path $testRoot 'external-fixture'
+$grant = Join-Path $testRoot 'scope-proof.json'
+
+# 許可のないホストで、登録と解析が止まることを確かめる
+py -B crates/desktop-host/tests/windows_local_source.py locked --host $hostExe
+py -B crates/desktop-host/tests/windows_local_analysis.py locked --host $hostExe
+
+# 合成フォルダーと許可を生成し、許可を組み込んだホストをビルドして試す
+py -B crates/desktop-host/tests/windows_local_source.py seed --container $fixture --grant $grant
+$env:LOOMENT_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
+$env:LOOMENT_LOCAL_SOURCE_TEST_SCOPE_JSON = Get-Content -Raw -Encoding utf8 -LiteralPath $grant
+cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features local-source-test
+py -B crates/desktop-host/tests/windows_local_source.py run --host $hostExe --namespace $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE --container $fixture
+```
+
+`windows_local_source.py` は、Unicode と複数階層の合成 72 件で、確認 ID の再利用と別のフォルダーの拒否、フォルダーの移動と再指定、再走査を確かめ、画像の中身に由来する記録ができていないことを確認します。
+
+解析の試験は、新しいテストフォルダーと GUID で `windows_local_analysis.py seed` を実行し（SHA-256 付きの JPEG・PNG と未対応の HEIC を生成します）、同じ手順でホストをビルドし直してから実行します。
+
+```powershell
+py -B crates/desktop-host/tests/windows_local_analysis.py run --host $hostExe --namespace $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE --container $fixture --encoder (Resolve-Path out/encoder).Path
+```
+
+メタデータの走査から承認した解析、サムネイル、完全一致のバイト比較、固定と再選別、1080p の MP4 の全編デコードまでを確かめます。同じファイル ID・長さ・更新時刻のまま内容を変えると、古い計画が書き出しを止めることも確かめます。WPF から同じ流れを試すには、生成した `external-fixture` で `--local-source-dialogs` や `--local-source-analysis` を使います。
+
+### 5 万件の索引
+
+固定 NTFS 上の隔離した領域に 5 万件の小さなファイルを作り、実際のワーカーで索引を作った後、解析済みの行と選別結果を SQL で加えます。試験用のホストは読み取り専用で、走査・解析・書き出し・登録はできません。
+
+```powershell
+$env:LOOMENT_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
+$env:CARGO_TARGET_DIR = Join-Path (Get-Location) 'crates/desktop-host/target'
+cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/catalog/Cargo.toml --bin looment-media-worker
+cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features catalog-scale-test
+$env:LOOMENT_SCALE_WORKER = Join-Path $env:CARGO_TARGET_DIR 'release/looment-media-worker.exe'
+$hostExe = Join-Path $env:CARGO_TARGET_DIR 'release/looment-desktop-host.exe'
+cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features catalog-scale-test seed_real_index -- --ignored --nocapture
+py -B crates/desktop-host/tests/windows_index_scale.py --host $hostExe --other-source '<seed が表示した other_source>' --other-project 2
+```
+
+WPF で確かめる場合は、上の 2 つの exe を `$test` に置き、`Looment.Desktop.Tests.exe --candidate-host-scale` を実行します。全候補と不採用を 40 件ずつ末尾までたどり、ページ移動の時間とメモリを表示します。
+
+## 配布物の確認
+
+配布 ZIP の作成と、リリースごとの確認項目は [公開リリース手順](release.md)、SBOM と第三者表示の監査は [配布前監査](release-audit.md) を参照してください。
+
+`tools/diagnostics/windows-launch-mode/` は、開発中に Windows のエラーモードの変化を観測したときのツールです。通常のチェックには含めていません（[開発の経緯](history.md#6-製品化の段階で行った受入試験2026-11-23)）。
