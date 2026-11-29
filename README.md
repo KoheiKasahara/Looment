@@ -18,7 +18,7 @@
 - **.NET 10 デスクトップ ランタイム（x64）10.0.15 以降**：[.NET 10.0 のダウンロード](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0) の「.NET デスクトップ ランタイム」Windows x64 インストーラー、または `winget install Microsoft.DotNet.DesktopRuntime.10` で入れます。未導入のまま起動すると英語の案内（`You must install .NET Desktop Runtime to run this application.`）が表示され、「Download it now」から入手できます。
 - **HEIC・動画素材（任意）**：Microsoft Store の「HEIF 画像拡張機能」と「HEVC ビデオ拡張機能」（有料の場合あり）。
 - **MP4 書き出し**：BGM 対応の検証済み FFmpeg 9.1 を同梱しています。追加の設定は不要です。
-- **保存場所**：アプリは PC 本体のドライブに展開します。OneDrive で同期しているフォルダー、USB メモリ、ネットワークドライブからは起動できません。
+- **保存場所**：アプリは PC 本体のドライブに展開します。OneDrive で同期しているフォルダー、USB メモリ、ネットワークドライブに置くと「アプリの保存場所を確認できません」と表示され、使えません。
 
 ## プライバシー
 
