@@ -365,12 +365,45 @@ public partial class MainWindow
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private async Task PreparePeopleAsync(ProjectInfo project)
+    {
+        if (!project.Settings.PreferPeople)
+        {
+            return;
+        }
+        long? after = null;
+        int processed = 0;
+        do
+        {
+            PeoplePreparation page = await CallAsync<PeoplePreparation>("people_prepare", new
+            {
+                project_id = project.Project, expected_revision = project.Revision, after
+            });
+            if (page.Processed is < 0 or > 32 || page.NextAfter is long cursor && cursor <= (after ?? 0))
+            {
+                throw new HostFault("protocol_error");
+            }
+            if (!page.Available)
+            {
+                _peopleDetectionUnavailable = true;
+                return;
+            }
+            processed += page.Processed;
+            after = page.NextAfter;
+            if (after is not null)
+            {
+                ShowStatus($"人物優先のために顔を検出しています（{processed:N0} 枚処理済み）");
+            }
+        } while (after is not null);
+    }
+
     private async Task RegenerateAsync()
     {
         if (_view?.Project is not { } project)
         {
             return;
         }
+        await PreparePeopleAsync(project);
         SetProject(await CallAsync<ProjectView>("reselect", new
         {
             project_id = project.Project, expected_revision = project.Revision
@@ -436,6 +469,7 @@ public partial class MainWindow
             return;
         }
         bool timelineFocus = TimelineList.IsKeyboardFocusWithin;
+        await PreparePeopleAsync(project);
         // The host saves the edit and the new selection in one transaction.
         SetProject(await CallAsync<ProjectView>("apply_edits", new
         {
@@ -459,6 +493,7 @@ public partial class MainWindow
         bool timelineFocus = TimelineList.IsKeyboardFocusWithin;
         await RunAsync(async () =>
         {
+            await PreparePeopleAsync(project);
             SetProject(await CallAsync<ProjectView>(action, new
             {
                 project_id = project.Project, expected_revision = project.Revision, reselect = true

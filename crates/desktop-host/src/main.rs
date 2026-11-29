@@ -5,6 +5,7 @@ mod catalog_scale;
 mod core;
 mod demo;
 mod jobs;
+mod people;
 mod protocol;
 
 use looment_windows_privacy::{Image, check_local_dumps};

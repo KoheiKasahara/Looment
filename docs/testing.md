@@ -201,7 +201,7 @@ py -B crates/desktop-host/tests/windows_host.py --host $hostExe --namespace $env
 | --- | --- | --- |
 | `windows_host.py` | `synthetic-test` | 索引、選別、サムネイル、連写の入れ替え、再起動と Undo/Redo、強制終了後の再試行。`--encoder` を付けると書き出し・衝突・取り消し・回復と、BGM（無音構成では `encoder_soundtrack_required` で拒否されること） |
 | `windows_burst_split.py` | `synthetic-test`（WIDE なし） | 連写の分離、イベントの上限、版の競合、再起動と再選別、元のファイルの SHA-256 と更新時刻 |
-| `windows_candidates.py` | `synthetic-test` + `LOOMENT_SYNTHETIC_TEST_WIDE=1` | 48 枠の採用・不採用ページを保存済みの枠と照合 |
+| `windows_candidates.py` | `synthetic-test` + `LOOMENT_SYNTHETIC_TEST_WIDE=1` | 48 枠の採用・不採用ページを保存済みの枠と照合。人物優先をオンにして縮小画像の顔検出を2ページ実行し、次の選び直しで検出済みの写真を再処理しないことを確認する。Windows の顔検出が利用できない環境では通常の選出への継続を確認する |
 | `windows_job_history.py` | 旧版と新版の `synthetic-test` | 旧版で保存したジョブを新版で見つけ、中断した書き出しを WPF から再試行（`--old-host`・`--host`・`--desktop-test`・`--encoder`・`--namespace`） |
 | `windows_personal_local.py` | 既定 + `LOOMENT_PERSONAL_TEST_NAMESPACE` | 隣の `encoder\` を使った BGM 入り MP4、複数フォルダーの登録順、写真を再拡大した後に同じファイル ID・長さ・更新時刻のまま内容を変えた場合のキャッシュ拒否（`--scratch` に新しいフォルダー） |
 | `windows_local_source.py` ／ `windows_local_analysis.py` | `local-source-test` | 下の「写真フォルダーの登録と解析」 |

@@ -1,9 +1,12 @@
+mod undated;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::group::{TimedCandidate, group_entries, validate};
+use crate::spread::{Sample, active_timeline, share_used, spread, weight};
 use crate::{
-    Candidate, CivilTime, Day, EventKey, ExactContent, Features, GroupingStats, ItemKey, MediaId,
-    Metrics, SelectionError, Settings,
+    Candidate, CivilTime, Day, EventKey, ExactContent, GroupingStats, ItemKey, MediaId, Metrics,
+    SelectionError, Settings,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -208,13 +211,20 @@ pub fn plan(
         settings,
     );
 
-    let mut available: BTreeMap<Day, DayQueue> = BTreeMap::new();
+    let mut event_slots: BTreeMap<Day, BTreeMap<EventKey, Vec<Slot>>> = BTreeMap::new();
     for burst in &grouping.bursts {
         let mut occupied = false;
         for key in &burst.members {
             if let Some(slot) = forced.get_mut(key) {
                 slot.event = Some(burst.event);
                 slot.burst_anchor = Some(burst.anchor);
+                let day = slot.capture.expect("grouped pinned photo").day();
+                event_slots
+                    .entry(day)
+                    .or_default()
+                    .entry(burst.event)
+                    .or_default()
+                    .push(*slot);
                 occupied = true;
             }
         }
@@ -223,19 +233,19 @@ pub fn plan(
             slot.event = Some(burst.event);
             slot.burst_anchor = Some(burst.anchor);
             let day = slot.capture.expect("grouped daytime candidate").day();
-            available
+            event_slots
                 .entry(day)
                 .or_default()
                 .entry(burst.event)
                 .or_default()
-                .push_back(slot);
+                .push(slot);
         }
     }
-    for events in available.values_mut() {
-        for queue in events.values_mut() {
-            queue.make_contiguous().sort_unstable_by_key(chronology);
-        }
-    }
+    let by_key: BTreeMap<_, _> = candidates.iter().map(|c| (c.key, c)).collect();
+    let available = event_slots
+        .into_iter()
+        .map(|(day, events)| (day, day_queues(events, &by_key, settings)))
+        .collect();
     let slots: Vec<_> = forced.into_values().collect();
     let mut allocation = Allocation::new(slots, available, settings);
     allocation.pin_conflicts(&excluded, &mut review);
@@ -244,11 +254,11 @@ pub fn plan(
     if allocation.remaining() > 0 && !undated.is_empty() {
         // Do not reintroduce a dated copy that lost its slot to a period or quota.
         undated.retain(|item| !dated_content.contains(&item.candidate.content));
-        allocation.fill_undated(undated, candidates);
+        allocation.fill_undated(undated, &by_key);
     }
 
     let mut slots = allocation.slots;
-    apply_order(&mut slots, &edits.valid, &mut review);
+    apply_order(&mut slots, &edits.valid, &by_key, &mut review);
     review.sort_unstable();
     unresolved_dates.sort_unstable();
     unavailable.sort_unstable();
@@ -354,7 +364,73 @@ impl<'a> Prepared<'a> {
 }
 
 type Month = (u16, u8);
-type DayQueue = BTreeMap<EventKey, VecDeque<Slot>>;
+struct DayQueue {
+    events: BTreeMap<EventKey, EventQueue>,
+    turns: BTreeSet<(u64, usize, EventKey)>,
+}
+
+struct EventQueue {
+    slots: VecDeque<Slot>,
+    weight: u64,
+    priority: usize,
+}
+
+fn day_queues(
+    events: BTreeMap<EventKey, Vec<Slot>>,
+    candidates: &BTreeMap<ItemKey, &Candidate>,
+    settings: &Settings,
+) -> DayQueue {
+    let mut queues = BTreeMap::new();
+    let mut centers = Vec::new();
+    for (event, mut slots) in events {
+        slots.sort_unstable_by_key(chronology);
+        let mut samples: Vec<_> = slots
+            .iter()
+            .map(|slot| Sample {
+                photo: candidates[&slot.key],
+                position: u64::from(slot.capture.unwrap().millis()),
+                selected: slot.reason != SlotReason::RoundRobin,
+            })
+            .collect();
+        let middle = slots.len() / 2;
+        centers.push((
+            event,
+            Sample {
+                photo: samples[middle].photo,
+                position: samples[middle].position,
+                selected: samples.iter().any(|s| s.selected),
+            },
+        ));
+        let active = active_timeline(&mut samples);
+        let order = spread(&samples, settings.prefer_people);
+        queues.insert(
+            event,
+            EventQueue {
+                weight: weight(settings.style, slots.len(), active),
+                slots: order
+                    .take(settings.target as usize)
+                    .map(|i| slots[i])
+                    .collect(),
+                priority: usize::MAX,
+            },
+        );
+    }
+    centers.sort_unstable_by_key(|(event, s)| (s.position, *event));
+    let (keys, mut samples): (Vec<_>, Vec<_>) = centers.into_iter().unzip();
+    active_timeline(&mut samples);
+    for (priority, i) in spread(&samples, false).enumerate() {
+        queues.get_mut(&keys[i]).unwrap().priority = priority;
+    }
+    let turns = queues
+        .iter()
+        .filter(|(_, q)| !q.slots.is_empty())
+        .map(|(&event, q)| (0, q.priority, event))
+        .collect();
+    DayQueue {
+        events: queues,
+        turns,
+    }
+}
 
 struct Allocation<'a> {
     slots: Vec<Slot>,
@@ -440,48 +516,6 @@ impl<'a> Allocation<'a> {
         (self.settings.target as usize).saturating_sub(self.slots.len())
     }
 
-    fn fill_undated(&mut self, mut pool: Vec<Prepared<'_>>, candidates: &[Candidate]) {
-        pool.sort_unstable_by_key(|item| {
-            (
-                std::cmp::Reverse(item.candidate.features.quality.weighted()),
-                item.candidate.key,
-            )
-        });
-        let selected: BTreeSet<_> = self.slots.iter().map(|slot| slot.key).collect();
-        let mut representatives: Vec<&Features> = candidates
-            .iter()
-            .filter(|item| selected.contains(&item.key) && item.features.texture.usable())
-            .map(|item| &item.features)
-            .collect();
-        let mut contents: BTreeSet<_> = self.slots.iter().map(|slot| slot.content).collect();
-        for item in pool {
-            if self.remaining() == 0 {
-                break;
-            }
-            let slot = item.slot(SlotReason::Undated);
-            if slot
-                .event
-                .is_some_and(|event| self.event_used(event) >= self.settings.per_event)
-                || contents.contains(&slot.content)
-            {
-                continue;
-            }
-            let features = &item.candidate.features;
-            if features.texture.usable() && !item.separate_burst {
-                if representatives
-                    .iter()
-                    .any(|other| self.settings.similarity.matches(features, other))
-                {
-                    continue;
-                }
-                representatives.push(features);
-            }
-            contents.insert(slot.content);
-            self.charge(slot);
-            self.slots.push(slot);
-        }
-    }
-
     fn event_used(&self, event: EventKey) -> u32 {
         self.event_usage.get(&event).copied().unwrap_or(0)
     }
@@ -504,28 +538,31 @@ impl<'a> Allocation<'a> {
         if self.day_used(day) >= self.settings.per_day || self.month_full(day.month()) {
             return false;
         }
-        let Some((event, _)) = self.days[&day]
-            .iter()
-            .filter(|(key, queue)| {
-                !queue.is_empty() && self.event_used(**key) < self.settings.per_event
-            })
-            .min_by_key(|(key, queue)| (self.event_used(**key), chronology(&queue[0]), **key))
-        else {
-            return false;
-        };
-        let event = *event;
-        let mut slot = self
-            .days
-            .get_mut(&day)
-            .expect("existing day")
-            .get_mut(&event)
-            .expect("existing event")
-            .pop_front()
-            .expect("nonempty event");
-        slot.reason = reason;
-        self.charge(slot);
-        self.slots.push(slot);
-        true
+        let day = self.days.get_mut(&day).expect("existing day");
+        while let Some((previous_share, priority, event)) = day.turns.pop_first() {
+            let used = self.event_usage.get(&event).copied().unwrap_or(0);
+            if used >= self.settings.per_event {
+                continue;
+            }
+            let queue = day.events.get_mut(&event).expect("queued event");
+            let share = share_used(used, queue.weight);
+            // Pins and a manual event spanning several dates share one cap.
+            // Their counts only increase, so update a stale turn at the front.
+            if share != previous_share {
+                day.turns.insert((share, priority, event));
+                continue;
+            }
+            let mut slot = queue.slots.pop_front().expect("nonempty event");
+            if !queue.slots.is_empty() {
+                day.turns
+                    .insert((share_used(used + 1, queue.weight), priority, event));
+            }
+            slot.reason = reason;
+            self.charge(slot);
+            self.slots.push(slot);
+            return true;
+        }
+        false
     }
 
     fn sparse_time_bins(&mut self) {
@@ -586,20 +623,30 @@ impl<'a> Allocation<'a> {
     }
 
     fn round_robin(&mut self) {
-        let mut days_by_month: BTreeMap<Month, BTreeSet<(u32, Day)>> = BTreeMap::new();
-        for &day in self.days.keys() {
+        let mut days_by_month: BTreeMap<Month, BTreeSet<(u64, Day)>> = BTreeMap::new();
+        let mut day_weights = BTreeMap::new();
+        let mut month_weights = BTreeMap::new();
+        for (&day, events) in &self.days {
+            let weight = events.events.values().map(|e| e.weight).sum();
+            day_weights.insert(day, weight);
+            *month_weights.entry(day.month()).or_insert(0) += weight;
             let used = self.day_used(day);
             if used < self.settings.per_day {
                 days_by_month
                     .entry(day.month())
                     .or_default()
-                    .insert((used, day));
+                    .insert((share_used(used, weight), day));
             }
         }
         let mut months: BTreeSet<_> = days_by_month
             .keys()
             .filter(|&&month| !self.month_full(month))
-            .map(|&month| (self.month_used(month), month))
+            .map(|&month| {
+                (
+                    share_used(self.month_used(month), month_weights[&month]),
+                    month,
+                )
+            })
             .collect();
         while self.remaining() > 0
             && let Some((_, month)) = months.pop_first()
@@ -609,13 +656,16 @@ impl<'a> Allocation<'a> {
                 if self.take_day(day, SlotReason::RoundRobin) {
                     let used = self.day_used(day);
                     if used < self.settings.per_day {
-                        days.insert((used, day));
+                        days.insert((share_used(used, day_weights[&day]), day));
                     }
                     break;
                 }
             }
             if !days.is_empty() && !self.month_full(month) {
-                months.insert((self.month_used(month), month));
+                months.insert((
+                    share_used(self.month_used(month), month_weights[&month]),
+                    month,
+                ));
             }
         }
     }
@@ -643,9 +693,17 @@ fn chronology(slot: &Slot) -> (bool, Option<CivilTime>, [u8; 32], ItemKey) {
 fn apply_order(
     slots: &mut [Slot],
     edits: &BTreeMap<ItemKey, &MediaAdjustment>,
+    candidates: &BTreeMap<ItemKey, &Candidate>,
     review: &mut Vec<Review>,
 ) {
-    slots.sort_unstable_by_key(chronology);
+    slots.sort_unstable_by_key(|slot| {
+        let (undated, capture, hash, key) = chronology(slot);
+        let origin = undated.then(|| {
+            let item = candidates[&key];
+            (item.folder, item.sequence.is_none(), item.sequence)
+        });
+        (undated, capture, origin, hash, key)
+    });
     let mut requests: BTreeMap<usize, Vec<ItemKey>> = BTreeMap::new();
     for slot in slots.iter() {
         if let Some(position) = edits.get(&slot.key).and_then(|edit| edit.order) {

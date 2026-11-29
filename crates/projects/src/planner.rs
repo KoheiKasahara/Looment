@@ -69,6 +69,12 @@ pub struct CatalogItem {
     pub available: bool,
     pub capture: Option<LocalCapture>,
     pub features: Option<FeatureRecord>,
+    #[serde(default)]
+    pub folder: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<(u32, u64)>,
+    #[serde(default)]
+    pub people_score: u16,
 }
 
 enum Readiness {
@@ -103,6 +109,9 @@ impl CatalogItem {
                 .map_or(engine::Capture::Unresolved, engine::Capture::Trusted),
             features: self.features.as_ref()?.to_engine(),
             available: true,
+            folder: self.folder,
+            sequence: self.sequence,
+            people_score: self.people_score,
         })
     }
 }

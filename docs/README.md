@@ -10,7 +10,7 @@
 - [通信プロトコル v1](../desktop/protocol/README.md) — WPF とホストの JSON Lines の約束
 - [カタログとメディアワーカー](catalog-runtime.md) — SQLite のカタログ、走査、解析、ワーカー、サムネイル
 - [写真フォルダーの登録と解析の承認](local-source-enrollment.md) — 確認画面を経た登録と解析の流れ
-- [写真の自動選別](selection.md) — 完全一致・連写・イベント・日付の配分の規則
+- [写真の自動選別](selection.md) — 3 種類の選び方、場面の中の時間分散、連写・ファイル名の連番・人物優先の扱い
 - [プロジェクトと編集履歴](projects.md) — 設定、手動編集、Undo/Redo、選別結果の保存
 - [MP4 レンダラー](renderer.md) — 画面の作り方、BGM、書き出しの検査と保存
 - [エンコーダー（FFmpeg）](encoder.md) — 同梱する FFmpeg の構成、再現ビルド、対応ソース

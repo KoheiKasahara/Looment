@@ -46,7 +46,7 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    /// Used only for choosing a representative inside one burst.
+    /// Base quality for comparing nearby alternatives.
     pub(crate) fn weighted(self) -> u32 {
         40 * u32::from(self.sharpness.min(1000))
             + 35 * u32::from(self.exposure.min(1000))
@@ -145,10 +145,7 @@ impl GrayTile {
 }
 
 pub fn hamming(left: [u8; 8], right: [u8; 8]) -> u8 {
-    left.into_iter()
-        .zip(right)
-        .map(|(a, b)| (a ^ b).count_ones() as u8)
-        .sum()
+    (u64::from_le_bytes(left) ^ u64::from_le_bytes(right)).count_ones() as u8
 }
 
 fn measure(gray: &GrayImage, dimensions: (u32, u32)) -> Metrics {

@@ -29,6 +29,14 @@ CREATE TABLE IF NOT EXISTS desktop_jobs (
         OR (kind='export' AND source_id IS NULL AND target IS NOT NULL))
 ) STRICT;
 
+-- Successful local detection, including zero. No face crops or identities are stored.
+CREATE TABLE IF NOT EXISTS desktop_people_scores (
+    revision_id INTEGER NOT NULL REFERENCES revisions(id),
+    version TEXT NOT NULL,
+    score INTEGER NOT NULL CHECK(score BETWEEN 0 AND 1000),
+    PRIMARY KEY(revision_id, version)
+) STRICT;
+
 -- Store new plans here. Historical retries still read desktop_jobs.plan.
 CREATE TABLE IF NOT EXISTS desktop_export_plans (
     job_id INTEGER PRIMARY KEY REFERENCES desktop_jobs(id) ON DELETE CASCADE,

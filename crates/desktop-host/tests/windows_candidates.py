@@ -43,9 +43,22 @@ def run(executable):
         host.wait(host.call("scan_start", source_id=source))
         counts = host.call("sources_page", after=None, limit=1)["items"][0]
         assert counts["observed"] == 61 and counts["unsupported"] == 2 and counts["skipped"] == 1
+        assert host.call("people_prepare", project_id=project, expected_revision=demo["revision"],
+                         after=None) == {"processed": 0, "next_after": None, "available": True}
         configured = host.call("project_settings", project_id=project,
                                expected_revision=demo["revision"],
-                               settings={**demo["settings"], "target": 48})
+                               settings={**demo["settings"], "target": 48, "prefer_people": True})
+        args = {"project_id": project, "expected_revision": configured["project"]["revision"]}
+        first = host.call("people_prepare", after=None, **args)
+        if first["available"]:
+            assert first["processed"] == 32 and first["next_after"] is not None, first
+            last = host.call("people_prepare", after=first["next_after"], **args)
+            assert 0 < last["processed"] <= 32 and last["next_after"] is None, last
+            assert host.call("people_prepare", after=None, **args) == {
+                "processed": 0, "next_after": None, "available": True,
+            }
+        else:
+            assert first["processed"] == 0 and first["next_after"] is None, first
         ready = host.call("reselect", project_id=project,
                           expected_revision=configured["project"]["revision"])
         revision = ready["plan"]["revision"]

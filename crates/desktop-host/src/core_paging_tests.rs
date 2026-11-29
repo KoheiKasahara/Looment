@@ -33,6 +33,9 @@ fn new_project_skips_deleted_ids_still_in_workspace_or_job_history() -> Result<(
 
 fn candidate(id: i64) -> CatalogItem {
     CatalogItem {
+        folder: 0,
+        sequence: None,
+        people_score: 0,
         key: AssetKey {
             media_id: id,
             revision_id: id,
@@ -235,6 +238,16 @@ fn scope_keysets_and_saved_v2_plan_survive_open_and_restore() -> Result<()> {
     drop(catalog);
 
     let mut core = open_fixture(&ns, plan.project)?;
+    // This historical fixture has no people-score table. Opting out must
+    // return before the host even looks for scores or cached thumbnails.
+    assert_eq!(
+        core.prepare_people(crate::people::PrepareArgs {
+            project_id: plan.project,
+            expected_revision: redone.revision,
+            after: None,
+        })?,
+        json!({"processed":0,"next_after":null,"available":true})
+    );
     for (version, excluded) in [(&plan, true), (&undone, false), (&redone, true)] {
         let page = core.candidate_page(CandidatePageArgs {
             project_id: plan.project,

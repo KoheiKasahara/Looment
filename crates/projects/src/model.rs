@@ -230,18 +230,29 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SelectionStyle {
+    #[default]
+    Balanced,
+    Variety,
+    PhotoCount,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSettings {
     pub name: String,
     pub first: Option<LocalDay>,
     pub last: Option<LocalDay>,
     pub target: u32,
-    /// Caps per month, day and event. `None` is automatic: no cap, while the
-    /// selection still spreads photos evenly over months, days and events.
+    /// Optional hard caps, applied in addition to the chosen allocation style.
     pub per_month: Option<u32>,
     pub per_day: Option<u32>,
     pub per_event: Option<u32>,
     pub group_bursts: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub selection_style: SelectionStyle,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub prefer_people: bool,
     pub output: OutputLayout,
     #[serde(
         default = "default_photo_duration_ms",
@@ -278,6 +289,8 @@ impl ProjectSettings {
             per_day: None,
             per_event: None,
             group_bursts: true,
+            selection_style: SelectionStyle::Balanced,
+            prefer_people: false,
             output: OutputLayout::Landscape1080p,
             photo_duration_ms: DEFAULT_PHOTO_DURATION_MS,
             transition: TransitionKind::None,
@@ -320,6 +333,12 @@ impl ProjectSettings {
         Ok(engine::Settings {
             period: engine::Period { first, last },
             target: self.target,
+            style: match self.selection_style {
+                SelectionStyle::Balanced => engine::SelectionStyle::Balanced,
+                SelectionStyle::Variety => engine::SelectionStyle::Variety,
+                SelectionStyle::PhotoCount => engine::SelectionStyle::PhotoCount,
+            },
+            prefer_people: self.prefer_people,
             per_month: self.per_month,
             per_day: self.per_day.unwrap_or(u32::MAX),
             per_event: self.per_event.unwrap_or(u32::MAX),

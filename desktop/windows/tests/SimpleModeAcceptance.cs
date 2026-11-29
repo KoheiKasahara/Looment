@@ -197,6 +197,7 @@ internal static partial class Program
                     "open period survives auto-selection");
                 Check(host.LastSettings?["settings"]?["target"]?.GetValue<uint>() == 30,
                     "simple mode sends chosen target photo count to host");
+                Check(host.PeoplePages == 0, "default selection skips face detection");
                 Check(Element<TextBlock>(window, "StepBadgeText").Text == "ステップ 3 / 3",
                     "step badge shows 3 / 3");
                 Check(Element<Button>(window, "SimplePreviewButton").IsEnabled,
@@ -287,10 +288,30 @@ internal static partial class Program
                     pinned.BadgeText.StartsWith("★", StringComparison.Ordinal),
                     "redo restores the adopted photo and its pin badge");
 
-                // 8. Switch back to Simple Mode via sidebar toggle.
+                // Save an advanced preference and then plan from simple mode.
+                detailedNav.SelectedIndex = 2;
+                await UntilAsync(() => Element<Button>(window, "SaveSettingsButton").IsEnabled);
+                Element<Expander>(window, "AdvancedSettingsExpander").IsExpanded = true;
+                var style = Element<ComboBox>(window, "SelectionStylePicker");
+                var people = Element<CheckBox>(window, "PreferPeople");
+                Check(style.SelectedValue as string == "Balanced" && people.IsChecked == false, "default selection controls");
+                style.SelectedValue = "PhotoCount";
+                people.IsChecked = true;
+                Click(window, "SaveSettingsButton");
+                await UntilAsync(() => host.LastSettings?["settings"]?["selection_style"]?.GetValue<string>() == "PhotoCount"
+                    && Element<Button>(window, "SaveSettingsButton").IsEnabled);
+                Check(host.PeoplePages == 0 && people.IsChecked == true, "saving the preference alone skips face detection");
+
                 Click(window, "SimpleModeButton");
                 await UntilAsync(() => window.IsSimpleMode && simpleNav.Visibility == Visibility.Visible);
                 Check(prefs.Load().SimpleMode, "simple mode choice is persisted again");
+                simpleNav.SelectedIndex = 1;
+                await UntilAsync(() => Element<Button>(window, "SimpleCreateMovieButton").IsEnabled);
+                Click(window, "SimpleCreateMovieButton");
+                await UntilAsync(() => Element<FrameworkElement>(window, "SimpleSavePane").Visibility == Visibility.Visible);
+                Check(host.PeoplePages == 2 && host.LastSettings?["settings"]?["prefer_people"]?.GetValue<bool>() == true
+                    && host.LastSettings["settings"]?["selection_style"]?.GetValue<string>() == "PhotoCount",
+                    "simple mode preserves the saved advanced choice and completes face preparation before selection");
 
                 Console.WriteLine("simple_mode=verified");
                 status = 0;
