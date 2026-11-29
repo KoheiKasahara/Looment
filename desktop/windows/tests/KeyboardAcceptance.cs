@@ -125,7 +125,7 @@ internal static partial class Program
         return (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(photo);
     }
 
-    private static async Task WaitForInputAsync(MainWindow window, string prompt, Control control, Func<bool> done)
+    private static async Task WaitForInputAsync(Window window, string prompt, Control control, Func<bool> done)
     {
         window.UpdateLayout();
         window.Activate();

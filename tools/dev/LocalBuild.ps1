@@ -43,6 +43,43 @@ function Get-VerifiedEncoderPackage([string] $Path, [switch] $ExactContents) {
 
 $StageName = '^[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$'
 
+function Read-StageMetadata([string] $Directory) {
+    $stagePath = Assert-LocalPath $Directory
+    $marker = Assert-LocalPath (Join-Path $stagePath 'build.json')
+    $record = Get-Content -Raw -LiteralPath $marker | ConvertFrom-Json -AsHashtable
+    if ($record -isnot [Collections.IDictionary] -or $record['purpose'] -isnot [string] -or
+        $record['purpose'] -cne $PackagePurpose) {
+        throw 'Unexpected build metadata.'
+    }
+    return $record
+}
+
+# The stage named by -Build, or without it the newest out/local-demo stage that holds a
+# Looment package build. Returns @{ Directory; Metadata }.
+function Select-PackageStage([string] $Build, [bool] $Named) {
+    if ($Named) {
+        if ($Build -notmatch $StageName) { throw 'Name a build directory from out/local-demo with -Build.' }
+        $stage = Assert-LocalPath (Join-Path $LocalOut $Build)
+        return @{ Directory = $stage; Metadata = (Read-StageMetadata $stage) }
+    }
+    if (Test-Path -LiteralPath $LocalOut -PathType Container) {
+        $newestFirst = Get-ChildItem -LiteralPath $LocalOut -Directory |
+            Where-Object { $_.Name -match $StageName } |
+            Sort-Object LastWriteTimeUtc -Descending
+        foreach ($candidate in $newestFirst) {
+            try {
+                $record = Read-StageMetadata $candidate.FullName
+            } catch {
+                continue
+            }
+            if ($record['purpose'] -ceq $PackagePurpose) {
+                return @{ Directory = $candidate.FullName; Metadata = $record }
+            }
+        }
+    }
+    throw "No $PackagePurpose build found. Run tools/dev/Build.ps1 first."
+}
+
 function Assert-LocalPath([string] $Path) {
     $full = [IO.Path]::GetFullPath($Path)
     $root = [IO.Path]::GetPathRoot($full)

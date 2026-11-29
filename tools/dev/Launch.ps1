@@ -8,49 +8,14 @@ param(
 
 . "$PSScriptRoot\LocalBuild.ps1"
 
-function Read-StageMetadata([string] $Directory) {
-    $stagePath = Assert-LocalPath $Directory
-    $marker = Assert-LocalPath (Join-Path $stagePath 'build.json')
-    $record = Get-Content -Raw -LiteralPath $marker | ConvertFrom-Json -AsHashtable
-    if ($record -isnot [Collections.IDictionary] -or $record['purpose'] -isnot [string] -or
-        $record['purpose'] -cne $PackagePurpose) {
-        throw 'Unexpected build metadata.'
-    }
-    return $record
-}
-
 if (!$IsWindows -or ![Environment]::Is64BitProcess) {
     throw 'Use x64 PowerShell on Windows.'
 }
 $null = Assert-LocalPath $LocalOut
 $purpose = $PackagePurpose
-if ($PSBoundParameters.ContainsKey('Build')) {
-    if ($Build -notmatch $StageName) { throw 'Name a build directory from out/local-demo with -Build.' }
-    $stage = Assert-LocalPath (Join-Path $LocalOut $Build)
-    $metadata = Read-StageMetadata $stage
-} else {
-    $metadata = $null
-    if (Test-Path -LiteralPath $LocalOut -PathType Container) {
-        $newestFirst = Get-ChildItem -LiteralPath $LocalOut -Directory |
-            Where-Object { $_.Name -match $StageName } |
-            Sort-Object LastWriteTimeUtc -Descending
-        foreach ($candidate in $newestFirst) {
-            try {
-                $record = Read-StageMetadata $candidate.FullName
-            } catch {
-                continue
-            }
-            if ($record['purpose'] -ceq $purpose) {
-                $stage = $candidate.FullName
-                $metadata = $record
-                break
-            }
-        }
-    }
-    if ($null -eq $metadata) {
-        throw "No $purpose build found. Run tools/dev/Build.ps1 first."
-    }
-}
+$selected = Select-PackageStage $Build $PSBoundParameters.ContainsKey('Build')
+$stage = $selected.Directory
+$metadata = $selected.Metadata
 if ($metadata['purpose'] -cne $purpose) {
     throw "The selected build has purpose '$($metadata['purpose'])'. This launch requires '$purpose'."
 }

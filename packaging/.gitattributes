@@ -1,0 +1,2 @@
+# Read in Notepad by people who download the ZIP: keep CRLF on every checkout.
+*.txt text eol=crlf

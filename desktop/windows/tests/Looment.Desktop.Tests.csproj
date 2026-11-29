@@ -12,5 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Looment.Desktop.csproj" />
     <EmbeddedResource Include="..\..\protocol\v1.fixtures.json" LogicalName="Looment.Desktop.Tests.Protocol.fixtures.json" />
+    <!-- The About dialog's version must be the app project's <Version>. -->
+    <EmbeddedResource Include="..\Looment.Desktop.csproj" LogicalName="Looment.Desktop.Tests.Desktop.csproj" />
   </ItemGroup>
 </Project>

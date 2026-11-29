@@ -14,6 +14,8 @@
 ## 検証・リリース監査
 
 - [オフライン導入と受入](release-offline.md) — Windows x64 でのオフライン導入・受入チェックリスト
+- [公開リリース手順](release-offline.md#公開リリース手順) — 版の更新、`Package.ps1` による配布 ZIP の作成、タグと GitHub Releases への添付
+- [利用者向けの案内](../packaging/はじめにお読みください.txt) — 配布 ZIP に入れる「はじめにお読みください.txt」（動作環境・展開・更新・アンインストール）
 - [配布前監査](release-audit.md) — SBOM・第三者ライセンス通知・ネイティブリンク監査手順
 - [OSS ライセンス・配布条件](oss-license-matrix.md) — 主要 OSS のライセンスと配布時の確認事項
 - [デスクトップ書き出し受入](desktop-acceptance.md) — WPF 統合書き出し受入の記録

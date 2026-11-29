@@ -1,1 +1,3 @@
 *.sh text eol=lf
+# Upstream notice texts are pinned by SHA-256 in tools/release/Package.ps1; keep their bytes.
+notices/** -text
