@@ -1767,6 +1767,32 @@ impl Catalog {
         .collect()
     }
 
+    /// Recover filename order for ready undated items from the enrolled sources.
+    /// Paths stay in the catalog; the selector receives only numeric hints.
+    pub fn undated_filename_order(
+        &self,
+        sources: &[SourceId],
+    ) -> Result<std::collections::BTreeMap<MediaId, FilenameOrder>> {
+        let mut stmt = self.db.prepare_cached(
+            "SELECT m.id,l.relative FROM locations l JOIN media m ON l.media_id=m.id
+             JOIN revisions r ON r.id=m.current_revision
+             WHERE l.source_id=?1 AND r.capture IS NULL AND l.verified=1
+             AND l.missing=0 AND l.issue IS NULL ORDER BY m.id",
+        )?;
+        let mut files = Vec::new();
+        for (index, source) in sources.iter().enumerate() {
+            let rows = stmt.query_map([&source.0], |row| {
+                Ok((
+                    index,
+                    MediaId(row.get(0)?),
+                    windows::stored_path(&row.get::<_, Vec<u8>>(1)?)?,
+                ))
+            })?;
+            files.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+        }
+        Ok(crate::filename_order::classify(files))
+    }
+
     /// Scope membership by source ID without loading historical path rows.
     pub fn source_revision_keys(
         &self,
@@ -1813,6 +1839,11 @@ impl Catalog {
 
     pub fn thumbnail(&mut self, revision: RevisionId) -> Result<Option<Vec<u8>>> {
         self.cache.read(&mut self.db, revision, &version_key())
+    }
+
+    /// Key of the thumbnail bytes derived by the current analysis configuration.
+    pub fn thumbnail_version() -> String {
+        version_key()
     }
 
     pub fn approve_render_source(

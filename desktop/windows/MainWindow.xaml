@@ -1077,12 +1077,22 @@
                                 </StackPanel>
 
                                 <!-- Collapsible Advanced Selection Settings (Progressive Disclosure) -->
-                                <Expander x:Name="AdvancedSettingsExpander" Header="詳細な選び方（こだわり設定・通常はこのままでOK）"
+                                <Expander x:Name="AdvancedSettingsExpander" Header="写真の選び方・枚数の上限"
                                           IsExpanded="False" Margin="0,8,0,16">
                                     <StackPanel>
+                                        <Label Content="自動選出の方針" Target="{Binding ElementName=SelectionStylePicker}"/>
+                                        <ComboBox x:Name="SelectionStylePicker" AutomationProperties.Name="自動選出の方針"
+                                                  SelectedValuePath="Tag" SelectedIndex="0">
+                                            <ComboBoxItem Tag="Balanced" Content="バランス（標準）"/>
+                                            <ComboBoxItem Tag="Variety" Content="いろいろな場面を残す"/>
+                                            <ComboBoxItem Tag="PhotoCount" Content="よく撮った場面を多めに残す"/>
+                                        </ComboBox>
                                         <CheckBox x:Name="GroupBursts" Content="連写や似た写真から自動でベストな1枚を選ぶ" Margin="0,2,0,12"/>
+                                        <CheckBox x:Name="PreferPeople" Content="一緒に写った写真を優先する" Margin="0,0,0,3"/>
+                                        <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,12"
+                                                   Text="初回はこのPCで縮小画像の顔を検出します。次回からは保存した結果を使い、同じ場面の候補なら複数の顔が大きく写った写真を少し優先します。"/>
                                         <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,8"
-                                                   Text="上限は空欄のままで大丈夫です。空欄なら、日・場面・月が偏らないよう自動で均等に選びます。数字を入れると、その枚数を超えないように選びます。"/>
+                                                   Text="上限が空欄の場合は、選んだ方針に合わせて枚数を配分します。"/>
                                         <UniformGrid Columns="3">
                                             <StackPanel Margin="0,0,10,0">
                                                 <Label Content="1日あたりの上限" Target="{Binding ElementName=DayLimit}"/>

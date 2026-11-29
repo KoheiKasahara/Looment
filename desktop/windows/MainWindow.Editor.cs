@@ -585,6 +585,7 @@ public partial class MainWindow
         ProjectSettings updated = current with { Target = plan.RecommendedCount };
         await RunAsync(async () =>
         {
+            await PreparePeopleAsync(project);
             SetProject(await CallAsync<ProjectView>("project_settings", new
             {
                 project_id = project.Project,
@@ -713,6 +714,10 @@ public partial class MainWindow
         bool saved = false;
         await RunAsync(async () =>
         {
+            if (hadPlan)
+            {
+                await PreparePeopleAsync(project);
+            }
             SetProject(await CallAsync<ProjectView>("project_settings", new
             {
                 project_id = project.Project,

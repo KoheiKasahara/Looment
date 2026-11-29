@@ -27,6 +27,7 @@ Looment 本体は [MIT ライセンス](../LICENSE)（Copyright (c) 2026 kasa）
 | `rusqlite` ／ `libsqlite3-sys` | 0.43.0 ／ 0.40.0 | MIT | SQLite |
 | `serde` ／ `serde_json` | 1.0.229 ／ 1.0.154 | MIT OR Apache-2.0 | 通信と保存の JSON |
 | `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | Windows API |
+| `windows` | 0.62.2 | MIT OR Apache-2.0 | Windows Runtime の顔検出を Rust ホストから呼び出す |
 | `base64` | 0.22.1 | MIT OR Apache-2.0 | サムネイルの転送 |
 | `tempfile` | 3.27.0 | MIT OR Apache-2.0 | レンダラーの作業フォルダー |
 
@@ -39,6 +40,7 @@ WPF のアプリは NuGet パッケージを使っていません。
 | .NET 10 Desktop Runtime | Microsoft が配布するランタイム。利用者が Microsoft から入手し、Looment は再配布しない |
 | HEIF 画像拡張機能・HEVC ビデオ拡張機能 | Microsoft Store の Windows の部品。HEIC と動画の解析に使う（任意） |
 | Windows Media Foundation、WIC、GDI | Windows の部品。H.264・AAC のエンコード、HEIC と動画フレームのデコード、文字の描画に使う |
+| Windows.Media.FaceAnalysis | Windows の顔検出機能。「一緒に写った写真を優先」の選出用スコアを計算する |
 
 ## FFmpeg の扱い
 

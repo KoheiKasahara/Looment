@@ -457,6 +457,43 @@ impl Core {
         self.catalog.project_transaction(|tx| view(tx, id))
     }
 
+    fn current_people_preference(
+        &mut self,
+        project: ProjectId,
+        expected: Revision,
+    ) -> Result<bool> {
+        self.require_project(project)?;
+        self.catalog.project_transaction(|tx| -> Result<bool> {
+            let state = projects::current_project(tx, project)?;
+            if state.revision != expected {
+                return Err(projects::Error::ProjectChanged {
+                    current: state.revision,
+                }
+                .into());
+            }
+            Ok(state.settings.prefer_people)
+        })
+    }
+
+    fn prepare_people(&mut self, args: crate::people::PrepareArgs) -> Result<Value> {
+        if !self.current_people_preference(args.project_id, args.expected_revision)? {
+            return Ok(json!({"processed":0,"next_after":null,"available":true}));
+        }
+        if args.after.is_none() {
+            self.scoped_members()?; // Enforce the same total scope limit as selection.
+        }
+        let sources = self.read_sources();
+        let pending = self
+            .catalog
+            .project_transaction(|tx| crate::people::pending(tx, &sources, args.after))?;
+        for row in &pending {
+            if !self.content_allowed(Some(&row.source), row.content) {
+                return Err(Fault::new("demo_scope_invalid"));
+            }
+        }
+        crate::people::prepare(&mut self.catalog, pending)
+    }
+
     pub fn source_row(&self) -> Result<SourceRow> {
         self.source_row_by_id(&self.source()?.source)
     }
@@ -633,8 +670,9 @@ impl Core {
         Ok(page(rows, args.limit, |row| row.media.media_id))
     }
 
-    pub fn snapshot(&self) -> Result<CatalogSnapshot> {
+    pub fn snapshot(&mut self, prefer_people: bool) -> Result<CatalogSnapshot> {
         let rows = self.scoped_members()?;
+        let filename_order = self.catalog.undated_filename_order(&self.read_sources())?;
         let mut snapshot = Vec::with_capacity(rows.len());
         for (media, (revision, source)) in rows {
             let Some(row) = self
@@ -651,7 +689,15 @@ impl Core {
             {
                 return Err(Fault::new("demo_scope_invalid"));
             }
-            snapshot.push(selection_item(row));
+            let mut item = selection_item(row);
+            if let Some(order) = filename_order.get(&media) {
+                item.folder = order.folder;
+                item.sequence = order.sequence;
+            }
+            snapshot.push(item);
+        }
+        if prefer_people {
+            crate::people::apply_scores(&mut self.catalog, &mut snapshot)?;
         }
         Ok(CatalogSnapshot::new(snapshot)?)
     }
@@ -918,7 +964,10 @@ impl Core {
             "project_settings" => {
                 let args: SettingsArgs = request.decode()?;
                 self.require_project(args.project_id)?;
-                let snapshot = args.reselect.then(|| self.snapshot()).transpose()?;
+                let snapshot = args
+                    .reselect
+                    .then(|| self.snapshot(args.settings.prefer_people))
+                    .transpose()?;
                 self.catalog.project_transaction(|tx| {
                     let state = projects::update_settings(
                         tx,
@@ -1046,10 +1095,12 @@ impl Core {
                     Ok(page(rows, args.page.limit, |row| row.index))
                 })
             }
+            "people_prepare" => self.prepare_people(request.decode()?),
             "reselect" => {
                 let args: RevisionArgs = request.decode()?;
-                self.require_project(args.project_id)?;
-                let snapshot = self.snapshot()?;
+                let prefer_people =
+                    self.current_people_preference(args.project_id, args.expected_revision)?;
+                let snapshot = self.snapshot(prefer_people)?;
                 self.catalog.project_transaction(|tx| {
                     projects::regenerate(tx, args.project_id, args.expected_revision, &snapshot)?;
                     view(tx, args.project_id)
@@ -1057,8 +1108,9 @@ impl Core {
             }
             "apply_edits" => {
                 let args: EditArgs = request.decode()?;
-                self.require_project(args.project_id)?;
-                let snapshot = self.snapshot()?;
+                let prefer_people =
+                    self.current_people_preference(args.project_id, args.expected_revision)?;
+                let snapshot = self.snapshot(args.reselect && prefer_people)?;
                 self.catalog.project_transaction(|tx| {
                     let state = projects::apply_edits(
                         tx,
@@ -1075,8 +1127,12 @@ impl Core {
             }
             "undo" | "redo" => {
                 let args: HistoryArgs = request.decode()?;
-                self.require_project(args.project_id)?;
-                let snapshot = args.reselect.then(|| self.snapshot()).transpose()?;
+                let prefer_people =
+                    self.current_people_preference(args.project_id, args.expected_revision)?;
+                let snapshot = args
+                    .reselect
+                    .then(|| self.snapshot(prefer_people))
+                    .transpose()?;
                 self.catalog.project_transaction(|tx| {
                     let operation = if request.op == "undo" {
                         projects::undo
@@ -1181,6 +1237,9 @@ pub(crate) fn selection_item(row: SelectionRow) -> CatalogItem {
         edge_permille: features.edge_permille,
     };
     CatalogItem {
+        folder: 0,
+        sequence: None,
+        people_score: 0,
         key: AssetKey {
             media_id: row.media_id.0,
             revision_id: row.revision_id.0,

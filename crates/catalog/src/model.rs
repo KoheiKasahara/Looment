@@ -416,6 +416,13 @@ pub struct SelectionRow {
     pub features: Option<FeatureRow>,
 }
 
+/// Local ordering hints for undated media. Identifiers only have meaning within a snapshot.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FilenameOrder {
+    pub folder: u32,
+    pub sequence: Option<(u32, u64)>,
+}
+
 /// File paths stay in the trusted Rust host and renderer boundary.
 pub struct ApprovedRenderSource {
     pub source_id: SourceId,

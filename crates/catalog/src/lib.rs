@@ -11,6 +11,8 @@ mod cache;
 #[cfg(feature = "runtime")]
 mod catalog;
 #[cfg(feature = "runtime")]
+mod filename_order;
+#[cfg(feature = "runtime")]
 mod local_source;
 mod model;
 #[cfg(feature = "runtime")]

@@ -100,6 +100,9 @@ fn item(media_id: i64, revision_id: i64, capture: Option<LocalCapture>) -> Catal
     sha256[..8].copy_from_slice(&media_id.to_le_bytes());
     sha256[8..16].copy_from_slice(&revision_id.to_le_bytes());
     CatalogItem {
+        folder: 0,
+        sequence: None,
+        people_score: 0,
         key: AssetKey {
             media_id,
             revision_id,
@@ -597,6 +600,43 @@ fn blank_limits_spread_a_short_trip_evenly_and_numbers_still_cap() {
     }))
     .unwrap();
     assert_eq!((old.per_day, old.per_event), (Some(3), Some(2)));
+    assert_eq!(old.selection_style, SelectionStyle::Balanced);
+    assert!(!old.prefer_people);
+    let mut updated = old;
+    updated.selection_style = SelectionStyle::Variety;
+    updated.prefer_people = true;
+    let restored: ProjectSettings =
+        serde_json::from_slice(&serde_json::to_vec(&updated).unwrap()).unwrap();
+    assert_eq!(restored, updated);
+}
+
+#[test]
+fn saved_undated_slots_follow_the_catalog_sequence_and_keep_dates_unknown() {
+    let (_scratch, mut db) = fixture_database();
+    let mut config = settings(3);
+    config.group_bursts = false;
+    config.selection_style = SelectionStyle::PhotoCount;
+    let project = with_project(&mut db, config);
+    let snapshot = CatalogSnapshot::new([(1, 10), (2, 22), (3, 2)].map(|(id, number)| {
+        let mut row = item(id, id, None);
+        row.folder = 1;
+        row.sequence = Some((1, number));
+        row
+    }))
+    .unwrap();
+    let slots = transact(&mut db, |tx| {
+        let plan = regenerate(tx, project.project, project.revision, &snapshot)?;
+        saved_slots(tx, project.project, plan.revision, None, 10)
+    })
+    .unwrap();
+    assert_eq!(
+        slots
+            .iter()
+            .map(|s| s.selected.media_id)
+            .collect::<Vec<_>>(),
+        [3, 1, 2]
+    );
+    assert!(slots.iter().all(|s| s.capture.is_none()));
 }
 
 #[test]

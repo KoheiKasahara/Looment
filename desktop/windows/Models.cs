@@ -45,7 +45,8 @@ internal sealed record ProjectSettings(
     uint? PerEvent, bool GroupBursts, string Output,
     uint PhotoDurationMs = 1000, string Transition = "None", uint TransitionDurationMs = 500,
     bool ShowCaptureDate = false, TitleSlide? OpeningSlide = null, TitleSlide? EndingSlide = null,
-    string PhotoFit = "Letterbox", string Motion = "None")
+    string PhotoFit = "Letterbox", string Motion = "None",
+    string SelectionStyle = "Balanced", bool PreferPeople = false)
 {
     internal string PeriodLabel => (First, Last) switch
     {
@@ -160,6 +161,7 @@ internal sealed record PlanInfo(long Project, long Revision, string Output, int 
     ulong Comparisons, uint MaxComparisonsPerItem, ulong OmittedAnchors, int CappedItems);
 
 internal sealed record ProjectView(ProjectInfo Project, PlanInfo? Plan);
+internal sealed record PeoplePreparation(int Processed, long? NextAfter, bool Available);
 internal sealed record Hello(string Mode, bool CanExport);
 internal sealed record Page<T>(List<T> Items, long? NextAfter);
 

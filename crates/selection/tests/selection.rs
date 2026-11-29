@@ -36,6 +36,9 @@ fn photo(id: i64, date: Day, seconds: u32, hash: u64) -> Candidate {
             tile: None,
         },
         available: true,
+        folder: 0,
+        sequence: None,
+        people_score: 0,
     }
 }
 
@@ -510,4 +513,213 @@ fn undated_folder_uses_quality_and_similarity_without_inventing_times_or_bursts(
     assert_eq!(keys(&photos), [2, 3]);
     photos.reverse();
     assert_eq!(keys(&photos), [2, 3]);
+}
+
+#[test]
+fn travel_events_cover_the_trip_and_change_share_with_the_preset() {
+    let date = day(3, 18);
+    let mut photos = Vec::new();
+    // A busy opening, followed by short stops in the same inferred event.
+    for i in 0..40 {
+        photos.push(photo(i, date, i as u32, 0));
+    }
+    for i in 0..12 {
+        photos.push(photo(40 + i, date, 600 + i as u32 * 450, 0));
+    }
+    for i in 0..10 {
+        photos.push(photo(100 + i, date, 10_000 + i as u32 * 30, 0));
+    }
+    for i in 0..204 {
+        photos.push(photo(200 + i, date, 20_000 + i as u32 * 30, 0));
+    }
+    let choose = |style| {
+        let settings = Settings {
+            style,
+            per_event: u32::MAX,
+            per_day: u32::MAX,
+            ..config(date, 27)
+        };
+        plan(&photos, &[], &settings).unwrap()
+    };
+    let small_event = |p: &Plan| {
+        p.slots
+            .iter()
+            .filter(|s| (100..110).contains(&s.key.media.0))
+            .count()
+    };
+    let large_event = |p: &Plan| p.slots.iter().filter(|s| s.key.media.0 >= 200).count();
+    let variety = choose(SelectionStyle::Variety);
+    let balanced = choose(SelectionStyle::Balanced);
+    let dense = choose(SelectionStyle::PhotoCount);
+    assert!((1..=3).contains(&small_event(&variety)));
+    assert!(small_event(&balanced) > small_event(&dense));
+    assert!(large_event(&variety) > large_event(&balanced));
+    assert!(large_event(&balanced) < large_event(&dense));
+    for p in [&variety, &balanced, &dense] {
+        assert_eq!(p.slots.len(), 27);
+        assert!(p.slots.iter().any(|s| s.key.media.0 < 40));
+        assert!(p.slots.iter().any(|s| (45..52).contains(&s.key.media.0)));
+        assert!(p.slots.iter().any(|s| s.key.media.0 >= 370));
+    }
+}
+
+#[test]
+fn variety_prefers_uncovered_moments_over_additional_frames_of_one_scene() {
+    let date = day(3, 18);
+    // Two short clusters eight minutes apart, followed by twenty distinct
+    // moments at six minute intervals in another event. Disable burst folding
+    // to make sure mere shot density cannot raise the variety weight.
+    let mut photos: Vec<_> = (0..180)
+        .map(|i| photo(i, date, if i < 90 { 0 } else { 8 * 60 }, i as u64))
+        .collect();
+    for i in 0..20 {
+        photos.push(photo(1000 + i, date, 3600 + i as u32 * 360, i as u64));
+    }
+    let short_scene_picks = |style| {
+        let settings = Settings {
+            per_event: 10,
+            per_day: 10,
+            style,
+            ..config(date, 10)
+        };
+        let result = plan(&photos, &[], &settings).unwrap();
+        assert_eq!(result.slots.len(), 10);
+        result.slots.iter().filter(|s| s.key.media.0 < 1000).count()
+    };
+    let variety = short_scene_picks(SelectionStyle::Variety);
+    let balanced = short_scene_picks(SelectionStyle::Balanced);
+    let photo_count = short_scene_picks(SelectionStyle::PhotoCount);
+    assert!((1..=2).contains(&variety));
+    assert!(variety < balanced && balanced < photo_count);
+}
+
+#[test]
+fn face_hint_compares_nearby_choices_and_cannot_displace_a_manual_pick() {
+    let date = day(2, 2);
+    let mut photos = [
+        photo(1, date, 0, 0),
+        photo(2, date, 0, 0),
+        photo(3, date, 601, 0),
+        photo(4, date, 1200, 0),
+        photo(5, date, 1800, 0),
+    ];
+    photos[0].features.quality.sharpness = 50;
+    photos[1].people_score = 1000;
+    let settings = Settings {
+        target: 1,
+        ..config(date, 1)
+    };
+    let people = Settings {
+        prefer_people: true,
+        ..settings
+    };
+    assert_eq!(
+        plan(&photos[..2], &[], &settings).unwrap().slots[0].key,
+        photos[0].key
+    );
+    assert_eq!(
+        plan(&photos[..2], &[], &people).unwrap().slots[0].key,
+        photos[1].key
+    );
+    assert_ne!(
+        plan(&photos, &[], &people).unwrap().slots[0].key,
+        photos[1].key
+    );
+    let pinned = [adjust(&photos[0], ManualDecision::Pin, None)];
+    assert_eq!(
+        plan(&photos, &pinned, &people).unwrap().slots[0].key,
+        photos[0].key
+    );
+    let burst = Settings {
+        similarity: Similarity::Hashes {
+            max_dhash: 4,
+            max_phash: 4,
+        },
+        ..people
+    };
+    assert_eq!(
+        plan(&photos[..2], &[], &burst).unwrap().slots[0].key,
+        photos[1].key
+    );
+}
+
+#[test]
+fn additional_burst_members_do_not_increase_the_event_share() {
+    let date = day(1, 2);
+    let mut photos = Vec::new();
+    for i in 1..=10 {
+        photos.push(photo(i, date, i as u32 * 20, 0));
+        photos.push(photo(i + 10, date, 6000 + i as u32 * 20, 0));
+    }
+    let settings = Settings {
+        style: SelectionStyle::PhotoCount,
+        per_event: 10,
+        per_day: 10,
+        similarity: Similarity::Hashes {
+            max_dhash: 4,
+            max_phash: 4,
+        },
+        ..config(date, 8)
+    };
+    let original = plan(&photos, &[], &settings).unwrap();
+    for i in 0..80 {
+        photos.push(photo(100 + i, date, 21, 0));
+    }
+    let with_burst = plan(&photos, &[], &settings).unwrap();
+    assert_eq!(original.slots, with_burst.slots);
+    assert_eq!(
+        with_burst.bursts.iter().map(|b| b.members.len()).max(),
+        Some(81)
+    );
+}
+
+#[test]
+fn undated_series_spreads_by_rank_after_duplicates_and_keeps_folders_distinct() {
+    let date = day(1, 2);
+    let mut photos: Vec<_> = (0..100)
+        .map(|i| {
+            let mut p = photo(100 - i, date, 0, i as u64);
+            p.capture = Capture::Unresolved;
+            p.folder = 1;
+            // A gap in filename numbers does not imply a long stay.
+            p.sequence = Some((0, if i < 50 { i as u64 } else { 100_000 + i as u64 }));
+            p
+        })
+        .collect();
+    for i in 0..50 {
+        let mut p = photo(1000 + i, date, 0, 0);
+        p.capture = Capture::Unresolved;
+        p.folder = 1;
+        p.sequence = Some((0, 5));
+        p.content = photos[5].content;
+        photos.push(p);
+    }
+    for i in 0..10 {
+        let mut p = photo(200 + i, date, 0, 0);
+        p.folder = 2;
+        p.capture = Capture::Unresolved;
+        p.features.quality.sharpness = 50 * i as u16;
+        photos.push(p);
+    }
+    let pin = adjust(&photos[0], ManualDecision::Pin, None);
+    let settings = Settings {
+        style: SelectionStyle::Variety,
+        ..config(date, 10)
+    };
+    let selection = plan(&photos, &[pin], &settings).unwrap();
+    let ids: Vec<_> = selection.slots.iter().map(|s| s.key.media.0).collect();
+    assert_eq!(ids.len(), 10);
+    assert_eq!(ids[0], 100);
+    assert_eq!(ids[4], 1);
+    assert!(
+        ids[..5]
+            .windows(2)
+            .all(|w| (10..40).contains(&(w[0] - w[1])))
+    );
+    assert_eq!(&ids[5..], &[205, 206, 207, 208, 209]);
+    photos.reverse();
+    assert_eq!(
+        selection.slots,
+        plan(&photos, &[pin], &settings).unwrap().slots
+    );
 }

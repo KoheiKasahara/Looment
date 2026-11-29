@@ -5,6 +5,7 @@ mod allocate;
 mod exact;
 mod features;
 mod group;
+mod spread;
 mod time;
 
 pub use allocate::{
@@ -17,7 +18,7 @@ pub use group::{
 };
 pub use time::{Capture, CivilTime, Day, Period};
 
-pub const SELECTION_VERSION: &str = "looment-selection-v3";
+pub const SELECTION_VERSION: &str = "looment-selection-v4";
 pub const IMAGE_NORMALIZATION_VERSION: &str = looment_images::NORMALIZATION_VERSION;
 pub const IMAGE_HASH_VERSION: &str = looment_images::HASH_VERSION;
 
@@ -48,6 +49,30 @@ pub struct Candidate {
     pub capture: Capture,
     pub features: Features,
     pub available: bool,
+    /// Opaque folder and camera-number series identifiers supplied by the catalog.
+    pub folder: u32,
+    pub sequence: Option<(u32, u64)>,
+    /// Local detection hint. Zero also covers unavailable or unexamined thumbnails.
+    pub people_score: u16,
+}
+
+impl Candidate {
+    fn representative_score(&self, prefer_people: bool) -> u32 {
+        let bonus = if prefer_people {
+            self.people_score.min(1000)
+        } else {
+            0
+        };
+        self.features.quality.weighted() + 20 * u32::from(bonus)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SelectionStyle {
+    #[default]
+    Balanced,
+    Variety,
+    PhotoCount,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -59,6 +84,8 @@ pub struct Settings {
     pub per_event: u32,
     pub similarity: Similarity,
     pub max_anchors: u16,
+    pub style: SelectionStyle,
+    pub prefer_people: bool,
 }
 
 impl Settings {
@@ -74,6 +101,8 @@ impl Settings {
                 max_phash: 4,
             },
             max_anchors: 32,
+            style: SelectionStyle::Balanced,
+            prefer_people: false,
         }
     }
 }

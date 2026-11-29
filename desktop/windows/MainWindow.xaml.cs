@@ -42,6 +42,7 @@ public partial class MainWindow : Window
     private bool _loaded;
     private bool _ready;
     private bool _busy;
+    private bool _peopleDetectionUnavailable;
     private bool _closing;
     private bool _refreshAfterAction;
     private bool _canExport;
@@ -346,6 +347,7 @@ public partial class MainWindow : Window
             return;
         }
         _busy = true;
+        _peopleDetectionUnavailable = false;
         if (clearStatus)
         {
             StatusBar.Visibility = Visibility.Collapsed;
@@ -386,6 +388,7 @@ public partial class MainWindow : Window
             }
             finally
             {
+                _peopleDetectionUnavailable = false;
                 _busy = false;
                 UpdateControls();
             }
@@ -436,6 +439,10 @@ public partial class MainWindow : Window
 
     private void ShowStatus(string message, bool warning = false)
     {
+        if (_peopleDetectionUnavailable && !warning)
+        {
+            message += " このPCでは未処理の写真の顔を検出できませんでした。";
+        }
         StatusText.Text = message;
         UiHints.SetTone(StatusBar, warning ? "warning" : "success");
         bool appearing = StatusBar.Visibility != Visibility.Visible;
@@ -1077,6 +1084,8 @@ public partial class MainWindow : Window
                 _ => 0
             };
             GroupBursts.IsChecked = settings.GroupBursts;
+            SelectionStylePicker.SelectedValue = settings.SelectionStyle;
+            PreferPeople.IsChecked = settings.PreferPeople;
         }
         finally
         {
@@ -1210,7 +1219,7 @@ public partial class MainWindow : Window
     private void PresetCount90(object sender, RoutedEventArgs args) => TargetCount.Text = "90";
     private void PresetCount120(object sender, RoutedEventArgs args) => TargetCount.Text = "120";
 
-    private ProjectSettings? ReadSettings()
+    private ProjectSettings? ReadSettings(ProjectSettings existing)
     {
         DateTime? first = FirstDate.SelectedDate;
         DateTime? last = LastDate.SelectedDate;
@@ -1231,28 +1240,29 @@ public partial class MainWindow : Window
         {
             return null;
         }
-        ProjectSettings? existing = _view?.Project.Settings;
-        return new ProjectSettings(
-            SettingsName.Text.Trim(), WireDay.From(first), WireDay.From(last), target,
-            perMonth, perDay, perEvent, GroupBursts.IsChecked == true,
-            Layout.SelectedIndex switch
+        return existing with
+        {
+            Name = SettingsName.Text.Trim(),
+            First = WireDay.From(first),
+            Last = WireDay.From(last),
+            Target = target,
+            PerMonth = perMonth,
+            PerDay = perDay,
+            PerEvent = perEvent,
+            GroupBursts = GroupBursts.IsChecked == true,
+            SelectionStyle = (string)SelectionStylePicker.SelectedValue,
+            PreferPeople = PreferPeople.IsChecked == true,
+            Output = Layout.SelectedIndex switch
             {
                 1 => "Portrait1080p",
                 2 => "Square1080p",
                 _ => "Landscape1080p"
             },
-            photoDurationMs,
-            existing?.Transition ?? "None",
-            existing?.TransitionDurationMs ?? 500,
-            existing?.ShowCaptureDate ?? false,
-            existing?.OpeningSlide,
-            existing?.EndingSlide,
-            existing?.PhotoFit ?? "Letterbox",
-            existing?.Motion ?? "None");
+            PhotoDurationMs = photoDurationMs
+        };
     }
 
-    /// A blank limit is automatic: no cap, and the selection still spreads the
-    /// photos evenly. A number is a cap the selection never exceeds.
+    /// A blank limit leaves the allocation to the selected style.
     private bool TryReadLimit(string text, string label, out uint? limit)
     {
         limit = null;
@@ -1276,7 +1286,7 @@ public partial class MainWindow : Window
 
     private async Task SaveSettingsCoreAsync(bool andPlan)
     {
-        if (_view is null || ReadSettings() is not { } settings)
+        if (_view is null || ReadSettings(_view.Project.Settings) is not { } settings)
         {
             return;
         }

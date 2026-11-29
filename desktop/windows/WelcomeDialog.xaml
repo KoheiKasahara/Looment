@@ -113,7 +113,7 @@
                                 <TextBlock Text="自動選別" Style="{StaticResource Overline}" Foreground="{StaticResource Moss}"/>
                                 <TextBlock Text="ベストショットを自動選出" FontWeight="SemiBold" FontSize="14" Margin="0,1,0,3"/>
                                 <TextBlock Style="{StaticResource Caption}" LineHeight="18"
-                                           Text="期間と枚数を決めるだけで、撮影日の偏りや連写・似た写真を考慮して自動でピックアップ。手動での入れ替え・固定・並べ替えも自由です。"/>
+                                           Text="期間と枚数を選ぶと、さまざまな場面や撮影時刻から写真を選びます。詳細モードでは選び方を変えたり、写真を入れ替えたりできます。"/>
                             </StackPanel>
                         </Grid>
                     </local:Card>

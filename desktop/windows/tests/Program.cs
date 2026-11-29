@@ -175,6 +175,10 @@ internal static partial class Program
             count++;
         }
         Check(Protocol.PageItems == 100 && Protocol.ThumbnailBytes == 524288, "shared limits");
+        Check(fixtures.Data("project_get").Deserialize<ProjectView>(Protocol.Json)?.Project.Settings is
+            { SelectionStyle: "Balanced", PreferPeople: false }, "legacy selection settings use the defaults");
+        Check(fixtures.Data("project_settings_selection_style").Deserialize<ProjectView>(Protocol.Json)?.Project.Settings is
+            { SelectionStyle: "Variety", PreferPeople: true }, "people and selection style roundtrip");
         Check(MainWindow.TryOffset("", out int? empty) && empty is null, "unknown offset retained");
         Check(MainWindow.TryOffset("-09:30", out int? negative) && negative == -570, "negative offset");
         Check(!MainWindow.TryOffset("+25:45", out _), "invalid offset rejected");
@@ -250,6 +254,9 @@ internal static partial class Program
             case "local_source_remove": Protocol.Decode<LocalSourceRemoved>(raw, id); break;
             case "project_delete":
                 Check(Protocol.Decode<ProjectDeleted>(raw, id).Deleted, "project_delete response");
+                break;
+            case "people_prepare":
+                Protocol.Decode<PeoplePreparation>(raw, id);
                 break;
             case "preview_frame":
                 PreviewFrameReply preview = Protocol.Decode<PreviewFrameReply>(raw, id);
@@ -794,6 +801,7 @@ internal static partial class Program
         private readonly Stack<Dictionary<long, string>> _redo = new();
         internal JsonObject? LastEdits { get; set; }
         internal JsonObject? LastSettings { get; set; }
+        internal int PeoplePages { get; private set; }
         public Task<T> CallAsync<T>(string operation, object arguments, CancellationToken cancellation = default)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -802,6 +810,18 @@ internal static partial class Program
                 return Task.FromResult((T)(object)MakeCandidatePage(candidateCount, arguments));
             }
             JsonObject data = fixtures.Data(operation == "project_candidates_page" ? "catalog_page" : operation);
+            if (operation == "people_prepare")
+            {
+                JsonNode request = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!;
+                if (PeoplePages == 0)
+                {
+                    Check(request["after"] is null, "the first face preparation page starts without a cursor");
+                    data["next_after"] = 32L;
+                }
+                else if (PeoplePages == 1)
+                    Check(request["after"]?.GetValue<long>() == 32L, "face preparation follows the returned cursor");
+                PeoplePages++;
+            }
             if (pagedEntries && operation == "sources_page")
             {
                 JsonNode second = data["items"]![0]!.DeepClone();
@@ -889,6 +909,7 @@ internal static partial class Program
                 {
                     data = fixtures.Data("project_settings_video_options");
                 }
+                data["project"]!["settings"] = request["settings"]!.DeepClone();
             }
             if (operation is "apply_edits" or "undo" or "redo")
             {

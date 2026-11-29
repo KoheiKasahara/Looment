@@ -282,7 +282,9 @@ fn group_event(
             active.remove(&(state.latest, state_index));
             state.latest = time;
             state.members.push(entry.candidate.key);
-            if rank(entry) < rank(&entries[state.representative]) {
+            if rank(entry, settings.prefer_people)
+                < rank(&entries[state.representative], settings.prefer_people)
+            {
                 state.representative = index;
             }
             active.insert((time, state_index));
@@ -308,9 +310,12 @@ fn group_event(
     }));
 }
 
-fn rank(entry: &TimedCandidate<'_>) -> (Reverse<u32>, CivilTime, [u8; 32], ItemKey) {
+fn rank(
+    entry: &TimedCandidate<'_>,
+    prefer_people: bool,
+) -> (Reverse<u32>, CivilTime, [u8; 32], ItemKey) {
     (
-        Reverse(entry.candidate.features.quality.weighted()),
+        Reverse(entry.candidate.representative_score(prefer_people)),
         entry.time,
         entry.candidate.content.sha256,
         entry.candidate.key,

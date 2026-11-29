@@ -78,6 +78,18 @@
       },
       "reply": {"$ref":"#/$defs/ProjectView"}
     },
+    "people_prepare": {
+      "args": {
+        "type":"object",
+        "properties":{
+          "project_id":{"type":"integer","minimum":1},
+          "expected_revision":{"type":"integer","minimum":1},
+          "after":{"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}
+        },
+        "required":["project_id","expected_revision","after"],"additionalProperties":false
+      },
+      "reply":{"$ref":"#/$defs/PeoplePreparation"}
+    },
     "catalog_page": {
       "args": {
         "type": "object",
@@ -366,6 +378,15 @@
     }
   },
   "$defs": {
+    "PeoplePreparation": {
+      "type":"object",
+      "properties":{
+        "processed":{"type":"integer","minimum":0,"maximum":32},
+        "next_after":{"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]},
+        "available":{"type":"boolean"}
+      },
+      "required":["processed","next_after","available"],"additionalProperties":false
+    },
     "LocalAnalysisPrompt": {
       "type":"object",
       "properties":{
@@ -488,6 +509,8 @@
         "per_day": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
         "per_event": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
         "group_bursts": {"type":"boolean"},
+        "selection_style": {"enum":["Balanced","Variety","PhotoCount"],"default":"Balanced"},
+        "prefer_people": {"type":"boolean","default":false},
         "output": {"$ref":"#/$defs/Layout"},
         "photo_duration_ms": {"type":"integer","minimum":500,"maximum":10000},
         "transition": {"$ref":"#/$defs/TransitionKind"},
@@ -1025,6 +1048,7 @@
             "projects_page",
             "project_get",
             "project_settings",
+            "people_prepare",
             "catalog_page",
             "project_candidates_page",
             "thumbnail",
@@ -1091,6 +1115,10 @@
         {
           "if": {"properties":{"op":{"const":"project_settings"}}},
           "then": {"properties":{"args":{"$ref":"#/x-operations/project_settings/args"}}}
+        },
+        {
+          "if": {"properties":{"op":{"const":"people_prepare"}}},
+          "then": {"properties":{"args":{"$ref":"#/x-operations/people_prepare/args"}}}
         },
         {
           "if": {"properties":{"op":{"const":"catalog_page"}}},
