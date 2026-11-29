@@ -245,7 +245,12 @@ impl Stage<'_> {
 
     /// Copy the music file into the attempt and keep the copy only if the
     /// same stream matches the frozen length and SHA-256.
-    fn snapshot_soundtrack(&self, track: &Soundtrack, path: &Path, copy: &str) -> Result<(), Error> {
+    fn snapshot_soundtrack(
+        &self,
+        track: &Soundtrack,
+        path: &Path,
+        copy: &str,
+    ) -> Result<(), Error> {
         let local = |error| match error {
             Error::Io(_) => Error::SoundtrackUnavailable,
             Error::UnsafePath => Error::SoundtrackUnsafePath,
@@ -300,8 +305,7 @@ impl Stage<'_> {
         let receipt: Receipt = serde_json::from_slice(&bytes).ok()?;
         if receipt.original_bytes != slot.byte_length
             || receipt.original_sha256 != slot.sha256
-            || receipt.normalization
-                != self.manifest.plan.photo_fit.image().render_normalization()
+            || receipt.normalization != self.manifest.plan.photo_fit.image().render_normalization()
             || receipt.dimensions != self.manifest.dimensions
             || !(1..=MAX_PNG).contains(&receipt.png_bytes)
         {
@@ -399,15 +403,14 @@ pub(crate) fn snapshot_source(
     }
 
     let mut owned = tempfile::NamedTempFile::new_in(into.path())?;
-    let digest = transfer(&mut input, &mut owned, byte_length, || runner.check()).map_err(
-        |error| {
+    let digest =
+        transfer(&mut input, &mut owned, byte_length, || runner.check()).map_err(|error| {
             if error == Error::InvalidManifest {
                 changed()
             } else {
                 error
             }
-        },
-    )?;
+        })?;
     if digest != sha256 {
         return Err(changed());
     }

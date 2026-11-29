@@ -19,7 +19,8 @@ internal sealed record UiPreferencesData(
 
 internal sealed class UiPreferences
 {
-    private const long MaxFileBytes = 65536;
+    // The same file also contains the track paths and options for each project.
+    internal const int MaxFileBytes = 4 * 1024 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -46,7 +47,7 @@ internal sealed class UiPreferences
             ? music : null;
     }
 
-    internal void SaveProjectMusic(long projectId, SavedProjectMusic? music)
+    internal bool SaveProjectMusic(long projectId, SavedProjectMusic? music)
     {
         UiPreferencesData current = Load();
         var map = current.ProjectMusic is null
@@ -56,25 +57,26 @@ internal sealed class UiPreferences
         {
             if (!map.Remove(projectId))
             {
-                return;
+                return true;
             }
         }
         else
         {
             map[projectId] = music;
         }
-        Save(current with { ProjectMusic = map.Count == 0 ? null : map });
+        return Save(current with { ProjectMusic = map.Count == 0 ? null : map });
     }
 
-    internal void CopyProjectMusic(long fromProjectId, long toProjectId)
+    internal bool CopyProjectMusic(long fromProjectId, long toProjectId)
     {
         if (GetProjectMusic(fromProjectId) is { } music)
         {
-            SaveProjectMusic(toProjectId, music with { Tracks = music.Tracks is null ? null : [.. music.Tracks] });
+            return SaveProjectMusic(toProjectId, music with { Tracks = music.Tracks is null ? null : [.. music.Tracks] });
         }
+        return true;
     }
 
-    internal void RemoveProjectMusic(long projectId) => SaveProjectMusic(projectId, null);
+    internal bool RemoveProjectMusic(long projectId) => SaveProjectMusic(projectId, null);
 
     internal UiPreferencesData Load()
     {
@@ -129,16 +131,21 @@ internal sealed class UiPreferences
             if (File.Exists(_path))
             {
                 FileAttributes attributes = File.GetAttributes(_path);
-                if ((attributes & FileAttributes.Directory) != 0 || IsRedirected(attributes))
+                if ((attributes & FileAttributes.Directory) != 0 || IsRedirected(attributes) ||
+                    new FileInfo(_path).Length > MaxFileBytes)
                 {
                     return false;
                 }
             }
-            string json = JsonSerializer.Serialize(data, JsonOptions);
+            byte[] json = JsonSerializer.SerializeToUtf8Bytes(data, JsonOptions);
+            if (json.Length > MaxFileBytes)
+            {
+                return false;
+            }
             string tempPath = Path.Combine(directory, $"ui-preferences.{Guid.NewGuid():N}.tmp");
             try
             {
-                File.WriteAllText(tempPath, json);
+                File.WriteAllBytes(tempPath, json);
                 File.Move(tempPath, _path, overwrite: true);
             }
             finally

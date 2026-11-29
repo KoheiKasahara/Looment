@@ -6,8 +6,8 @@ use crate::model::{
 };
 use crate::windows::{self, Guard, Identity, Root, WalkItem, blocked, path_bytes, stored_path};
 use looment_images::{
-    CaptureTime, ExifSource, Format, HASH_VERSION, NORMALIZATION_VERSION,
-    OffsetStatus, Skip, WORKER_BUDGET_BYTES, WorkerBudget,
+    CaptureTime, ExifSource, Format, HASH_VERSION, NORMALIZATION_VERSION, OffsetStatus, Skip,
+    WORKER_BUDGET_BYTES, WorkerBudget,
 };
 use looment_selection::{Capture, FEATURE_VERSION, Features};
 #[cfg(test)]

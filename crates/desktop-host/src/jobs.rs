@@ -9,7 +9,9 @@ use looment_projects as projects;
 use looment_renderer as renderer;
 use projects::{ManifestSeed, OutputLayout};
 use renderer::{
-    Control, Phase, ProtectedRoot, RenderPlan, Renderer, RootKind, Soundtrack, VerifiedEncoder, SoundtrackOptions};
+    Control, Phase, ProtectedRoot, RenderPlan, Renderer, RootKind, Soundtrack, SoundtrackOptions,
+    VerifiedEncoder,
+};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -325,7 +327,7 @@ impl Host {
                 .optional()?
                 .map(PathBuf::from))
         })?;
-        let encoder = Encoder::check(if crate::PERSONAL_LOCAL && !crate::PERSONAL_TEST {
+        let encoder = Encoder::check(if crate::PERSONAL_LOCAL {
             Some(
                 std::env::current_exe()
                     .map_err(|_| Fault::new("encoder_unverified"))?
@@ -420,7 +422,7 @@ impl Host {
             ),
             "encoder_get" => Ok(self.encoder.state()),
             "encoder_configure" => {
-                if crate::PERSONAL_LOCAL && !crate::PERSONAL_TEST {
+                if crate::PERSONAL_LOCAL {
                     return Ok(self.encoder.state());
                 }
                 let arg: DirectoryArg = request.decode()?;
@@ -494,9 +496,14 @@ impl Host {
                         }
                         let header = projects::plan_header(tx, current.project, current.revision)?;
                         let settings = &current.settings;
-                        let duration = u64::from(header.slot_count) * u64::from(settings.photo_duration_ms)
-                            + u64::from(settings.opening_slide.as_ref().map_or(0, |s| s.duration_ms))
-                            + u64::from(settings.ending_slide.as_ref().map_or(0, |s| s.duration_ms));
+                        let duration = u64::from(header.slot_count)
+                            * u64::from(settings.photo_duration_ms)
+                            + u64::from(
+                                settings.opening_slide.as_ref().map_or(0, |s| s.duration_ms),
+                            )
+                            + u64::from(
+                                settings.ending_slide.as_ref().map_or(0, |s| s.duration_ms),
+                            );
                         if duration > u64::from(renderer::MAX_DURATION_MS) {
                             return Err(Fault::new("export_duration_limit"));
                         }
@@ -607,7 +614,10 @@ impl Host {
     }
 
     fn queue(&mut self, mut work: Work, previous: Option<i64>) -> Result<Value> {
-        let project = self.core()?.workspace_project().ok_or_else(|| Fault::new("project_missing"))?;
+        let project = self
+            .core()?
+            .workspace_project()
+            .ok_or_else(|| Fault::new("project_missing"))?;
         let job = self
             .core()?
             .catalog
@@ -1195,7 +1205,10 @@ fn export(
                 if !core.content_allowed(Some(&approved.source_id), evidence) {
                     return None;
                 }
-                if let Some(scope) = &core.scope && approved.source_id.0 == scope.source && lease.is_none() {
+                if let Some(scope) = &core.scope
+                    && approved.source_id.0 == scope.source
+                    && lease.is_none()
+                {
                     lease = Some(
                         core.workspace
                             .pin_source(&scope.directory, &scope.files)

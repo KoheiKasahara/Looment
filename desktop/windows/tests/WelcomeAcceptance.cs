@@ -33,9 +33,36 @@ internal static partial class Program
             File.WriteAllText(prefPath, "{ invalid json");
             Check(prefs.ShouldShowWelcomeGuide(), "corrupt preferences file falls back to showing guide");
 
-            // Oversized file falls back safely.
-            File.WriteAllText(prefPath, new string(' ', 8192));
-            Check(prefs.ShouldShowWelcomeGuide(), "oversized preferences file falls back to showing guide");
+            const string hidden = """{"hide_welcome_guide":true}""";
+            foreach (int size in new[] { 65536, 65537, UiPreferences.MaxFileBytes })
+            {
+                File.WriteAllText(prefPath, hidden.PadRight(size));
+                Check(!prefs.ShouldShowWelcomeGuide(), $"valid {size}-byte preferences retain the opt-out");
+            }
+            string oversized = hidden.PadRight(UiPreferences.MaxFileBytes + 1);
+            File.WriteAllText(prefPath, oversized);
+            Check(prefs.ShouldShowWelcomeGuide(), "oversized valid preferences use defaults");
+            Check(!prefs.Save(new UiPreferencesData()) && File.ReadAllText(prefPath) == oversized,
+                "saving defaults cannot overwrite an oversized file");
+
+            File.WriteAllText(prefPath, hidden);
+            var tracks = Enumerable.Range(1, 5)
+                .Select(index => Path.Combine(tempDir, new string('a', 200) + index + ".wav")).ToList();
+            var music = new SavedProjectMusic(tracks, StartMs: 4000, VolumePercent: 75, LoopMusic: true);
+            var projects = Enumerable.Range(1, 63).ToDictionary(id => (long)id, _ => music);
+            Check(prefs.Save(prefs.Load() with { ProjectMusic = projects }), "save a large project music library");
+            Check(prefs.SaveProjectMusic(64, music), "add music without losing older projects");
+            Check(new FileInfo(prefPath).Length > 65536, "project music crosses the previous byte limit");
+            UiPreferencesData reloaded = UiPreferences.ForPath(prefPath).Load();
+            Check(reloaded.HideWelcomeGuide && reloaded.ProjectMusic?.Count == 64 &&
+                Enumerable.Range(1, 64).All(id => reloaded.ProjectMusic.TryGetValue(id, out var stored) &&
+                    stored.StartMs == 4000 && stored.VolumePercent == 75 && stored.LoopMusic &&
+                    stored.Tracks!.SequenceEqual(tracks)), "large preferences round trip every project and option");
+
+            byte[] before = File.ReadAllBytes(prefPath);
+            var tooMany = Enumerable.Range(1, 4096).ToDictionary(id => (long)id, id => music);
+            Check(!prefs.Save(reloaded with { ProjectMusic = tooMany }) && before.SequenceEqual(File.ReadAllBytes(prefPath)),
+                "oversized update leaves the previous preferences intact");
 
             // Null path never throws and refuses save.
             UiPreferences emptyPrefs = UiPreferences.ForPath(null);

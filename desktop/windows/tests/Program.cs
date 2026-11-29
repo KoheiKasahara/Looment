@@ -26,6 +26,7 @@ internal static partial class Program
         try
         {
             CheckWelcomePreferences();
+            CheckPreviewMusicLoop();
             if (args.SequenceEqual(["--welcome-guide"]))
             {
                 return RunWelcomeGuideAcceptance(new Fixtures());
@@ -233,7 +234,14 @@ internal static partial class Program
             case "project_delete":
                 Check(Protocol.Decode<ProjectDeleted>(raw, id).Deleted, "project_delete response");
                 break;
-            case "preview_frame": Protocol.Decode<PreviewFrameReply>(raw, id); break;
+            case "preview_frame":
+                PreviewFrameReply preview = Protocol.Decode<PreviewFrameReply>(raw, id);
+                BitmapSource frame = preview.Decode(preview.Asset);
+                Check(frame.IsFrozen && frame.PixelWidth == preview.Width && frame.PixelHeight == preview.Height,
+                    "preview decodes at the declared dimensions");
+                ExpectFault(() => (preview with { Width = preview.Width - 1 }).Decode(preview.Asset), "preview_invalid");
+                ExpectFault(() => (preview with { Bytes = "/9j/4AAQSkZJRg==" }).Decode(preview.Asset), "preview_invalid");
+                break;
             case "local_source_analysis_prepare":
                 Check(Protocol.Decode<LocalSourceAnalysisProposal>(raw, id).EligibleCount == 3, "analysis confirmation count");
                 break;

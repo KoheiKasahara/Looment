@@ -28,7 +28,9 @@ def run(args, cwd, timeout=120, environment=None):
         return subprocess.run(
             args,
             cwd=cwd,
-            env={**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1", **(environment or {})},
+            env={name: value for name, value in
+                 {**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1", **(environment or {})}.items()
+                 if value is not None},
             capture_output=True,
             text=True,
             encoding="utf-8",

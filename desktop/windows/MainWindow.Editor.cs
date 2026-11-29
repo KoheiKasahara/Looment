@@ -555,7 +555,6 @@ public partial class MainWindow
         _firstMusicInfo = info;
         _extraMusic.Clear();
         RecomputeMusicInfo();
-        PersistCurrentProjectMusic();
         if (AutoMatchBgmCheck.IsChecked == true)
         {
             ApplyBgmAutoCount();
@@ -571,6 +570,7 @@ public partial class MainWindow
         uint endingMs = _view?.Project.Settings.EndingMs ?? 0;
         BgmCountPlan plan = BgmPlanner.Calculate(info.DurationMs, photoMs, openingMs, endingMs);
         ShowStatus($"BGM「{fileName}」（{DurationFormatting.Span(info.DurationMs)}）を読み込みました。1枚 {DurationFormatting.Seconds(photoMs)} の目安は {plan.RecommendedCount} 枚です。");
+        PersistCurrentProjectMusic();
     }
 
     private async void FitCountToBgmFromTimeline(object sender, RoutedEventArgs args)

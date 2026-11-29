@@ -551,7 +551,14 @@ impl<'a> Allocation<'a> {
         }
         if period.last == Day::MAX {
             let last_used = used_days.clone().next_back().map(|(day, _)| day);
-            if let Some(last) = self.days.keys().next_back().into_iter().chain(last_used).max() {
+            if let Some(last) = self
+                .days
+                .keys()
+                .next_back()
+                .into_iter()
+                .chain(last_used)
+                .max()
+            {
                 period.last = *last;
             }
         }

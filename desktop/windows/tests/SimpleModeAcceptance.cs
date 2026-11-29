@@ -8,6 +8,27 @@ namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
+    private static void CheckPreviewMusicLoop()
+    {
+        PreviewTrack[] tracks = [new("first.wav", 3000), new("second.wav", 4500), new("third.wav", 2500)];
+        var loop = new MusicOptions(4000, 100, true);
+        // After joining the 10s soundtrack, its first 4s are trimmed. The 6s remainder repeats.
+        Check(PreviewWindow.MusicPositionAt(tracks, loop, 0) == (1, 1000), "start within second track");
+        Check(PreviewWindow.MusicPositionAt(tracks, loop, 3500) == (2, 0) &&
+            PreviewWindow.AfterMusicTrack(tracks, loop, 1) == (2, 0), "seek and playback advance to third track");
+        Check(PreviewWindow.MusicPositionAt(tracks, loop, 5999) == (2, 2499), "last millisecond of loop");
+        Check(PreviewWindow.MusicPositionAt(tracks, loop, 6000) == (1, 1000) &&
+            PreviewWindow.AfterMusicTrack(tracks, loop, 2) == (1, 1000), "seek and playback repeat the trimmed start");
+        Check(PreviewWindow.MusicPositionAt(tracks, loop, 12001) == (1, 1001), "seek past multiple loops");
+        var once = loop with { LoopMusic = false };
+        Check(PreviewWindow.MusicPositionAt(tracks, once, 6000) is null &&
+            PreviewWindow.AfterMusicTrack(tracks, once, 2) is null, "nonlooping music ends");
+        Check(PreviewWindow.MusicPositionAt(tracks, loop with { StartMs = 10000 }, 0) is null &&
+            PreviewWindow.MusicPositionAt([], loop, 0) is null, "empty trimmed soundtrack stays silent");
+        Check(PreviewWindow.MusicPositionAt(tracks, loop with { StartMs = 0 }, 10001) == (0, 1),
+            "untrimmed soundtrack loops from zero");
+    }
+
     private static int RunSimpleModeAcceptance(Fixtures fixtures)
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"LoomentSimpleModeTest-{Guid.NewGuid():N}");

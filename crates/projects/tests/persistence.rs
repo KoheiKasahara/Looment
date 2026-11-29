@@ -270,7 +270,8 @@ fn open_date_bounds_persist_and_filter_independently() {
     let snapshot = CatalogSnapshot::new(vec![
         item(1, 1, Some(capture(1, 5, 1000))),
         item(2, 1, Some(capture(12, 5, 1000))),
-    ]).unwrap();
+    ])
+    .unwrap();
     for (first, last, expected) in [
         (None, None, 2),
         (Some(day(6, 1)), None, 1),
@@ -281,9 +282,15 @@ fn open_date_bounds_persist_and_filter_independently() {
         config.first = first;
         config.last = last;
         let created = with_project(&mut db, config.clone());
-        let saved = transact(&mut db, |tx| get_revision(tx, created.project, created.revision)).unwrap();
+        let saved = transact(&mut db, |tx| {
+            get_revision(tx, created.project, created.revision)
+        })
+        .unwrap();
         assert_eq!(saved.settings, config);
-        let plan = transact(&mut db, |tx| regenerate(tx, created.project, created.revision, &snapshot)).unwrap();
+        let plan = transact(&mut db, |tx| {
+            regenerate(tx, created.project, created.revision, &snapshot)
+        })
+        .unwrap();
         assert_eq!(plan.slot_count, expected);
     }
 }

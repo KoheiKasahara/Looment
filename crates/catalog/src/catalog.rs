@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::Duration;
 
 const APPLICATION_ID: i64 = 1_297_040_201;
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 /// Formats the media worker analyzes (SQL list).
 const ANALYZED_FORMATS: &str = "'jpeg','png','heic','video'";
 /// Personal folders the user can register at once.
@@ -375,7 +375,7 @@ impl Catalog {
             "SELECT s.id,s.identity FROM sources s JOIN metadata_only_sources m ON m.source_id=s.id
              WHERE s.kind=0 AND s.only_file IS NULL
                 AND NOT EXISTS(SELECT 1 FROM detached_sources d WHERE d.source_id=s.id)
-             ORDER BY s.rowid LIMIT ?1",
+             ORDER BY m.registration_order LIMIT ?1",
         )?;
         let rows = query
             .query_map([MAX_PERSONAL_SOURCES as i64 + 1], |row| {
@@ -453,8 +453,15 @@ impl Catalog {
             params![id.0, root],
         )?;
         record_ancestors(&transaction, id, ancestors)?;
-        // Reattaching a removed folder restores its registration in the same transaction.
-        transaction.execute("DELETE FROM detached_sources WHERE source_id=?1", [&id.0])?;
+        // A re-added folder follows the active folders. A reconnect keeps its position.
+        if transaction.execute("DELETE FROM detached_sources WHERE source_id=?1", [&id.0])? != 0 {
+            transaction.execute(
+                "UPDATE metadata_only_sources SET registration_order=(
+                    SELECT max(registration_order)+1 FROM metadata_only_sources
+                 ) WHERE source_id=?1",
+                [&id.0],
+            )?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -691,20 +698,17 @@ impl Catalog {
              (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.format IN ({ANALYZED_FORMATS}) AND l.issue IS NOT NULL)
              FROM sources s WHERE {filter} ORDER BY s.id LIMIT ?2"
         ))?;
-        let records = query.query_map(
-            params![key, limit.min(PAGE)],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, bool>(2)?,
-                    r.get::<_, i64>(3)?,
-                    r.get::<_, i64>(4)?,
-                    r.get::<_, i64>(5)?,
-                    r.get::<_, i64>(6)?,
-                ))
-            },
-        )?;
+        let records = query.query_map(params![key, limit.min(PAGE)], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, bool>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+            ))
+        })?;
         records
             .map(|record| {
                 let (id, kind, available, observed, pending, unsupported, skipped) = record?;
@@ -1559,9 +1563,10 @@ impl Catalog {
              WHERE l.source_id=?1 AND l.media_id IS NOT NULL AND m.current_revision IS NOT NULL
                 AND (?3 OR l.missing=0) ORDER BY l.media_id LIMIT ?2",
         )?;
-        let rows = query.query_map(params![source.0, limit.min(MAX_PERSONAL_ITEMS + 1), include_missing], |row| {
-            Ok((MediaId(row.get(0)?), RevisionId(row.get(1)?)))
-        })?;
+        let rows = query.query_map(
+            params![source.0, limit.min(MAX_PERSONAL_ITEMS + 1), include_missing],
+            |row| Ok((MediaId(row.get(0)?), RevisionId(row.get(1)?))),
+        )?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -1812,6 +1817,11 @@ fn migrate_catalog(db: &mut Connection) -> Result<()> {
         })();
         db.execute_batch("PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON;")?;
         migrated?;
+    }
+    if schema(db)? == (APPLICATION_ID, 4) {
+        let tx = db.transaction()?;
+        tx.execute_batch(include_str!("catalog_v5.sql"))?;
+        tx.commit()?;
     }
     Ok(())
 }

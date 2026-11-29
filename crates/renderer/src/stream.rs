@@ -34,7 +34,10 @@ pub(crate) enum Source {
         motion: Option<KenBurns>,
     },
     /// `name.bin` is the copied clip in the attempt directory.
-    Clip { name: String, text: Text },
+    Clip {
+        name: String,
+        text: Text,
+    },
 }
 
 pub(crate) struct Job<'a> {

@@ -47,8 +47,10 @@ internal static partial class Program
                     LocalSourceResult enrollment = await host.CallAsync<LocalSourceResult>("local_source_confirm",
                         new { register.ConfirmationId });
                     source = enrollment.SourceId;
-                    EncoderInfo encoder = await host.CallAsync<EncoderInfo>("encoder_configure", new { directory = encoderDirectory });
-                    Check(encoder.State == "verified", "verified local encoder");
+                    EncoderInfo encoder = personal
+                        ? await host.CallAsync<EncoderInfo>("encoder_get", new { })
+                        : await host.CallAsync<EncoderInfo>("encoder_configure", new { directory = encoderDirectory });
+                    Check(encoder.State == "verified" && (!personal || encoder.Soundtrack), "verified local encoder");
                     output = Path.Combine(fixture, "外部合成の振り返り.mp4");
                     Check(!File.Exists(output), "fresh test export destination");
                 }

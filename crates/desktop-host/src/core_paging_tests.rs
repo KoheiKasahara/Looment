@@ -195,7 +195,7 @@ fn scope_keysets_and_saved_v2_plan_survive_open_and_restore() -> Result<()> {
             identity[23] = last;
             tx.execute("INSERT INTO sources(id,kind,root,identity) VALUES(?1,0,X'6162',?2)", params![id, &identity[..]])?;
         }
-        tx.execute("INSERT INTO metadata_only_sources VALUES(?1)", [ENROLLED])?;
+        tx.execute("INSERT INTO metadata_only_sources(source_id) VALUES(?1)", [ENROLLED])?;
         for id in 1i64..=9 {
             let source = [DEMO, OUTSIDE, ENROLLED][(id as usize - 1) % 3];
             tx.execute("INSERT INTO content_groups(id,byte_length,sha256,byte_variant) VALUES(?1,5,?2,0)", params![id, &[id as u8; 32][..]])?;
@@ -222,8 +222,12 @@ fn scope_keysets_and_saved_v2_plan_survive_open_and_restore() -> Result<()> {
         let undone = projects::regenerate(tx, project.project, undo.revision, &snapshot)?;
         let redo = projects::redo(tx, project.project, undone.revision)?;
         let redone = projects::regenerate(tx, project.project, redo.revision, &snapshot)?;
-        // Recreate the v2 fixture before exercising the v3 and v4 migrations.
-        tx.execute_batch("DROP TABLE detached_sources; DROP INDEX location_media_page; PRAGMA user_version=2")?;
+        // Recreate the old metadata table used by a v2 fixture before migrating it.
+        tx.execute_batch("ALTER TABLE metadata_only_sources RENAME TO metadata_v5_fixture;
+            CREATE TABLE metadata_only_sources (source_id TEXT PRIMARY KEY REFERENCES sources(id)) STRICT;
+            INSERT INTO metadata_only_sources SELECT source_id FROM metadata_v5_fixture;
+            DROP TABLE metadata_v5_fixture; DROP TABLE detached_sources;
+            DROP INDEX location_media_page; PRAGMA user_version=2")?;
         Ok((plan, undone, redone))
     })?;
     let backup = catalog.backup()?;
@@ -241,7 +245,14 @@ fn scope_keysets_and_saved_v2_plan_survive_open_and_restore() -> Result<()> {
         let row = &page["items"][0];
         assert_eq!(row["media_id"], 4);
         assert_eq!(row["has_manual_edit"], excluded);
-        assert_eq!(row["manual_decision"], if excluded { json!("Exclude") } else { Value::Null });
+        assert_eq!(
+            row["manual_decision"],
+            if excluded {
+                json!("Exclude")
+            } else {
+                Value::Null
+            }
+        );
     }
     verify_pages(&mut core, plan.project, plan.revision)?;
     core.catalog.restore(&backup)?;

@@ -599,31 +599,37 @@ internal sealed class PreviewWindow : Window
 
     // ---- Music: the tracks play one after another from the chosen start.
 
-    private ulong MusicTotalMs => (ulong)_tracks.Sum(track => (long)track.DurationMs);
+    internal static (int Track, double PositionMs)? MusicPositionAt(
+        IReadOnlyList<PreviewTrack> tracks, MusicOptions options, double videoMs)
+    {
+        // The encoder trims the joined tracks before looping their remaining duration.
+        double duration = tracks.Sum(track => (double)track.DurationMs) - options.StartMs;
+        if (duration <= 0 || (!options.LoopMusic && videoMs >= duration))
+        {
+            return null;
+        }
+        double position = options.StartMs + videoMs % duration;
+        for (int track = 0; track < tracks.Count; track++)
+        {
+            if (position < tracks[track].DurationMs)
+            {
+                return (track, position);
+            }
+            position -= tracks[track].DurationMs;
+        }
+        return null;
+    }
 
     private void SyncMusic(double videoMs)
     {
-        if (_tracks.Count == 0 || MusicTotalMs == 0)
+        if (MusicPositionAt(_tracks, _music, videoMs) is { } position)
         {
-            return;
+            PlayTrack(position.Track, TimeSpan.FromMilliseconds(position.PositionMs));
         }
-        double position = _music.StartMs + videoMs;
-        if (position >= MusicTotalMs)
+        else
         {
-            if (!_music.LoopMusic)
-            {
-                _player.Pause();
-                return;
-            }
-            position %= MusicTotalMs;
+            _player.Pause();
         }
-        int track = 0;
-        while (track < _tracks.Count - 1 && position >= _tracks[track].DurationMs)
-        {
-            position -= _tracks[track].DurationMs;
-            track++;
-        }
-        PlayTrack(track, TimeSpan.FromMilliseconds(position));
     }
 
     private void PlayTrack(int track, TimeSpan position)
@@ -640,22 +646,22 @@ internal sealed class PreviewWindow : Window
         _player.Play();
     }
 
+    internal static (int Track, double PositionMs)? AfterMusicTrack(
+        IReadOnlyList<PreviewTrack> tracks, MusicOptions options, int finishedTrack)
+    {
+        if (finishedTrack + 1 < tracks.Count)
+        {
+            return (finishedTrack + 1, 0);
+        }
+        return options.LoopMusic ? MusicPositionAt(tracks, options, 0) : null;
+    }
+
     private void NextTrack()
     {
-        if (!_clock.IsRunning || _tracks.Count == 0)
+        if (_clock.IsRunning && AfterMusicTrack(_tracks, _music, _playerTrack) is { } position)
         {
-            return;
+            PlayTrack(position.Track, TimeSpan.FromMilliseconds(position.PositionMs));
         }
-        int next = _playerTrack + 1;
-        if (next >= _tracks.Count)
-        {
-            if (!_music.LoopMusic)
-            {
-                return;
-            }
-            next = 0;
-        }
-        PlayTrack(next, TimeSpan.Zero);
     }
 
     private void FadeMusic(double videoMs)

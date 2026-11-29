@@ -252,8 +252,7 @@ impl RenderPlan {
     /// Moving photos and video clips are composed frame by frame and piped to
     /// the extended encoder suite instead of using an image sequence.
     pub fn needs_streaming(&self) -> bool {
-        self.motion != Motion::None
-            || self.slots.iter().any(|slot| slot.kind == SlotKind::Video)
+        self.motion != Motion::None || self.slots.iter().any(|slot| slot.kind == SlotKind::Video)
     }
 
     pub fn total_duration_ms(&self) -> u32 {
@@ -519,15 +518,7 @@ impl Renderer {
         control: &Control,
         locate: impl FnMut(AssetKey) -> Option<SourceLocation>,
     ) -> Result<Rendered, Error> {
-        self.render_with_soundtrack(
-            plan,
-            output,
-            &[],
-            protected_roots,
-            timeout,
-            control,
-            locate,
-        )
+        self.render_with_soundtrack(plan, output, &[], protected_roots, timeout, control, locate)
     }
 
     /// As `render`, with the backend-approved music files for
@@ -936,8 +927,16 @@ pub fn preview_frame(
         .prefix("preview-")
         .tempdir_in(work.path())?;
     let scratch = Directory::open(scratch.path(), false)?;
-    let snapshot =
-        staging::snapshot_source(location, 0, byte_length, sha256, &scratch, &[], &[work.path()], &runner)?;
+    let snapshot = staging::snapshot_source(
+        location,
+        0,
+        byte_length,
+        sha256,
+        &scratch,
+        &[],
+        &[work.path()],
+        &runner,
+    )?;
     let budget = WorkerBudget::default();
     let dimensions = preset.dimensions();
     let image = looment_images::decode_verified(snapshot.as_ref(), sha256, &budget)
@@ -951,7 +950,8 @@ pub fn preview_frame(
     let scale = f64::from(PREVIEW_LONG_SIDE) / f64::from(dimensions.0.max(dimensions.1));
     let width = (f64::from(dimensions.0) * scale).round() as u32;
     let height = (f64::from(dimensions.1) * scale).round() as u32;
-    let small = image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle);
+    let small =
+        image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle);
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 82)
         .encode_image(&small)
