@@ -35,6 +35,13 @@ cargo +1.100.0-x86_64-pc-windows-gnu test --locked --manifest-path crates/render
 
 BGM の統合試験（`renders_music_and_reuses_the_decoded_soundtrack` など）は、`LOOMENT_ENCODER_DIRECTORY` に登録済みの BGM 一式を指定して同じコマンドで実行する。P0-B を指定すると BGM の試験は失敗し、BGM の計画は `SoundtrackEncoder` で拒否される。
 
+動画素材と写真のズームの受入試験は、配布用の拡張版 FFmpeg で生成した MP4 を全フレーム復号する。音声付きの合成動画では中央1秒の色の順序と原音の除外を、縞模様の写真ではズームによる幅の変化とパンによる位置の変化を確認する。どちらも1080×1080、30 fps、30フレーム、1秒を検証する。BGM の試験では周波数の異なる3曲をつなぎ、開始位置を4秒に指定する。書き出した14秒の MP4 の音声を復号し、曲の切り替わりと6秒・12秒の折り返しの前後で周波数を照合する。
+
+```powershell
+$env:LOOMENT_ENCODER_DIRECTORY = (Resolve-Path out/encoder).Path
+cargo +1.100.0-x86_64-pc-windows-gnu test --locked --offline --release --manifest-path crates/renderer/Cargo.toml streaming_acceptance -- --ignored --test-threads=1
+```
+
 `LOOMENT_ENCODER_DIRECTORY` は合成素材統合試験用。P0-B の FFmpeg 9.1（`74e4393595cf2b5857f0da925c4e0dd74ea306e5`）と同じ SHA-256 一式、または登録済みの BGM 一式を受け付ける。配布版は [BGM 構成の SHA-256 台帳](../tools/encoder/binary-sha256-bgm.json) に一致する8ファイルを同梱する。別ビルドや未知の同梱 DLL は実行を拒否する。配布用ZIPには対応するFFmpegソース、ビルドレシピ、ライセンスを収録する。[P0-B のバイナリハッシュ](../tools/encoder/binary-sha256.json)
 
 ### Windows 実測

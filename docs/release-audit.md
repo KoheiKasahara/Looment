@@ -13,7 +13,11 @@ py -3.14 tools/release/collect.py --toolchain 1.100.0-x86_64-pc-windows-gnu `
   --report windows-source
 ```
 
-`check.py` は監査スクリプトの単体テスト、Cargo の fmt・test・build を実行する。既定は `crates/*` と並列ジョブ数2で、1ステップ180秒。必要なら `--manifest`、`--jobs`、`--step-timeout` で絞る。WPF も検査する場合は公式 SDK で一度 locked restore し、`--dotnet-project desktop/windows/Looment.Desktop.csproj` を指定する。`check.py` の WPF ビルドはキャッシュを使用する。50,000件測定、監査済み FFmpeg 実機試験、クラッシュ試験は通常のチェックに含めていない。GitHub Actions は追加していない。
+通常の `check.py` は監査スクリプトの単体テスト、プロトコル例、各クレートの fmt・test・build を実行する。整形エラーがあっても独立したテストを続け、最後に失敗項目をまとめて終了コード1を返す。既定は並列ジョブ数2、1ステップ180秒。初回ビルドが長い場合は `--step-timeout 600` を指定できる。複数のクレートでコンパイル済みの依存を共有するには、実行前に `$env:CARGO_TARGET_DIR = Join-Path $PWD 'out/pr-check/cargo'` を指定する。
+
+通常チェックは対話可能な Windows セッションで実行する。WPF テストを同梱のオフライン NuGet 設定と lock で復元し、Release ビルド後に標準操作・初回ガイド・かんたんモードの3試験を実行する。さらに専用の GUID を埋め込んだ合成テスト用ホストとワーカーを一時ディレクトリに配置し、Python 経由で索引、選別、編集、再起動を試す。`--manifest` を指定すると Rust の対象を絞り、実ホスト結合試験は desktop-host を含む場合に実行する。絞り込み時に WPF も実行するには `--dotnet-project desktop/windows/Looment.Desktop.csproj` を併用する。
+
+`--encoder-directory out/encoder` を加えると、登録済みの BGM 対応一式を使って動画素材・ズーム写真の MP4 を検証する。さらに、新しい個人用テストカタログと製品と同じ `encoder/` 配置で起動し、手動設定を介さず BGM 入り MP4 を生成してデコードする。大規模索引やエンコーダー強制終了の手順は[デスクトップ受入](desktop-acceptance.md)と[レンダラー受入](renderer-acceptance.md)に記載している。
 
 `collect.py` には配布用バイナリを作る Cargo manifest を `--manifest` で指定できる。省略時は `crates/*/Cargo.toml` のライブラリ単位の候補一覧になる。WPF と実際の配布候補が揃ったら、同一コミットで実ビルドし、明示したファイルだけをローカルの空フォルダーに揃える。次の引数を追加する。
 

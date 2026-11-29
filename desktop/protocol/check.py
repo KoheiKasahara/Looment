@@ -89,9 +89,13 @@ def check(full_schema):
             assert set(shape["required"]) <= data.keys() <= shape["properties"].keys()
             if "items" in data:
                 assert len(data["items"]) <= args["limit"]
-            if request["op"] == "thumbnail":
+            if request["op"] in ("thumbnail", "preview_frame"):
                 assert data["asset"] == args["asset"]
+            if request["op"] == "thumbnail":
                 thumbnail(data, limits["thumbnail_png_bytes"])
+            if request["op"] == "preview_frame":
+                jpeg = base64.b64decode(data["bytes"], validate=True)
+                assert data["mime"] == "image/jpeg" and jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")
         else:
             assert {"v", "id", "ok", "error"} == response.keys()
             assert set(response["error"]) <= {"code", "current_revision", "current_asset"}

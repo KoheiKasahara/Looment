@@ -109,6 +109,56 @@ fn personal_folder_requires_confirmation_and_survives_reopen() -> Test {
 }
 
 #[test]
+fn personal_folders_keep_their_active_registration_order_across_restarts() -> Test {
+    let (namespace, folder, catalog, worker) = setup()?;
+    drop(catalog);
+    let a = folder.join("A");
+    let b = folder.join("B");
+    fs::create_dir(&a)?;
+    fs::create_dir(&b)?;
+    let mut catalog = Catalog::open_desktop_sandbox(&namespace)?;
+    let mut enrollment = LocalSourceEnrollment::personal_local(&mut catalog)?;
+    let prompt = enrollment.prepare(a.clone(), LocalSourceIntent::Register)?;
+    let first = enrollment.confirm(&mut catalog, &worker, &prompt.confirmation_id)?;
+    let prompt = enrollment.prepare(b.clone(), LocalSourceIntent::Register)?;
+    let second = enrollment.confirm(&mut catalog, &worker, &prompt.confirmation_id)?;
+    assert_ne!(first, second);
+
+    // A v4 catalog restored folders by their original sources.rowid, even when
+    // its metadata-only rows had been inserted in a different order.
+    catalog.project_transaction::<_, rusqlite::Error>(|tx| {
+        tx.execute_batch("DROP TABLE metadata_only_sources;
+            CREATE TABLE metadata_only_sources (source_id TEXT PRIMARY KEY REFERENCES sources(id)) STRICT;
+            INSERT INTO metadata_only_sources SELECT id FROM sources ORDER BY rowid DESC;
+            PRAGMA user_version=4;")
+    })?;
+    drop(catalog);
+    let mut catalog = Catalog::open_desktop_sandbox(&namespace)?;
+    let mut enrollment = LocalSourceEnrollment::personal_local(&mut catalog)?;
+    assert_eq!(enrollment.sources(), &[first.clone(), second.clone()]);
+
+    enrollment.detach(&mut catalog, &first)?;
+    let prompt = enrollment.prepare(a, LocalSourceIntent::Register)?;
+    assert_eq!(
+        enrollment.confirm(&mut catalog, &worker, &prompt.confirmation_id)?,
+        first
+    );
+    let prompt = enrollment.prepare(b, LocalSourceIntent::Reconnect(second.clone()))?;
+    assert_eq!(
+        enrollment.confirm(&mut catalog, &worker, &prompt.confirmation_id)?,
+        second
+    );
+    let ordered = [second, first];
+    assert_eq!(enrollment.sources(), &ordered);
+    drop(catalog);
+    let mut catalog = Catalog::open_desktop_sandbox(&namespace)?;
+    let restored = LocalSourceEnrollment::personal_local(&mut catalog)?;
+    assert_eq!(restored.source(), Some(&ordered[0]));
+    assert_eq!(restored.sources(), &ordered);
+    Ok(())
+}
+
+#[test]
 fn personal_limit_counts_existing_assets_and_keeps_missing_history() -> Test {
     let (namespace, folder, catalog, worker) = setup()?;
     drop(catalog);
@@ -435,8 +485,10 @@ fn catalog_v1_open_and_restore_preserve_metadata_and_job_identity() -> Test {
     let ticket = scan(&mut catalog, &worker, &id, false)?.id;
     let retained = catalog.source_entries_page(&id, None, 10)?;
     catalog.project_transaction::<_, rusqlite::Error>(|tx| {
-        tx.execute_batch("DROP INDEX location_media_page; DROP TABLE metadata_only_sources;
-            DROP TABLE detached_sources; PRAGMA user_version=1;")
+        tx.execute_batch(
+            "DROP INDEX location_media_page; DROP TABLE metadata_only_sources;
+            DROP TABLE detached_sources; PRAGMA user_version=1;",
+        )
     })?;
     let old_backup = catalog.backup()?;
     drop(catalog);
@@ -449,7 +501,7 @@ fn catalog_v1_open_and_restore_preserve_metadata_and_job_identity() -> Test {
     let version = catalog.project_transaction::<_, rusqlite::Error>(|tx| {
         tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
     })?;
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     Ok(())
 }
 

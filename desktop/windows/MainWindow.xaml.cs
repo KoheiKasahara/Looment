@@ -62,7 +62,7 @@ public partial class MainWindow : Window
         _launchHost = launchHost ?? HostProcess.Launch;
         _expectedMode = syntheticTest ? "synthetic_only" : "personal_local";
         _showWelcomeOnLaunch = showWelcomeOnLaunch;
-        _preferences = preferences ?? UiPreferences.Default();
+        _preferences = preferences ?? UiPreferences.ForPath(null);
         _chooseExportDestination = chooseExportDestination ?? ChooseExportDestination;
         ChooseMusicFile = ShowMusicFileDialog;
         InitializeComponent();
@@ -838,9 +838,10 @@ public partial class MainWindow : Window
                 project_id = selected.Project,
                 name = copyName.Trim()
             });
-            _preferences.CopyProjectMusic(selected.Project, duplicated.Project.Project);
+            bool musicCopied = _preferences.CopyProjectMusic(selected.Project, duplicated.Project.Project);
             await LoadProjectsAsync(null);
-            ShowStatus($"プロジェクト「{duplicated.Project.Settings.Name}」を複製しました。");
+            string message = $"プロジェクト「{duplicated.Project.Settings.Name}」を複製しました。";
+            ShowStatus(musicCopied ? message : message + "BGM の設定を保存できませんでした。", warning: !musicCopied);
         });
     }
 
@@ -864,13 +865,14 @@ public partial class MainWindow : Window
         await RunAsync(async () =>
         {
             await CallAsync<ProjectDeleted>("project_delete", new { project_id = selected.Project });
-            _preferences.RemoveProjectMusic(selected.Project);
+            bool musicRemoved = _preferences.RemoveProjectMusic(selected.Project);
             if (_view?.Project.Project == selected.Project)
             {
                 ClearCurrentProject();
             }
             await LoadProjectsAsync(null);
-            ShowStatus($"プロジェクト「{selected.Name}」を削除しました。");
+            string message = $"プロジェクト「{selected.Name}」を削除しました。";
+            ShowStatus(musicRemoved ? message : message + "BGM の設定を削除できませんでした。", warning: !musicRemoved);
         });
     }
 

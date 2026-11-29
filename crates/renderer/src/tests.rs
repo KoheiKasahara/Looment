@@ -6,6 +6,8 @@ use super::*;
 
 #[path = "release_acceptance.rs"]
 mod release_acceptance;
+#[path = "streaming_acceptance.rs"]
+mod streaming_acceptance;
 pub(super) use release_acceptance::DestinationWriter;
 
 fn synthetic(red: u8) -> Vec<u8> {
@@ -314,14 +316,16 @@ fn renders_more_than_120_photos() {
     let scratch = Scratch::new(121);
     let renderer = verified_renderer(&scratch);
     let spec = plan(121, Preset::Landscape1080p, &scratch.assets);
-    let result = renderer.render(
-        spec,
-        &scratch.output.join("121-photos.mp4"),
-        &scratch.protected(),
-        Duration::from_secs(300),
-        &Control::default(),
-        |key| scratch.resolve(key),
-    ).unwrap();
+    let result = renderer
+        .render(
+            spec,
+            &scratch.output.join("121-photos.mp4"),
+            &scratch.protected(),
+            Duration::from_secs(300),
+            &Control::default(),
+            |key| scratch.resolve(key),
+        )
+        .unwrap();
     assert_eq!(result.frame_count, 121 * FPS);
     assert_eq!(result.duration_seconds, 121);
     scratch.assert_unchanged();
@@ -607,6 +611,15 @@ fn checks_registered_storage_and_output_roots_without_touching_declared_provider
 }
 
 fn synthetic_wav(sample_rate: u32, channels: u16, tenths: u32) -> Vec<u8> {
+    synthetic_tones(sample_rate, channels, tenths, |_| 440.0)
+}
+
+fn synthetic_tones(
+    sample_rate: u32,
+    channels: u16,
+    tenths: u32,
+    tone_hz: impl Fn(u32) -> f64,
+) -> Vec<u8> {
     let frames = sample_rate * tenths / 10;
     let data = frames * u32::from(channels) * 2;
     let mut wav = Vec::with_capacity(44 + data as usize);
@@ -623,7 +636,8 @@ fn synthetic_wav(sample_rate: u32, channels: u16, tenths: u32) -> Vec<u8> {
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&data.to_le_bytes());
     for frame in 0..frames {
-        let phase = f64::from(frame) * 440.0 * std::f64::consts::TAU / f64::from(sample_rate);
+        let phase =
+            f64::from(frame) * tone_hz(frame) * std::f64::consts::TAU / f64::from(sample_rate);
         let sample = (phase.sin() * 8_000.0) as i16;
         for _ in 0..channels {
             wav.extend_from_slice(&sample.to_le_bytes());

@@ -45,6 +45,12 @@ py -B crates/desktop-host/tests/windows_host.py --namespace $env:LOOMENT_SYNTHET
 
 `--encoder` に P0-B を指定すると、BGM 付きの要求が `encoder_soundtrack_required` で拒否されることを確認する。登録済みの BGM 一式を指定すると、合成 WAV を BGM にした書き出し、読めない形式と存在しないファイルの拒否、AAC 48kHz・2ch の音声と全編デコード、エンコード中の取り消し後に元の音楽ファイルを消してからのリトライまでを確認する。
 
+個人用ホストの初回書き出しは `windows_personal_local.py` で検証する。ビルド時に `LOOMENT_PERSONAL_TEST_NAMESPACE` へ新しいGUIDを設定し、通常のfeature構成で作ったホストとワーカーを同じ試験用ディレクトリに配置する。その直下の `encoder/` に配布用のBGM対応一式を置く。ホストは初回起動で同梱一式を検出する。試験は手動設定が空のデータベースで合成WAVと写真からMP4を書き出し、H.264のフレーム数、AACのチャンネル数とサンプルレート、復号した音声に音があることを確認する。同じ試験で複数フォルダーの登録・除外・再追加を行い、再起動後のフォルダーIDと登録順を照合する。
+
+```powershell
+py -B crates/desktop-host/tests/windows_personal_local.py --host (Join-Path $testApp 'looment-desktop-host.exe') --scratch $newScratchDirectory --namespace $env:LOOMENT_PERSONAL_TEST_NAMESPACE
+```
+
 40枠を超える候補ページの試験では、新しい試験用GUIDに加えてビルド時に `LOOMENT_SYNTHETIC_TEST_WIDE=1` を設定し、ホストをビルドする。生成写真を50枚追加して48採用枠を作り、全候補・採用・不採用の全ページを保存済み枠と照合する。日付・イベント補正とUndo、再起動後の採用状態を同じホストで確認する。
 
 ```powershell

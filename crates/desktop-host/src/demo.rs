@@ -37,12 +37,7 @@ pub fn settings() -> ProjectSettings {
 }
 
 pub fn personal_settings() -> ProjectSettings {
-    ProjectSettings::new(
-        "写真の振り返り".into(),
-        None,
-        None,
-        30,
-    )
+    ProjectSettings::new("写真の振り返り".into(), None, None, 30)
 }
 
 #[cfg(feature = "synthetic-test")]

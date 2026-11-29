@@ -66,16 +66,14 @@ docs/               設計・仕様・運用ドキュメント（初期調査・
 ## テストと検証
 
 ```powershell
-# プロトコル定義とリリース監査ツールの単体テスト
-python desktop/protocol/check.py
-python -m unittest discover -s tools/release -p "test_*.py"
-
-# WPF アプリのビルド
-dotnet build desktop/windows/Looment.Desktop.csproj -c Release --no-restore
-
-# Rust クレートの一括チェック（fmt / test / build）
+# Windows の通常チェック（Rust 全クレート、プロトコル、WPF の実画面、実ホストとワーカー）
 python tools/release/check.py --toolchain 1.100.0-x86_64-pc-windows-gnu
+
+# 同梱エンコーダーを使い、初回起動時の BGM 付き MP4・動画素材・ズームも検証
+python tools/release/check.py --toolchain 1.100.0-x86_64-pc-windows-gnu --encoder-directory out/encoder --step-timeout 600
 ```
+
+対話可能な Windows デスクトップから実行します。WPF の標準操作、初回ガイド、かんたんモードを個別に起動します。実ホストの結合試験は毎回専用のカタログと合成素材を使います。対象クレートの絞り込みとオフライン環境の準備は [検証手順](docs/release-audit.md) を参照してください。
 
 ## ドキュメント
 

@@ -208,8 +208,8 @@ public partial class MainWindow
                 MusicInfo info = await CallAsync<MusicInfo>("music_inspect", new { music_path = dialog.FileName });
                 _extraMusic.Add((dialog.FileName, info));
                 RecomputeMusicInfo();
-                PersistCurrentProjectMusic();
                 ShowStatus($"「{Path.GetFileName(dialog.FileName)}」を {_extraMusic.Count + 1} 曲目に追加しました。BGM は合計 {DurationFormatting.Span(_musicInfo?.DurationMs ?? 0)} です。");
+                PersistCurrentProjectMusic();
             }
         });
     }
@@ -346,17 +346,19 @@ public partial class MainWindow
             return;
         }
         long projectId = _view.Project.Project;
-        if (_music is null)
+        SavedProjectMusic? music = null;
+        if (_music is not null)
         {
-            _preferences.SaveProjectMusic(projectId, null);
-            return;
+            var tracks = new List<string> { _music };
+            tracks.AddRange(_extraMusic.Select(track => track.Path));
+            uint startMs = ReadMusicStartMs() ?? 0;
+            ushort volume = (ushort)Math.Clamp((int)Math.Round(MusicVolumeSlider?.Value ?? 100), 10, 200);
+            music = new SavedProjectMusic(tracks, startMs, volume, MusicLoopCheck?.IsChecked == true);
         }
-        var tracks = new List<string> { _music };
-        tracks.AddRange(_extraMusic.Select(track => track.Path));
-        uint startMs = ReadMusicStartMs() ?? 0;
-        ushort volume = (ushort)Math.Clamp((int)Math.Round(MusicVolumeSlider?.Value ?? 100), 10, 200);
-        bool loop = MusicLoopCheck?.IsChecked == true;
-        _preferences.SaveProjectMusic(projectId, new SavedProjectMusic(tracks, startMs, volume, loop));
+        if (!_preferences.SaveProjectMusic(projectId, music))
+        {
+            ShowStatus("BGM の設定を保存できませんでした。今回のプレビューと書き出しには反映されます。", warning: true);
+        }
     }
 
     private async Task RestoreProjectMusicAsync(long projectId)

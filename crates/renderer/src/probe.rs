@@ -248,7 +248,8 @@ pub(crate) fn clip_info(bytes: &[u8]) -> Option<ClipInfo> {
         (width, height)
     };
     let seconds = |text: &serde_json::Value| text.as_str()?.parse::<f64>().ok();
-    let duration = seconds(&stream["duration"]).or_else(|| seconds(&value["format"]["duration"]))?;
+    let duration =
+        seconds(&stream["duration"]).or_else(|| seconds(&value["format"]["duration"]))?;
     if !duration.is_finite() || duration <= 0.0 || duration > 24.0 * 3600.0 {
         return None;
     }

@@ -200,7 +200,14 @@ impl VerifiedEncoder {
             "s16le",
             "audio.pcm",
         ]);
-        runner.run(&self.ffmpeg, work.path(), &args, Phase::Soundtrack, 0, || {})?;
+        runner.run(
+            &self.ffmpeg,
+            work.path(),
+            &args,
+            Phase::Soundtrack,
+            0,
+            || {},
+        )?;
         Ok(())
     }
 
