@@ -27,12 +27,13 @@ pub fn embedded_heic_preview(bytes: &[u8]) -> Result<Vec<u8>, Skip> {
         return Err(Skip::UnsupportedFormat);
     }
     let decoded = wic::decode_thumbnail(bytes, (thumb.width, thumb.height))?;
-    let orientation =
-        if thumb.width != thumb.height && (decoded.0, decoded.1) == (thumb.height, thumb.width) {
-            1
-        } else {
-            thumb.orientation()
-        };
+    let orientation = if thumb.width != thumb.height
+        && (decoded.width, decoded.height) == (thumb.height, thumb.width)
+    {
+        1
+    } else {
+        thumb.orientation()
+    };
     let pixels = heif_pixels(bytes, &thumb, decoded)?;
     list_png(&pixels, orientation)
 }
