@@ -358,8 +358,11 @@ public partial class MainWindow
         {
             project_id = plan.Project, selection_revision = plan.Revision, after, limit = PageSize
         });
-        NoticesList.ItemsSource = Bounded(page, PageSize);
+        List<NoticeEntry> entries = Bounded(page, PageSize);
+        NoticesList.ItemsSource = entries;
         _noticesNext = page.NextAfter;
+        ClearMissingButton.Visibility = entries.Any(entry => entry.Notice.Name == "MissingTarget") || page.NextAfter is not null
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async Task RegenerateAsync()
@@ -914,6 +917,48 @@ public partial class MainWindow
         {
             await RunAsync(() => ClearPhotoEditsAsync(key));
         }
+    }
+
+    private async void ClearMissingNotices(object sender, RoutedEventArgs args) =>
+        await RunAsync(ClearMissingPhotoEditsCoreAsync);
+
+    /// Clears every saved choice ("必ず入れる", "使わない", order, date, ...) on
+    /// photos that no registered folder holds any more, typically after a folder
+    /// was removed. Such a choice cannot be applied, and a forcing one holds the
+    /// MP4 export, so this is the one-step way out. Undo brings them back.
+    private async Task ClearMissingPhotoEditsCoreAsync()
+    {
+        if (_view?.Plan is not { } plan)
+        {
+            return;
+        }
+        var missing = new List<AssetKey>();
+        long? after = null;
+        do
+        {
+            Page<NoticeEntry> page = await CallAsync<Page<NoticeEntry>>("notices_page", new
+            {
+                project_id = plan.Project, selection_revision = plan.Revision, after, limit = PageSize
+            });
+            missing.AddRange(Bounded(page, PageSize)
+                .Where(entry => entry.Notice.Name == "MissingTarget")
+                .Select(entry => entry.Notice.Target));
+            after = page.NextAfter;
+        } while (after is not null);
+        AssetKey[] keys = missing.Distinct().ToArray();
+        if (keys.Length == 0)
+        {
+            ShowStatus("見つからない写真への指定はありませんでした。「確認が必要」の内容を確認してください。", warning: true);
+            return;
+        }
+        await ApplyCoreAsync(keys.Select(Edits.Clear).ToArray(), onSaved: () =>
+        {
+            foreach (AssetKey key in keys)
+            {
+                _sessionEdits.Remove(key);
+            }
+        });
+        ShowStatus($"見つからない写真 {keys.Length:N0} 枚への指定を解除しました。「元に戻す」で取り消せます。");
     }
 
     private Task SetPhotoDecisionAsync(AssetKey key, string decision) =>

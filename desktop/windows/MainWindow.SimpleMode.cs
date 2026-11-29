@@ -727,7 +727,8 @@ public partial class MainWindow
             ulong totalMs = settings?.TotalDurationMs(plan.SlotCount) ?? (ulong)plan.SlotCount * 1000;
             string orientation = Labels.Output(settings?.Output ?? "Landscape1080p");
             string bgm = _music is not null ? $"・BGM：♪ {Path.GetFileName(_music)}" : "・BGM なし";
-            SimpleSaveHeading.Text = _exportedOnce ? "ムービーを作成しました！" : "ムービーの準備ができました！";
+            SimpleSaveHeading.Text = _exportedOnce ? "ムービーを作成しました！"
+                : plan.BlockingNotices > 0 ? "保存の前に確認が必要です" : "ムービーの準備ができました！";
             SimpleSaveSummary.Text = $"写真 {plan.SlotCount} 枚 ・ {DurationFormatting.Span(totalMs)} ・ {orientation}{bgm}";
         }
 
@@ -735,7 +736,8 @@ public partial class MainWindow
         SimpleBlockingBanner.Visibility = hasBlocking ? Visibility.Visible : Visibility.Collapsed;
         if (hasBlocking)
         {
-            SimpleBlockingText.Text = $"保存する前に確認が必要な項目が {plan!.BlockingNotices} 件あります。詳細モードで確認・解消できます。";
+            SimpleBlockingText.Text = $"保存する前に確認が必要な項目が {plan!.BlockingNotices} 件あります。" +
+                "外したフォルダーの写真への指定が残っている場合は、「見つからない写真の指定を解除」で解消できます。";
         }
 
         bool needsEncoder = _encoder is not null && _encoder.State != "verified";

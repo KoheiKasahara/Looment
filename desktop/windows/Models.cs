@@ -41,8 +41,8 @@ internal sealed record TitleSlide(
 internal sealed record MusicInfo(string Format, ulong DurationMs);
 
 internal sealed record ProjectSettings(
-    string Name, WireDay? First, WireDay? Last, uint Target, uint? PerMonth, uint PerDay,
-    uint PerEvent, bool GroupBursts, string Output,
+    string Name, WireDay? First, WireDay? Last, uint Target, uint? PerMonth, uint? PerDay,
+    uint? PerEvent, bool GroupBursts, string Output,
     uint PhotoDurationMs = 1000, string Transition = "None", uint TransitionDurationMs = 500,
     bool ShowCaptureDate = false, TitleSlide? OpeningSlide = null, TitleSlide? EndingSlide = null,
     string PhotoFit = "Letterbox", string Motion = "None")

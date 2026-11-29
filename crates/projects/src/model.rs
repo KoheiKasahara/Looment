@@ -236,9 +236,11 @@ pub struct ProjectSettings {
     pub first: Option<LocalDay>,
     pub last: Option<LocalDay>,
     pub target: u32,
+    /// Caps per month, day and event. `None` is automatic: no cap, while the
+    /// selection still spreads photos evenly over months, days and events.
     pub per_month: Option<u32>,
-    pub per_day: u32,
-    pub per_event: u32,
+    pub per_day: Option<u32>,
+    pub per_event: Option<u32>,
     pub group_bursts: bool,
     pub output: OutputLayout,
     #[serde(
@@ -273,8 +275,8 @@ impl ProjectSettings {
             last,
             target,
             per_month: None,
-            per_day: 3,
-            per_event: 2,
+            per_day: None,
+            per_event: None,
             group_bursts: true,
             output: OutputLayout::Landscape1080p,
             photo_duration_ms: DEFAULT_PHOTO_DURATION_MS,
@@ -319,8 +321,8 @@ impl ProjectSettings {
             period: engine::Period { first, last },
             target: self.target,
             per_month: self.per_month,
-            per_day: self.per_day,
-            per_event: self.per_event,
+            per_day: self.per_day.unwrap_or(u32::MAX),
+            per_event: self.per_event.unwrap_or(u32::MAX),
             similarity: self
                 .hash_gate()
                 .map_or(engine::Similarity::Disabled, |gate| {

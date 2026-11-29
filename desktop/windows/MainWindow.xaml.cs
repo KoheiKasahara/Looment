@@ -698,6 +698,7 @@ public partial class MainWindow : Window
         NextNoticesButton.IsEnabled = project && _noticesNext is not null;
         NextNoticesButton.Visibility = _noticesNext is not null ? Visibility.Visible : Visibility.Collapsed;
         ClearNoticeButton.IsEnabled = project && NoticesList.SelectedItem is NoticeEntry { Notice.BlocksExport: true };
+        ClearMissingButton.IsEnabled = SimpleClearMissingButton.IsEnabled = project && _view!.Plan is not null;
         SwapButton.IsEnabled = project && BurstSlotPicker.SelectedItem is SelectionSlot &&
             BurstList.SelectedItem is PhotoCard { Selected: false, Asset: not null };
         SplitBurstButton.IsEnabled = project && _burstCanSplit && BurstSlotPicker.SelectedItem is SelectionSlot { BurstAnchor: not null } &&
@@ -1065,8 +1066,8 @@ public partial class MainWindow : Window
             FirstDate.SelectedDate = settings.First?.ToDateTime();
             LastDate.SelectedDate = settings.Last?.ToDateTime();
             TargetCount.Text = settings.Target.ToString(CultureInfo.InvariantCulture);
-            DayLimit.Text = settings.PerDay.ToString(CultureInfo.InvariantCulture);
-            EventLimit.Text = settings.PerEvent.ToString(CultureInfo.InvariantCulture);
+            DayLimit.Text = settings.PerDay?.ToString(CultureInfo.InvariantCulture) ?? "";
+            EventLimit.Text = settings.PerEvent?.ToString(CultureInfo.InvariantCulture) ?? "";
             MonthLimit.Text = settings.PerMonth?.ToString(CultureInfo.InvariantCulture) ?? "";
             Layout.SelectedIndex = settings.Output switch
             {
@@ -1213,8 +1214,7 @@ public partial class MainWindow : Window
         DateTime? first = FirstDate.SelectedDate;
         DateTime? last = LastDate.SelectedDate;
         if (string.IsNullOrWhiteSpace(SettingsName.Text) || first > last ||
-            !uint.TryParse(TargetCount.Text, out uint target) || target == 0 ||
-            !uint.TryParse(DayLimit.Text, out uint perDay) || !uint.TryParse(EventLimit.Text, out uint perEvent))
+            !uint.TryParse(TargetCount.Text, out uint target) || target == 0)
         {
             ShowStatus("タイトル・期間（開始日≦終了日）・枚数の入力を確認してください。", warning: true);
             return null;
@@ -1224,15 +1224,11 @@ public partial class MainWindow : Window
             ShowStatus("1枚の表示秒数は 0.5〜10.0 秒（0.1秒刻み）で入力してください。", warning: true);
             return null;
         }
-        uint? perMonth = null;
-        if (!string.IsNullOrWhiteSpace(MonthLimit.Text))
+        if (!TryReadLimit(DayLimit.Text, "1日あたりの上限", out uint? perDay) ||
+            !TryReadLimit(EventLimit.Text, "場面ごとの上限", out uint? perEvent) ||
+            !TryReadLimit(MonthLimit.Text, "1か月の上限", out uint? perMonth))
         {
-            if (!uint.TryParse(MonthLimit.Text, out uint limit))
-            {
-                ShowStatus("1か月の上限は数字か空欄にしてください。", warning: true);
-                return null;
-            }
-            perMonth = limit;
+            return null;
         }
         ProjectSettings? existing = _view?.Project.Settings;
         return new ProjectSettings(
@@ -1252,6 +1248,24 @@ public partial class MainWindow : Window
             existing?.EndingSlide,
             existing?.PhotoFit ?? "Letterbox",
             existing?.Motion ?? "None");
+    }
+
+    /// A blank limit is automatic: no cap, and the selection still spreads the
+    /// photos evenly. A number is a cap the selection never exceeds.
+    private bool TryReadLimit(string text, string label, out uint? limit)
+    {
+        limit = null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return true;
+        }
+        if (!uint.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out uint value) || value == 0)
+        {
+            ShowStatus($"{label}は 1 以上の数字にするか、空欄（自動）にしてください。", warning: true);
+            return false;
+        }
+        limit = value;
+        return true;
     }
 
     private async void SaveSettings(object sender, RoutedEventArgs args) => await SaveSettingsCoreAsync(andPlan: false);

@@ -34,7 +34,7 @@ WPF は、期待するモードのホストであることを確かめてから�
 | --- | --- | --- |
 | 接続 | `hello` | モードの確認 |
 | プロジェクト | `projects_page`、`project_get`、`project_create`、`project_duplicate`、`project_delete` | 一覧・取得・作成・複製（設定だけをコピー）・削除 |
-| 設定 | `project_settings` | 期間・枚数・上限・出力・表示秒数・切替・撮影日の表示・前後のスライド・写真の収め方・動き。`reselect:true` で選別し直すところまで 1 回で保存する |
+| 設定 | `project_settings` | 期間・枚数・上限（`per_month`・`per_day`・`per_event` は `null` で自動：上限なしで偏りなく配分）・出力・表示秒数・切替・撮影日の表示・前後のスライド・写真の収め方・動き。`reselect:true` で選別し直すところまで 1 回で保存する |
 | 写真フォルダー | `local_sources_get`、`local_source_prepare`、`local_source_confirm`、`local_source_remove` | 登録できるかの確認、フォルダーの登録・再指定（確認 ID による 2 段階）、一覧から外す |
 | 走査と解析 | `scan_start`、`local_source_analysis_prepare`、`local_source_analysis_confirm` | 写真一覧の読み取り、件数を確認したうえでの解析の開始 |
 | 一覧 | `sources_page`、`source_entries_page`、`catalog_page` | フォルダーの状態、フォルダー内の項目（形式と読み取り状態）、解析済みの素材 |
