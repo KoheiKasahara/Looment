@@ -2,7 +2,7 @@
 # Builds the public Windows x64 ZIP from a verified developer build and its release
 # evidence, then writes the ZIP, the FFmpeg source and SHA256SUMS.txt to out/release/.
 # Run it from the clean commit used by tools/dev/Build.ps1 -LinkMaps and
-# tools/release/collect.py (docs/release-offline.md). Nothing is uploaded.
+# tools/release/collect.py (docs/release.md). Nothing is uploaded.
 param(
     # A build folder under out/local-demo. Without it, the newest Looment package build.
     [string] $Build,

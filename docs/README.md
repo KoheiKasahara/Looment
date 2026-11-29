@@ -1,31 +1,27 @@
-# Looment ドキュメント一覧
+# Looment ドキュメント
 
-## 設計・アーキテクチャ
+ダウンロード・動作環境・使い方は [リポジトリの README](../README.md) を参照してください。配布 ZIP に入れている利用者向けの案内は [`packaging/はじめにお読みください.txt`](../packaging/はじめにお読みください.txt) です。
 
-- [アーキテクチャ決定](architecture-decision.md) — WPF + Rust ホスト + SQLite + FFmpeg 構成の決定理由
-- [デスクトップ UI (`desktop/windows`)](desktop.md) — WPF クライアントの画面構成と操作フロー
-- [デスクトップホスト (`crates/desktop-host`)](desktop-host.md) — JSON Lines v1 ホストとプロセス境界（[プロトコル仕様](../desktop/protocol/README.md)）
-- [カタログ・メディアワーカー (`crates/catalog`)](catalog-runtime.md) — SQLite 索引、NTFS ガード、隔離ワーカー
-- [ローカル保存元の登録境界](local-source-enrollment.md) — ローカル NTFS 検証と同期フォルダー境界
-- [プロジェクト・選別履歴 (`crates/projects`)](projects.md) — プロジェクト設定、手動編集、Undo/Redo、再選別
-- [MP4 レンダラー (`crates/renderer`)](renderer.md) — フレーム合成、BGM 処理、安全な MP4 公開
-- [エンコーダー（FFmpeg）の準備](encoder.md) — 検証済み FFmpeg 9.1 のビルドレシピとハッシュ台帳
+## 設計
 
-## 検証・リリース監査
+- [アーキテクチャ](architecture.md) — プロセス構成、処理の流れ、データの保存場所、プライバシーと安全性の設計、既知の制限
+- [デスクトップ UI](desktop.md) — かんたんモードと詳細モードの画面、プレビュー、キーボード操作、ホストとの接続
+- [デスクトップホスト](desktop-host.md) — ビルドの種類、扱う範囲、ジョブ、書き出し
+- [通信プロトコル v1](../desktop/protocol/README.md) — WPF とホストの JSON Lines の約束
+- [カタログとメディアワーカー](catalog-runtime.md) — SQLite のカタログ、走査、解析、ワーカー、サムネイル
+- [写真フォルダーの登録と解析の承認](local-source-enrollment.md) — 確認画面を経た登録と解析の流れ
+- [写真の自動選別](selection.md) — 完全一致・連写・イベント・日付の配分の規則
+- [プロジェクトと編集履歴](projects.md) — 設定、手動編集、Undo/Redo、選別結果の保存
+- [MP4 レンダラー](renderer.md) — 画面の作り方、BGM、書き出しの検査と保存
+- [エンコーダー（FFmpeg）](encoder.md) — 同梱する FFmpeg の構成、再現ビルド、対応ソース
 
-- [オフライン導入と受入](release-offline.md) — Windows x64 でのオフライン導入・受入チェックリスト
-- [公開リリース手順](release-offline.md#公開リリース手順) — 版の更新、`Package.ps1` による配布 ZIP の作成、タグと GitHub Releases への添付
-- [利用者向けの案内](../packaging/はじめにお読みください.txt) — 配布 ZIP に入れる「はじめにお読みください.txt」（動作環境・展開・更新・アンインストール）
-- [配布前監査](release-audit.md) — SBOM・第三者ライセンス通知・ネイティブリンク監査手順
-- [OSS ライセンス・配布条件](oss-license-matrix.md) — 主要 OSS のライセンスと配布時の確認事項
-- [デスクトップ書き出し受入](desktop-acceptance.md) — WPF 統合書き出し受入の記録
-- [実索引と候補ページの 5 万件試験](desktop-index-scale.md) — 大規模カタログのページング検証
-- [レンダラー Windows 受入](renderer-acceptance.md) — 120 枠・異常停止復旧・ネイティブ再生検証
-- [Windows プロセスエラーモード観測](windows-launch-mode.md) — 子プロセスへのエラーモード継承検証
+## 開発とリリース
 
-## アーカイブ (`docs/archive/`)
+- [テストと検証](testing.md) — `check.py`、クレートのテスト、WPF の受入テスト、実ホストの結合テスト
+- [公開リリース手順](release.md) — 版の更新、配布 ZIP の作成、リリースごとの確認、GitHub Releases への公開
+- [配布前監査](release-audit.md) — SBOM、第三者表示、ネイティブコードの監査
+- [ライセンスと第三者ソフトウェア](licenses.md) — 同梱物のライセンスと考え方
 
-初期の技術調査、設計仮案、各 PoC（P0-A〜P0-E）の検証記録は `docs/archive/` に整理して保管しています。
+## 記録
 
-- 初期構想・調査：`product-requirements.md`, `architecture-draft.md`, `research-brief.md`, `research-report.md`, `oss-candidates.md`, `mvp-plan.md`, `open-questions.md`
-- PoC 記録：`poc-webview.md`, `poc-native-preview.md`, `poc-encoder.md`, `poc-encoder-native.md`, `poc-images.md`, `poc-selection.md`, `poc-catalog.md`
+- [開発の経緯](history.md) — v1.0.0 までの初期調査・PoC・受入試験の記録（現在の仕様ではありません）

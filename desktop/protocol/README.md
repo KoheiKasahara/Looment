@@ -1,52 +1,89 @@
-# Looment ローカルデスクトップ通信 v1
+# Looment デスクトップ通信プロトコル v1
 
-WPFとRustホストが共用する契約は [v1.schema.json](v1.schema.json)。操作の `args` と正常な `data` の型は `x-operations`、共有上限は `x-limits` にある。[v1.fixtures.json](v1.fixtures.json) には全操作の合成例と版競合・書き出し拒否の例がある。実装のテストは同じファイルを参照する。
+WPF の画面（`Looment.Desktop.exe`）と Rust のホスト（`looment-desktop-host.exe`）の間の通信の約束です。定義は [`v1.schema.json`](v1.schema.json) にあり、操作ごとの `args` と正常時の `data` の型は `x-operations`、共通の上限は `x-limits` にあります。[`v1.fixtures.json`](v1.fixtures.json) には、すべての操作の合成例と、版の競合や書き出しの拒否などの例があります。WPF とホストのテストも同じファイルを使います。
 
-UTF-8（BOMなし）の標準入力／標準出力を使う。1行に1レコード、区切りはLF。CRLFも受理できる。行上限は改行を除いて要求64KiB、応答1MiB。要求IDは実行中に重複させない。要求ごとに同じIDの応答を1件返す。UIは非同期で送受信し、ジョブ操作の完了はポーリングする。想定外の版、ID不一致、無効なUTF-8、上限超過、途中EOFは読込を終了して再接続する。
+## 伝送
+
+- ホストの標準入力と標準出力を使います。UTF-8（BOM なし）で、1 行に 1 レコード、区切りは LF です（CRLF も受け付けます）。
+- 1 行の上限は改行を除いて、要求 64 KiB、応答 1 MiB です。
+- 要求の ID は、実行中の要求と重ならないようにします。ホストは要求ごとに、同じ ID の応答を 1 件返します。
+- 画面は非同期で送受信し、ジョブの完了は `job_get` で確かめます。
+- 想定外の版、ID の不一致、不正な UTF-8、上限の超過、途中の EOF を受け取った側は、読み込みをやめて接続し直します。
 
 ```json
 {"v":1,"id":1,"op":"project_get","args":{"project_id":1}}
 {"v":1,"id":1,"ok":false,"error":{"code":"project_missing"}}
 ```
 
-標準出力は応答だけを返す。エラーは固定コードと、必要に応じた現在版または現在素材キーを含む。生の例外・パス・stderr・SQLは応答しない。 `project_revision_changed` の `current_revision` を受けたら現在の画面を読み直す。利用者の編集は新しい版に自動で再適用しない。`selection_asset_changed` も同様に素材を再取得する。
+標準出力には応答だけを書きます。エラーは固定のコードと、必要な場合は現在の版や素材のキーだけを返し、例外の内容・パス・標準エラー出力・SQL は返しません。`project_revision_changed` を受け取ったら、`current_revision` を使って画面を読み直します。利用者の編集を新しい版に自動で適用し直すことはしません。`selection_asset_changed` の場合も、素材を読み直します。
 
-| 操作 | 使い方 |
-|---|---|
-| `hello`、`demo_create` | 起動時に指定したモードと一致するホストを確認し、そのモードのプロジェクトを作る |
-| `projects_page`、`project_get`、`project_settings` | 保存済みプロジェクトを開き、期間・枠・出力・1枚の表示秒数・切替アニメーション・前後文字スライドを編集する。`reselect:true` で再選別まで1回で保存する |
-| `sources_page`、`scan_start`、`source_entries_page`、`catalog_page` | 許可された保存元を確認・再走査し、未対応形式（WebP・AVIF など）や未取得・利用不能な項目、登録済み素材を読む。個人用フォルダーは `display_name` にフォルダー名（最後の1階層だけ）を返す |
-| `preview_frame` | 承認済みの素材を、書き出しと同じ出力サイズ・写真の収め方で長辺960pxのJPEGにして返す。文字・ズーム・切替は WPF が描く |
-| `local_source_remove` | 個人用フォルダーを一覧から外す。ファイルとカタログの記録は残し、同じフォルダーを再登録すると引き継ぐ |
-| `project_candidates_page` | 版指定の候補を全候補・採用・不採用でページ取得する |
-| `thumbnail` | 承認済みの `media_id` と `revision_id` を指定し、PNGを1枚取得する |
-| `reselect`、`plan_page`、`notices_page`、`burst_members_page` | 選別を現行版に保存し、採用順・理由・要確認項目と連写内の候補を版指定で読む |
-| `apply_edits`、`undo`、`redo` | #7の編集バッチ（写真キャプション含む）、履歴操作を現行版に適用する。`reselect:true` で再選別まで1回で保存する |
-| `encoder_get`、`encoder_configure` | 状態を確認し、利用者が選択したディレクトリ内の信頼済みバイナリをハッシュ照合する。`soundtrack:true` は BGM を付けられる一式、`extended:true` はズーム・パンと動画素材も書き出せる一式 |
-| `music_inspect` | 利用者が選んだローカルの音楽ファイル（MP3・M4A・FLAC・WAV）の形式と再生時間（ミリ秒）を返す。パスやタグは返さない |
-| `export_start`、`job_get`、`job_cancel`、`job_retry` | 確定済みの選別版で書き出しを開始し、走査／書き出しの状態を監視・制御する。任意の `music_path` で BGM を付け、`extra_music_paths`（最大4曲）を続けて流し、`music_options` で開始位置・音量・くり返しを指定する |
-| `jobs_page` | 起動後も、許可されたプロジェクトのジョブを新しい順に取得する |
+## モード
 
-ページは最大100件とし、最初は `after:null`、次は前ページの `next_after` を渡す。末尾は `next_after:null`。採用順と要確認項目は変更されない `selection_revision` を指定する。保存元の項目は `location_id` でページ化し、未対応などで素材キーが未確定ならnullを返す。サムネイル要求は画面上の表示対象だけを行い、最大512KiBのPNGをBase64で返す。受信側は復号後のbyte数と寸法を検証する。日時の `offset_minutes:null` は不明のまま扱い、ファイル変更時刻は撮影時刻と区別する。 `source_mtime_100ns` はUTCのWindows FILETIME（1601年起点）。
+`hello` はホストのモード（`mode`）と、書き出しができるか（`can_export`）を返します。
 
-`project_candidates_page` は許可された保存元の現在のカタログを `media_id` 順に返す。各行の `selected` と0始まりの `slot` は保存済み選別版の全枠と、素材ID・素材revisionの組で照合する。同じファイルの別revisionや書き出しに使う完全一致コピーは元の採用枠を継承しない。 `filter` は `all`、`selected`、`not_selected`。変更したフィルターや選別版では `after:null` から始める。元の選別版と選別後の保存元利用可否は独立して表示できる。
+| `mode` | ホスト | 内容 |
+| --- | --- | --- |
+| `personal_local` | 通常版 | 利用者が登録したローカルフォルダーを扱う |
+| `synthetic_only` | 合成試験用のビルド | 生成した合成写真だけを扱う |
 
-候補行の任意項目 `manual_decision` は、指定した選別版でその素材ID・素材revisionに保存された `Pin`、`Include`、`Exclude` または null を返す。`has_manual_edit` は、その行に「手動編集を解除」で取り消せる個別編集があることを示す。
+WPF は、期待するモードのホストであることを確かめてからプロジェクトを読み込みます。素材の範囲はホストが強制し、URL・シェルのコマンド・任意の SQL は受け付けません。
 
-更新は `project_id` と `expected_revision` を要求する。再選別前の更新応答に `plan:null` があり得る。`apply_edits`・`undo`・`redo` に任意の `reselect:true` を付けると、同じトランザクションで再選別も保存し、新しい `plan` を返す。再選別できない場合は編集も保存しない。WPFはこの形で編集する。書き出しは現在版の保存済み計画に対する明示操作であり、要確認が残る場合は `selection_plan_needs_review` を返す。`music_path` はネイティブのファイル選択で得たローカルの音楽ファイルで、省略または null なら無音。ホストは要求時にファイルをハッシュするため、WPF はこの操作に長い timeout を使う。BGM に対応しないエンコーダでは `encoder_soundtrack_required` を返す。ジョブのキーは `kind` と `job_id`。進捗の母数が未確定なら `total:null`、リトライは実際に使うジョブキーを返す。
+## 操作
 
-`jobs_page` は `before:null` から始め、古い履歴には前回の `next_before` を渡す。件数は最大100件で、対象が一つもない場合や末尾には `next_before:null` を返す。各行は `job_get` と同じ状態、進捗、理由コードを返す。保存先や保存元のパスは含めない。書き出し先は、WPFが今回の起動中に自分で選んだ場合に限って保持する。処理中の履歴要求には `host_busy` を返す。
+| 分類 | 操作 | 内容 |
+| --- | --- | --- |
+| 接続 | `hello` | モードの確認 |
+| プロジェクト | `projects_page`、`project_get`、`project_create`、`project_duplicate`、`project_delete` | 一覧・取得・作成・複製（設定だけをコピー）・削除 |
+| 設定 | `project_settings` | 期間・枚数・上限・出力・表示秒数・切替・撮影日の表示・前後のスライド・写真の収め方・動き。`reselect:true` で選別し直すところまで 1 回で保存する |
+| 写真フォルダー | `local_sources_get`、`local_source_prepare`、`local_source_confirm`、`local_source_remove` | 登録できるかの確認、フォルダーの登録・再指定（確認 ID による 2 段階）、一覧から外す |
+| 走査と解析 | `scan_start`、`local_source_analysis_prepare`、`local_source_analysis_confirm` | 写真一覧の読み取り、件数を確認したうえでの解析の開始 |
+| 一覧 | `sources_page`、`source_entries_page`、`catalog_page` | フォルダーの状態、フォルダー内の項目（形式と読み取り状態）、解析済みの素材 |
+| 画像 | `thumbnail`、`preview_frame` | 承認済みの素材のサムネイル（PNG、512 KiB まで）。書き出しと同じ収め方の長辺 960 px の JPEG（文字・ズーム・切替は WPF が描く） |
+| 選別結果 | `reselect`、`plan_page`、`notices_page`、`project_candidates_page`、`burst_members_page` | 選別し直す。採用順・確認が必要な項目・候補（すべて・採用・不採用）・同じ連写の写真を、版を指定して読む |
+| 編集 | `apply_edits`、`undo`、`redo` | 手動編集（キャプション、連写の分離を含む）と履歴。`reselect:true` で選別し直すところまで 1 回で保存する |
+| エンコーダー | `encoder_get`、`encoder_configure` | FFmpeg 一式の状態（`soundtrack:true` は BGM を付けられる一式、`extended:true` はズームと動画素材も書き出せる一式）。通常版は同梱の `encoder\` を使い、`encoder_configure` は現在の状態を返すだけ |
+| 音楽 | `music_inspect` | 選んだ音楽ファイル（MP3・M4A・FLAC・WAV）の形式と再生時間（ミリ秒）。パスやタグは返さない |
+| ジョブ | `export_start`、`job_get`、`job_cancel`、`job_retry`、`jobs_page` | 書き出しの開始、走査・解析・書き出しの状態の取得・取り消し・再試行、保存されたジョブの一覧 |
+| 合成試験 | `demo_create` | 合成試験用のホストで、合成写真とプロジェクトを作る |
 
-連写分割は `apply_edits` の `{"SplitBurst":{"anchor":AssetKey,"member":AssetKey}}` を使う。期待版は連写一覧を読み出した現行の保存済み選別版とする。指定素材はその連写に属し、グループには2枚以上が必要。再選別後、指定素材を独立した連写単位として扱い、撮影日時・イベント・各枠制限は維持する。採用枠に現れた場合は `manual.burst_separated:true`。Undo/Redoは通常の編集履歴を使う。
+## ページと上限
 
-v1の `mode` は通常起動の `personal_local` と、合成試験専用の `synthetic_only`。通常のWPFは `personal_local` の応答を確認してからプロジェクトを読み込む。試験ハーネスでは合成試験専用ホストとの接続も検証する。ホストが許可された素材の範囲を強制し、URL、shell、任意SQLを受け付けない。個人用プレビューのプライバシー検証は未完了。利用者が明示選択したエンコーダのディレクトリとMP4出力パスを実体と照合し、配布・上書きの条件を検証する。
+- ページは最大 100 件です。最初は `after:null` を渡し、次は前のページの `next_after` を渡します。最後のページでは `next_after:null` が返ります。`jobs_page` だけは新しい順で、`before:null` から始めて `next_before` を渡します。
+- 採用順と確認が必要な項目は、変わらない `selection_revision` を指定して読みます。
+- フォルダー内の項目は `location_id` の順に返します。未対応などで素材のキーが決まっていない項目は、`media_id`・`revision_id` が null です。個人のフォルダーは、`display_name` に最後の 1 階層の名前だけを返し、フルパスは返しません。
+- サムネイルは画面に表示する分だけを要求します。受け取った側は、デコード後のバイト数と寸法を確かめます。
+- 日時の `offset_minutes:null` は時差が不明なことを表します。ファイルの更新時刻は撮影日時と区別します。`source_mtime_100ns` は UTC の Windows FILETIME（1601 年起点）です。
 
-`local_sources_get` はローカルフォルダーの登録可否と登録済みの `source_id`（最初のフォルダー）を返し、`source_ids` に登録済みの全フォルダー、`max_sources` に登録できる上限を返す。 `personal_local` のホストは同名の登録状態を返す。 `synthetic_only` のホストは試験用の登録状態 `synthetic_test` または `privacy_gate_pending` を返す。未登録時やゲートが閉じているときのIDはnull。有効な状態では、利用者が指定したフォルダーのパスと再接続するUUIDを `local_source_prepare` に渡せる。新規登録は `reconnect_source_id:null`。画面で利用者が確認した後、`local_source_confirm` に期限付きの `confirmation_id` を渡す。登録済みのUUIDでメタデータ先行の `scan_start` と既存の保存元ページを使う。保存元のフルパスはUIへ返さない。[ローカル保存元の登録境界](../../docs/local-source-enrollment.md)
+## 候補の一覧
 
-完了済み走査の画像を利用者が解析するときは `local_source_analysis_prepare` の `eligible_count` を確認画面に表示し、承認を受けてから `local_source_analysis_confirm` に確認IDを渡す。履歴の `kind:"scan", action:"image_analysis"` は画像解析専用。解析の再試行は新しい確認を取得する。通常ホストの解析操作は `source_privacy_gate_pending` を返す。
+`project_candidates_page` は、範囲内の現在のカタログを `media_id` の順に返します。各行の `selected` と 0 始まりの `slot` は、指定した選別結果の全枠と、素材 ID・版の組で照合した値です。同じファイルの別の版や、書き出しに使う完全一致のコピーは、元の採用枠を引き継ぎません。`filter` は `all`・`selected`・`not_selected` で、フィルターや選別結果を変えたら `after:null` から読み直します。
+
+任意の項目 `manual_decision` は、その素材 ID・版に保存された `Pin`・`Include`・`Exclude` または null を返します。`has_manual_edit` は、その行に「自動に戻す」で取り消せる個別の編集があることを表します。
+
+## 編集
+
+- 更新の要求には `project_id` と `expected_revision` が必要です。選別し直す前の応答では `plan:null` になる場合があります。
+- `apply_edits`・`undo`・`redo` に `reselect:true` を付けると、同じトランザクションで選別し直し、新しい `plan` を返します。選別し直せない場合は、編集も保存しません。WPF はこの形で編集します。
+- 連写の分離は `apply_edits` の `{"SplitBurst":{"anchor":AssetKey,"member":AssetKey}}` です。期待する版は、連写の一覧を読んだ選別結果の版にします。指定する写真はその連写に属し、連写は 2 枚以上である必要があります。選別し直すと、その写真は独立した写真として扱われ、撮影日時・イベント・各上限は保たれます。採用枠に入った場合は `manual.burst_separated:true` になります。Undo/Redo は通常の履歴を使います。
+
+## 書き出しとジョブ
+
+- `export_start` は、現在の版に保存された選別結果に対する明示的な操作です。確認が必要な項目が残っている場合は `selection_plan_needs_review` を返します。
+- `music_path` は Windows 標準のダイアログで選んだローカルの音楽ファイルで、省略するか null なら無音です。`extra_music_paths`（最大 4 曲）を続けて流し、`music_options`（`start_ms`・`volume_percent`（10〜200）・`loop_music`）で開始位置・音量・くり返しを指定します。ホストは要求の時点で曲をハッシュするため、WPF はこの操作に長めの時間切れを使います。BGM を付けられない一式では `encoder_soundtrack_required` を返します。
+- ジョブのキーは `kind`（`scan` または `export`）と `job_id` です。解析のジョブは `kind:"scan"`・`action:"image_analysis"` で、`job_retry` では再試行できず、新しい確認が必要です。
+- 進捗の母数が決まっていない場合は `total:null` です。`job_retry` は、実際に使うジョブのキーを返します。
+- `jobs_page` の各行は `job_get` と同じ状態・進捗・理由のコードを持ち、保存先や写真フォルダーのパスは含みません。ジョブの実行中に別のカタログ操作を要求すると `host_busy` を返します。
+
+## 写真フォルダーの登録
+
+`local_sources_get` は、登録できる状態（`state`）、登録済みのフォルダーの `source_ids`（`source_id` は最初のフォルダー）、登録できる上限の `max_sources` を返します。通常版のホストは `personal_local` を返し、合成試験用のホストは `synthetic_test` または `privacy_gate_pending`（登録できない）を返します。
+
+登録は、利用者が選んだフォルダーのパス（再指定ではその UUID も）を `local_source_prepare` に渡し、画面で確認した後に、期限付きの `confirmation_id` を `local_source_confirm` に渡します。新規の登録は `reconnect_source_id:null` です。解析も同じように、`local_source_analysis_prepare` が返す `eligible_count` を確認画面に表示し、承認を受けてから `local_source_analysis_confirm` に確認 ID を渡します。詳しくは [写真フォルダーの登録と解析の承認](../../docs/local-source-enrollment.md) を参照してください。
+
+## 検査
 
 ```powershell
 py -B desktop/protocol/check.py
 ```
 
-この確認はインターネット・個人素材・追加Pythonパッケージを使わない。別途JSON Schema検証環境がある場合は `--schema` で全例の形状も確認できる。
+インターネット、私的な素材、追加の Python パッケージは使いません。JSON Schema（Draft 2020-12）の検証環境がある場合は、`--schema` を付けるとすべての例の形も検証できます。

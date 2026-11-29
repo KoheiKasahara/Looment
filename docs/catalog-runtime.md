@@ -1,65 +1,75 @@
-# ローカル索引・画像worker基盤
+# カタログとメディアワーカー（`crates/catalog`）
 
-2026-11-23 / [Issue #6](https://github.com/KoheiKasahara/Looment/issues/6)
+`crates/catalog` は、写真の一覧と解析結果を保存する SQLite のカタログと、ファイルを実際に読む `looment-media-worker.exe` を提供します。カタログを開いて書き込むのはホストだけで、ワーカーはホストから渡された仕事だけを行う使い捨ての子プロセスです。
 
-`crates/catalog` は Windows の製品用カタログと `looment-media-worker.exe` を提供する。P0-E で検証した Windows ファイルガード、走査、SQLite 起動・バックアップ処理を引き継いでいる。[P0-E の測定](archive/poc-catalog.md)
+## データベース
 
-## 索引・改訂・完全一致
+- 保存場所は `%LOCALAPPDATA%\LoomentCatalogSandbox-<ID>\catalog\looment-catalog.sqlite` です（[データの保存場所](architecture.md#データの保存場所)）。Windows の Known Folder API で取得した、固定ドライブ上のローカルフォルダーに限ります。
+- SQLite は WAL、`synchronous=FULL`、外部キーを有効にして使います。書き込みはホストの 1 接続だけです。
+- アプリケーション ID とスキーマの版（現在 5）を読み取りで照合し、別のアプリの SQLite ファイルは開きません。データベース・WAL・SHM・ジャーナルのハードリンクや再解析ポイントも拒否します。
+- 旧版のカタログは開くときに新しいスキーマへ移行します。過去の選別結果と編集履歴はそのまま読めます。
+- SQLite Backup API によるバックアップと、整合性を確かめたバックアップからの復元の機能を持っています（復元の前に現在のデータベースもバックアップします）。現在の画面からは使っていません。バックアップには、作り直せるサムネイルや元の写真を含めません。
+- プロジェクトと編集履歴（`crates/projects`）、ジョブの記録（`crates/desktop-host`）も同じデータベースに保存します。
 
-- `SourceId` はUUID。アプリ内で発行する `MediaId`・`RevisionId`・`JobId` は独立した整数ID。Windows のボリュームシリアル、128ビットfile ID、mtime、サイズ、UTF-16相対パスを使う。既知の同一・包含ルートを拒否する。ボリュームの直接マウントとNTFSを確認し、各ディレクトリをガードした上でreparse・offline・recall・unpinned属性のパスを除外する。[Windows FILE_ID_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_info)・[Windows属性](https://learn.microsoft.com/en-us/windows/win32/fileio/file-attribute-constants)
-- 走査は一度に256件を書き、全列挙・live root 再確認・キャンセルチェックに通った世代だけ、未観測locationを `missing` にする。失敗や保留は過去の映像選定キーを保持する。再接続には同じルートのボリューム・file IDを要求する。
-- 新しい location は確認済みの本文SHA-256を受け取ってから公開する。確認済みのコピーはそれぞれ自分の `MediaId`・改訂を持つ。長さ＋SHA-256で一致候補を引き、参照可能な代表画像と実byteが等しい場合に同じ完全一致groupにする。代表を確認できなければ独立した `byte_variant` とする。単一で曖昧さのない改名は元のfile ID、サイズ、mtime、SHA-256を照合して `MediaId` を継続する。
-- メタデータに変化のない通常走査では画像本文を開かない。明示検証の `verify_all` は同じmtimeとサイズの置換も読み直す。内容が変われば新しい改訂を発行し、以前の改訂と他のコピーを残す。SQLiteトリガーでも既存改訂の変更・削除を拒否する。
+## 写真フォルダーと識別子
 
-HEIC/HEIF、動画、その他の既知の未対応形式は拡張子とファイル属性だけで一覧に含める。本文の読み込み、SHA-256取得、素材IDや改訂の発行を行わない。破損や符号化サイズ・画素数・画像worker予算の上限などの解析スキップは固定の理由コードを保持し、メタデータに変化のない再走査で再試行しない。保留中のプロバイダーの未対応・スキップ件数は不明として返す。
+| 識別子 | 内容 |
+| --- | --- |
+| `SourceId` | 写真フォルダー。アプリが発行する UUID。フォルダーを移動しても、再指定すれば同じ ID を引き継ぐ |
+| `LocationId` | フォルダー内の 1 ファイルの場所。ボリュームシリアル、128 bit のファイル ID、サイズ、更新時刻、UTF-16 の相対パスを持つ |
+| `MediaId`・`RevisionId` | 内容を確認した写真・動画と、その内容の版。内容が変わると新しい版を発行し、古い版も残す |
 
-撮影時刻の由来は `original_exif`、`digitized_exif`、`modified_exif`、`file_mtime` または `unknown`。EXIFの壁時計時刻とoffset状態、元ファイルの更新時刻を保持する。既定の選別が使用できる日時は、#4 と同じく信頼済みの EXIF 撮影日時に限る。[選別PoC](archive/poc-selection.md)
+フォルダーは、NTFS のドライブに直接マウントされた絶対パスに限ります。各階層を開いたまま検査し、再解析ポイント（シンボリックリンク、ジャンクション、クラウド同期のプレースホルダー）、オフライン、リコール、ピン留め解除の属性を持つものは辿りません。登録済みのフォルダーと同じ・含む・含まれるフォルダーは登録できません。
 
-## 保存元の扱い
+## 走査
 
-`DriveMirror`、`DriveStream`、`UnverifiedProvider` は登録時から判定保留として記録し、それぞれの準備案内を返す。列挙、属性取得、本文の読み込みをしない。登録済みのプロバイダー範囲をローカルとして登録し直す要求も、既知パスの比較で拒否する。ネイティブ走査は直接マウントされたローカルNTFSを明示選択したルートに限る。Windowsの属性で把握できない任意の同期プロバイダーを自動識別する機能は提供していない。[Google Drive のミラーとストリーミング](https://support.google.com/drive/answer/13401938)・[Driveのオフライン準備](https://support.google.com/drive/answer/2375012)
+「写真一覧を読み取る」（`scan_start`）は、ファイルの中身を開かずにメタデータだけを記録します。
 
-必要なファイルだけをユーザーがWindows側でオフライン保存し、アプリが生成した空のローカル取込フォルダにコピーできる。信頼済みホストが確認済みファイルを1つ指定すると、そのファイル名だけを登録してガードし、同じ場所の他のファイルは列挙しない。Loomentは元のDriveファイルをコピー操作の入力として開かない。ローカル取込コピーの保存先は `%LOCALAPPDATA%\Looment\media-intake` 内。
+- 256 件ずつ確定し、途中でメモリに全件をためません。フォルダーの深さは 64 階層までです。
+- 列挙がすべて正常に終わり、取り消されておらず、最後にフォルダーを開き直して同じフォルダーだと確認できた場合だけ、見つからなかったファイルを「見つからない」にします。途中で失敗した場合は、既存の記録をそのまま残します。
+- 同じファイル ID・サイズ・更新時刻のファイルは、再走査で読み直しません。
+- ファイルを改名すると、走査では新しい相対パスの項目として記録し、元のパスは「見つからない」にします。次の解析でファイル ID・サイズ・SHA-256 が元の写真と一致すれば、同じ `MediaId` と版を引き継ぎます（手動編集もそのまま有効です）。
 
-## worker、キャッシュ、復旧
+形式は拡張子で分類します。
 
-- 単一のカタログwriterがSQLite WAL、外部キー、`synchronous=FULL` を使用する。保存先は Windows Known Folder の固定NTFSにある `%LOCALAPPDATA%\Looment\catalog`。アプリIDとschema versionを読み取りで照合し、同名の別SQLiteファイルはWALに変更せず拒否する。DB、writer、WAL、SHM、rollback journalのハードリンクとreparseも拒否する。[SQLite WAL](https://www.sqlite.org/wal.html)
-- カタログv3は保存元・素材IDの索引を持つ。保存元ごとに要求されたページ分だけを取得して統合し、採用フィルターは保存済み計画の素材キーを探す。旧版DBとバックアップをv3へ移行しても保存済み選別版を読み出せる。[実索引と候補ページの5万件試験](desktop-index-scale.md)
-- 書込APIを持つRustホストがジョブを永続化する。キューは32件、解析要求は最大64候補、列挙workerの結果チャネルは32枠、内部フレームは最大400 KiB。ページ取得は最大500件。ホストのバックグラウンドで `run_next` を実行し、別の読み取り専用 `ProgressReader` で待機・進捗を取得できる。
-- 固定の子exeをshellなしで起動し、Windows Job Objectに割り当てた後に要求を送る。子プロセスは1つ、Job Objectの最大コミット量は512 MiB。画像処理でも #3 のメモリ予算を使用する。期限・キャンセルではJobを閉じて終了させ、終了が確定するまでは同じexecutorで後続workerを起動しない。[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)・[画像PoC](archive/poc-images.md)
-- 1ファイルずつ検証済み読み取りハンドルを開き、最大100 MiBまでローカル作業コピーにSHA-256付きで保管する。同じコピーを既存の JPEG/PNG解析と選別特徴量に渡す。元EXIF/GPSはサムネイルに含めず、DBには判定できた撮影日時と選別用の数値だけを保存する。正規化・hash・特徴量・設定の版を持つ。[選別PoC](archive/poc-selection.md)
-- 2 GiBのPNGキャッシュは最大512 KiBの派生画像を同一ボリュームで確定し、サイズ・SHA-256を照合する。最終参照順で未pinのキャッシュを追い出す。job pinは終了・復旧で解放し、DBにない生成済みキャッシュや消失したファイルの参照を回復時に整理する。
-- 起動時は実行中だったjobを中断状態にし、復旧済みのsourceも次の確認まで利用不可として返す。ユーザーが持つバックアップIDだけを復元に利用する。復元前に現DBのバックアップを確定し、schemaと整合性を検査したバックアップをSQLite Backup APIで復元する。バックアップには再生成可能なPNGや元写真を含めない。[SQLite Online Backup API](https://www.sqlite.org/backup.html)
+| 分類 | 拡張子 | 扱い |
+| --- | --- | --- |
+| JPEG | `.jpg` `.jpeg` | 解析する |
+| PNG | `.png` | 解析する |
+| HEIC | `.heic` `.heif` `.heics` `.heifs` `.hif` | 解析する（Windows の拡張機能が必要） |
+| 動画 | `.mp4` `.mov` `.m4v` ほか | MP4／QuickTime 形式のものを解析する。それ以外は未対応 |
+| その他 | `.bmp` `.gif` `.tif` `.tiff` `.webp` `.avif` `.dng` | 一覧に「未対応」として表示する |
 
-## ホスト契約
+上の表にない拡張子のファイルは記録しません。
 
-| 用途 | Rust API |
-|---|---|
-| 開始 | `Catalog::open`、`MediaWorker::installed`。生成デモは `Catalog::open_synthetic_sandbox` で隔離 |
-| 保存元 | `register_source`、`rebind_source`、`sources_page`、`prepare_local_copy`、`register_confirmed_copy` |
-| 実行 | `queue_scan`、`queue_analysis`、`run_next`、`progress_reader`、`cancel_queued` |
-| 一覧・描画 | `media_page`、`source_entries_page`、`selection_page`、`thumbnail(RevisionId)`、`begin_cache_lease`、`pin_thumbnail`、`release_cache_lease` |
-| プロジェクト | `project_transaction`。信頼済みRustの `project_*` スキーマで同じwriterを使う |
-| 出力 | `approve_render_source` で現在の選択キー・完全一致証拠とlive rootを照合。`protected_roots_page` で出力先除外を得る。未確認プロバイダーのルートは文字列範囲としてのみ扱う |
+## 解析
 
-一覧の応答は元画像のパスを持たない。承認済みのルート・相対パスを返すAPIはRustレンダラー専用で、レンダラーも書き出し前に本文のSHA-256と長さを検証する。SQLの引数化と失敗の固定エラーコードを使用し、素材のパスをアプリログやUIプロトコルに載せない。
+「写真を読み込む」で承認されると、ホストはワーカーに 1 件ずつ解析を依頼します（1 回の依頼は最大 64 件）。
 
-## 確認範囲
+1. ワーカーはファイルを読み取り専用のハンドルで開き、ファイル ID とサイズを照合してから、ローカルの作業用コピーを作ります（写真は 100 MiB、動画は 4 GiB まで）。コピーと同時に SHA-256 を計算し、同じファイル ID・サイズ・更新時刻のまま内容が変わっていれば `source_changed` として解析しません。
+2. デコードはコピーに対して行います。JPEG・PNG は Rust の `image` クレート、HEIC は Windows の WIC（「HEIF 画像拡張機能」と「HEVC ビデオ拡張機能」が必要。ない場合は `codec_unavailable`）、動画は Media Foundation で代表の 1 フレームを取り出します。
+3. EXIF の向きを適用した長辺 256 px のサムネイル（PNG、元の EXIF や GPS は含めない）、dHash・pHash、画質の指標（鮮明さ・露出・解像度）、テクスチャの量を作ります。
+4. 撮影日時を記録します。写真は EXIF の `DateTimeOriginal`・`DateTimeDigitized`・`DateTime`（オフセットの有無を区別）、なければファイルの更新時刻を、由来と一緒に保存します。動画は `com.apple.quicktime.creationdate`、なければムービーヘッダーの作成時刻（UTC をこの PC のタイムゾーンで表示）を使います。自動選別が撮影日として信頼するのは、写真の `DateTimeOriginal` と動画の撮影時刻だけです（[写真の自動選別](selection.md)）。
+5. 長さと SHA-256 が同じで、実際のバイト列も同じ写真は完全一致としてまとめます。同じ内容の別コピーもそれぞれ自分の `MediaId` を持ちます。
 
-Windows 11 Home x64（26300.9974）、内蔵NVMe NTFSで合成素材のみを使用。実子workerでJPEGの索引、正常/明示再走査、親子重複、Unicode長パス、改名、mtime保持変更、同一byteの別コピー、PNGの取得、job期限/取消、停止状態の復旧、バックアップ復元、限定取込を確認した。キャッシュ上限を小さくした試験でpinとLRUの順序を確認した。P0-Eの復旧試験を共有処理に対して再実行した。
+壊れたファイルや上限を超えるファイル（6,000 万画素、メタデータ 1 MiB など）は、固定の理由コードを記録してスキップします。メタデータが変わらない限り、再走査で再試行しません。
 
-未対応の合成HEICとMOV、および符号化サイズ超過の合成JPEGは、本文を開くと共有違反になる状態で走査した。未対応2件、解析スキップ2件、利用可能1件を正しくページ取得し、変更なし再走査では追加解析0件だった。合成 `DateTimeDigitized` と元ファイルmtimeは表示用に保持され、選別用の信頼済み日時には入らなかった。
+## ワーカー
 
-外付けHDDの途中抜去、実際のDriveプロバイダー、製品UIと子workerを合わせたメモリ、製品パッケージでの配布検証は残る。物理5万枚や真のcold cacheの計測はこの変更で繰り返していない。[P0-Eの既存証跡](archive/poc-catalog.md)
+- ホストは決まった場所の `looment-media-worker.exe` を、シェルを使わずに起動し、Windows Job Object に入れてから仕事を渡します。同時に動くワーカーは 1 つです。
+- Job Object のメモリ上限は 512 MiB で、デコード前に画像の大きさから必要なメモリを予約します。足りないときは理由を付けてスキップします。
+- 応答がない場合や取り消された場合は Job ごと終了させ、終了を確かめてから次のワーカーを起動します。
+- ワーカーとの内部メッセージは 1 行 400 KiB までの JSON です。形式はホストとワーカーで一致している必要があるため、両方を同じリビジョンからビルドします。
+- ワーカーは起動時に、自分の実行ファイル名と WER のダンプ保存先を確かめます。
 
-直接依存は既存の画像・選別PoC、固定済み `rusqlite` 0.43.0（MIT、SQLite 3.54.1を含む）、`windows-sys` 0.61.2、`sha2` 0.11.1、`serde` 1.0.229、`serde_json` 1.0.154（後者4件はMITまたはApache-2.0）。2026-11-23にcrate lockのregistry 66件を OSV API で照合し、該当は0件だった。ライセンスと更新状態は出荷成果物のSBOMで再確認する。[OSV](https://google.github.io/osv.dev/post-v1-querybatch/)・[SQLite 3.54.1](https://www.sqlite.org/releaselog/3_54_1.html)
+## サムネイルキャッシュ
 
-P0-E と同じ Windows GNU toolchain・w64devkit の `$kit` を使う。
+サムネイルは最大 2 GiB のキャッシュに保存し、1 枚 512 KiB までです。同じボリューム上で一時ファイルから確定し、サイズと SHA-256 を照合します。書き出し中に使う画像はジョブが固定（pin）し、それ以外は最後に使った順に古いものから削除します。起動時の復旧で、データベースにないキャッシュや消えたファイルの記録を整理します。
+
+## テスト
 
 ```powershell
-$env:CC_x86_64_pc_windows_gnu = Join-Path $kit 'gcc.exe'
-$env:AR_x86_64_pc_windows_gnu = Join-Path $kit 'ar.exe'
-$dlltool = Join-Path $kit 'dlltool.exe'
-$env:CARGO_ENCODED_RUSTFLAGS = @('-C', 'link-self-contained=yes', '-C', "dlltool=$dlltool") -join [char]0x1f
-cargo +1.100.0-x86_64-pc-windows-gnu test --locked --release --all-features --manifest-path crates/catalog/Cargo.toml -- --test-threads=1
+cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --release --manifest-path crates/catalog/Cargo.toml -- --test-threads=1
 ```
+
+テストは合成素材だけを使い、Windows のファイル ID、改名、同じ更新時刻のままの書き換え、ジャンクション、ハードリンク、長い日本語のパス、ジョブの時間切れと取り消し、バックアップからの復元を確かめます。GNU ツールチェーンの環境変数は [テストと検証](testing.md#準備) を参照してください。

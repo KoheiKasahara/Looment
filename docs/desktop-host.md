@@ -1,32 +1,62 @@
-# Windows デスクトップホスト
+# デスクトップホスト（`crates/desktop-host`）
 
-WPF は隣接する `looment-desktop-host.exe` を引数なしで起動する。ホストは Windows の `SEM_FAILCRITICALERRORS` と `SEM_NOGPFAULTERRORBOX` が親から継承されていることを確認する。標準入出力はローカルの JSON Lines v1 に使う。要求64KiBと応答1MiBの上限、版・引数・ID・ページサイズを検証する。生のパス、例外、SQL は応答に出さない。エンコーダのフォルダーと出力先は画面で明示選択する。[通信仕様](../desktop/protocol/README.md)
+`looment-desktop-host.exe` は、WPF の画面から起動される Rust のプロセスです。カタログ（SQLite）の唯一の書き込み役として、写真フォルダー、プロジェクト、選別、編集履歴、走査・解析・書き出しのジョブを管理します。画面とのやり取りは標準入出力の JSON Lines で、形式は [通信プロトコル v1](../desktop/protocol/README.md) に定義しています。
 
-## 合成試験の範囲
+## 起動と終了
 
-通常のホストは `personal_local` で、利用者が登録したローカルフォルダーを扱う。`synthetic-test` を指定してビルドしたホストは `synthetic_only` で、生成画像、生成したEXIF、未対応形式と破損画像の見本を使用する。試験のSQLiteと原本フォルダーは個人用のカタログ領域から分離する。生成時に記録したボリューム・ファイルID、ファイル長、SHA-256の記録を用い、認めた名前だけをワーカーに渡す。許可済みパスの実体をワーカーのハンドルで照合し、JPEG/PNGは実際にコピーしたバイト列を照合してからデコードする。HEICと動画はメタデータだけ扱う。プレビューは承認済み素材の現行IDと生成時のバイト証拠に結び付ける。
+- 引数は受け付けません。引数がある場合、または親から `SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX` が継承されていない場合は、起動を拒否します。
+- 実行ファイル名と、WER の `LocalDumps` の保存先がローカルであることを確かめてから、カタログを開きます。
+- 別のホストがカタログを使用中の場合は、最初の要求に `host_catalog_in_use` を返して終了します。
+- 標準入力が閉じられると、進行中のジョブを取り消して終了します。
 
-ホストと画像ワーカーは同じリビジョンでビルドし、2本を一緒に置く。許可リストを理解する内部メッセージ v4 は新しいメッセージ名を使い、旧版ワーカーでの受理を防ぐ。ローカル合成試験の範囲は固定NTFS上の生成デモと、試験認可を組み込んだ外部生成フォルダー。私的な写真、実際のGoogle Driveや外付けHDDは試験対象外。[ローカル保存元の登録境界](local-source-enrollment.md)
+## ビルドの種類
 
-通常版は `project_create` で空のプロジェクトを作成し、登録したフォルダーの写真を扱う。合成写真を生成する `demo_create` は `synthetic-test` ビルド専用。既存カタログは同じ場所で開き、過去の処理履歴には従来の識別子を使用する。初期走査は `scan_start` で開始し、正常終了を確認してから再選別できる。再起動後はプロジェクトと編集履歴を開ける。保存元の利用可否は走査で更新する。未対応・解析不能・撮影日未解決は個々の項目および要確認一覧に反映する。選別版を指定した連写候補とサムネイルを開き、採用差し替え、Undo/Redoを実行できる。手動編集は期待版に一致する場合だけ適用する。
+通常のビルド（既定の feature）が配布版です。テスト用の機能は Cargo の feature とビルド時の環境変数で切り替え、通常版のデータには触れません。
 
-採用・不採用の候補ページは、指定された保存済み選別版の全枠を対象に、論理素材キーで索引照合する。ホストは最大101行分の候補だけを取り出し、最大100行を返す。未対応HEIC・動画は既存の保存元一覧で確認できる。既存の選別版は同じ採用枠を返し、現在のカタログの状態は走査・再起動後に更新される。
+| ビルド | モード | 用途 |
+| --- | --- | --- |
+| 既定 | `personal_local` | 配布版。利用者が登録したローカルフォルダーを扱う。FFmpeg は exe と同じフォルダーの `encoder\` を起動時に検査して使う |
+| 既定 + `LOOMENT_PERSONAL_TEST_NAMESPACE` | `personal_local` | 通常版と同じ動作を、別のデータフォルダー（`LoomentPersonalTest…-<GUID>`）で試す |
+| `--features synthetic-test` + `LOOMENT_SYNTHETIC_TEST_NAMESPACE` | `synthetic_only` | 生成した合成写真（`demo_create`）だけを扱う。FFmpeg のフォルダーは `encoder_configure` で指定する |
+| `--features local-source-test` | `synthetic_only` | ビルド時に埋め込んだ合成フォルダー（`LOOMENT_LOCAL_SOURCE_TEST_SCOPE_JSON`）の登録と解析を試す |
+| `--features catalog-scale-test` | `synthetic_only` | 5 万件の索引を使った読み取り専用の試験 |
 
-連写分割は保存済み選別版と、その版の複数枚の連写に属する素材を確認して記録する。再選別すると指定素材が独立した連写単位となり、イベント・撮影日時と日別・イベント別などの枠制限は継続する。分割は素材のrevisionとバイト証拠に結び付き、変更された編集対象は要確認になる。完全一致の重複は既存の選別規則に従う。元の選別版のグループは保持する。
+`synthetic_only` のビルドに `LOOMENT_SYNTHETIC_TEST_WIDE=1` を付けると、合成デモの写真が増えます（40 枠を超える候補ページの試験用）。通常版のビルドに `LOOMENT_SYNTHETIC_TEST_NAMESPACE` を設定すると、ホストは起動を拒否します。各テストの手順は [テストと検証](testing.md) を参照してください。
 
-## ジョブとMP4
+## 扱う範囲
 
-走査と書き出しはアプリ専用SQLiteの単一writerをバックグラウンドへ移して1件ずつ行う。処理中に `job_get` と `job_cancel` を使える。別のカタログ操作には `host_busy` を返す。走査は観測と解析の件数、書き出しはステージとエンコードの実数に基づいて進捗を返す。MP4は検証と公開が完了して成功となる。有効なワーカーとエンコーダの子プロセスは Windows Job Object で管理する。親の標準入力が閉じた場合は進行中の仕事を取り消して終了する。ジョブのスレッドが異常終了した場合、ホストは以降の要求に `host_job_failed` を返す。WPFはこれを切断として扱い、応答がなくなった場合と同様にホストを自動で1回だけ起動し直す。新しいホストは中断したジョブを `interrupted` にし、WPFは保存済みの状態を読み直す。開始要求が保存済みかは分からない場合があるため、書き出しや走査などの中断した操作は自動で再送しない。再接続に失敗した場合だけ画面に「再試行」を表示し、安全設定の確認に失敗した場合はアプリ本体の再起動を案内する。
+`personal_local` のホストが扱うのは、登録した写真フォルダー（最大 8 個）の中身だけです。解析は 1 フォルダーあたり 10,000 件、選別の対象は合計 20,000 件まで（超えると `catalog_scope_limit`）です。書き出しの前にも、各素材の SHA-256 と長さが登録したフォルダーの内容と一致することを確かめます。
 
-明示設定されたP0-BのFFmpeg/ffprobeとDLL一式を使用し、開始時にファイルのハッシュを照合する。書き出しの計画・出力先はジョブ作成時に保存する。前後スライドを含めて10分以内の確定計画から、素材ごとの版・バイト長・SHA-256・衝突区分をレンダラーに渡す。登録済み保存元とアプリ領域を出力先の除外に含める。書き出しはH.264 1080p/30fps、1枚あたり0.5〜10秒のMP4。既存ファイルへの上書きを拒否する。
+ジョブの履歴、個別の取得、キャンセル、再試行は、現在の範囲（プロジェクトとフォルダー）に属するものだけが対象です。
 
-`export_start` に `music_path` を付けると BGM 付きで書き出す。ホストはパスを確認し、設定済みのエンコーダが登録済みの BGM 一式であることを確かめてから、その場で音楽ファイルのバイト長・SHA-256・形式を計画に固定する。パスは計画に入れず `desktop_job_music` に保存し、リトライでは同じパスと固定値を使う。変更されたファイルは `export_music_changed`、見つからないファイルは `export_music_unavailable`（ジョブは `blocked`）、読めない形式は `export_music_unsupported` になる。P0-B のエンコーダで BGM を指定すると `encoder_soundtrack_required` を返す。`encoder_get` の `soundtrack` は BGM 一式かどうかを示す。音楽の扱いは [レンダラー](renderer.md) を参照。再起動時の進行中ジョブは中断として扱い、明示的なリトライで元の固定計画と出力先を使う。既に公開したMP4はレンダラーの保存済み受領記録と実体の照合で回復する。[レンダラー](renderer.md)・[P0-B](archive/poc-encoder.md)
+## ジョブ
 
-保存済みのジョブは起動後も `jobs_page` で確認できる。既存データは保存済みの走査元ID、または書き出しの凍結計画のプロジェクトIDで照合する。新しいジョブでは同じ書き込みトランザクションで所有プロジェクトを記録する。別スコープのジョブは履歴、個別取得、キャンセル、再試行の対象外。受領記録と出力は従来どおり、同じ凍結計画との整合性を確認する。
+走査（`scan_start`）、画像の解析（`local_source_analysis_confirm`）、書き出し（`export_start`）はバックグラウンドのスレッドで 1 件ずつ実行します。
 
-## Windows x64 の再現手順
+- 実行中は `job_get` で進捗、`job_cancel` で取り消しができます。ほかのカタログ操作には `host_busy` を返します。
+- 進捗は実際の件数で返します。走査は観測・解析した件数、書き出しはステージングとエンコードのフレーム数です。母数が決まっていないときは `total:null` です。
+- ワーカーと FFmpeg の子プロセスは Windows Job Object に入れ、取り消しや時間切れのときは Job ごと終了させます。
+- ジョブのスレッドが異常終了した場合、以降の要求には `host_job_failed` を返します。WPF はこれを切断として扱い、ホストを 1 回だけ起動し直します。
+- ホストを起動し直すと、終わっていなかったジョブを `interrupted`（理由 `host_restarted`）にします。中断したジョブは自動では再開せず、利用者が `job_retry` で再試行します。
+- 保存されたジョブは `jobs_page` で新しい順に読めます。応答に保存先や写真フォルダーのパスは含めません。
 
-Windows GNU Rust 1.100.0 と、カタログの既定のビルド設定を使う。タスク専用GNU環境の `gcc.exe`、`ar.exe`、`dlltool.exe` を指定する。実行用の2本はWPFのビルド出力と同じディレクトリに置く。
+## 書き出し
+
+`export_start` は、プロジェクトの現在の版に保存された選別結果から書き出し計画を作り、ジョブとして固定します。
+
+1. 計画には、プロジェクトと選別の版、設定、各素材の版・バイト長・SHA-256 を入れ、パスは入れません。要確認の項目が残っている場合は `selection_plan_needs_review` を返します。
+2. 前後のタイトルスライドを含めて 10 分を超える場合は `export_duration_limit` を返します。
+3. 出力先は `.mp4` の絶対パスに限り、登録した写真フォルダー（一覧から外したものを含む）とアプリのデータフォルダーの中は拒否します。既存のファイルは上書きせず、`export_output_exists` を返します。
+4. `music_path` を付けると BGM を入れます。`extra_music_paths`（最大 4 曲）を続けて流し、`music_options` で開始位置・音量・くり返しを指定します。ホストは要求の時点で各曲のバイト長・SHA-256・形式を計画に固定し、パスは計画とは別のテーブルに保存します。
+5. 必要な FFmpeg がない場合は、`encoder_unverified`（一式が見つからない・ハッシュが一致しない）、`encoder_soundtrack_required`（BGM に無音構成を使おうとした）、`encoder_extended_required`（ズームや動画素材に無音構成を使おうとした）を返します。
+6. 再試行は同じ計画と出力先を使います。検証済みの音声がジョブに残っていれば、元の曲は開きません。残っていない場合、曲のファイルが変わっていれば `export_music_changed`、見つからなければ `export_music_unavailable`、読めない形式なら `export_music_unsupported` になります。
+7. MP4 を保存した直後に処理が止まった場合も、再試行でレンダラーの記録と保存済みファイルの内容を照合して、完了として回復します。
+
+MP4 の作り方と検査の詳細は [MP4 レンダラー](renderer.md) を参照してください。
+
+## ビルド
+
+Windows x64 で、Rust 1.100.0（`x86_64-pc-windows-gnu`）と MinGW-w64 の `gcc.exe`・`ar.exe`・`dlltool.exe` を使います。通常は `tools/dev/Build.ps1` がホストとワーカーをビルドして WPF と同じフォルダーに置きます。個別にビルドする場合は、ホストとワーカーを同じリビジョンから作り、同じフォルダーに置きます（内部メッセージの形式が一致する必要があるため）。
 
 ```powershell
 $env:CARGO_TARGET_DIR = Join-Path (Get-Location) 'crates/desktop-host/target'
@@ -35,34 +65,4 @@ cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manife
 cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml
 ```
 
-独立した結合試験はビルド時に `LOOMENT_SYNTHETIC_TEST_NAMESPACE` を新しいGUIDに設定し、`--features synthetic-test` でホストを再ビルドする。次のテストは作成した合成写真とジョブだけを対象とし、既存のホスト利用とは別領域で行う。 `--encoder` を指定すると、設定したエンコーダでの書き出し、衝突、取り消し、回復と、独立したffprobeおよびフレーム連結点の復号まで検証する。
-
-```powershell
-$env:LOOMENT_SYNTHETIC_TEST_NAMESPACE = [guid]::NewGuid().ToString()
-cargo +1.100.0-x86_64-pc-windows-gnu build --offline --locked --release --manifest-path crates/desktop-host/Cargo.toml --features synthetic-test
-py -B crates/desktop-host/tests/windows_host.py --namespace $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE --host (Join-Path $env:CARGO_TARGET_DIR 'release/looment-desktop-host.exe') --encoder '<検証済みのBGM対応一式>'
-```
-
-`--encoder` に P0-B を指定すると、BGM 付きの要求が `encoder_soundtrack_required` で拒否されることを確認する。登録済みの BGM 一式を指定すると、合成 WAV を BGM にした書き出し、読めない形式と存在しないファイルの拒否、AAC 48kHz・2ch の音声と全編デコード、エンコード中の取り消し後に元の音楽ファイルを消してからのリトライまでを確認する。
-
-個人用ホストの初回書き出しは `windows_personal_local.py` で検証する。ビルド時に `LOOMENT_PERSONAL_TEST_NAMESPACE` へ新しいGUIDを設定し、通常のfeature構成で作ったホストとワーカーを同じ試験用ディレクトリに配置する。その直下の `encoder/` に配布用のBGM対応一式を置く。ホストは初回起動で同梱一式を検出する。試験は手動設定が空のデータベースで合成WAVと写真からMP4を書き出し、H.264のフレーム数、AACのチャンネル数とサンプルレート、復号した音声に音があることを確認する。同じ試験で複数フォルダーの登録・除外・再追加を行い、再起動後のフォルダーIDと登録順を照合する。
-
-```powershell
-py -B crates/desktop-host/tests/windows_personal_local.py --host (Join-Path $testApp 'looment-desktop-host.exe') --scratch $newScratchDirectory --namespace $env:LOOMENT_PERSONAL_TEST_NAMESPACE
-```
-
-40枠を超える候補ページの試験では、新しい試験用GUIDに加えてビルド時に `LOOMENT_SYNTHETIC_TEST_WIDE=1` を設定し、ホストをビルドする。生成写真を50枚追加して48採用枠を作り、全候補・採用・不採用の全ページを保存済み枠と照合する。日付・イベント補正とUndo、再起動後の採用状態を同じホストで確認する。
-
-```powershell
-py -B crates/desktop-host/tests/windows_candidates.py --host (Join-Path $env:CARGO_TARGET_DIR 'release/looment-desktop-host.exe')
-```
-
-連写の結合試験は新しい試験用GUIDと標準の11件の合成デモを使う。ビルド時に `LOOMENT_SYNTHETIC_TEST_WIDE` を指定しない。試験は連写2枚の分割、イベント上限、版競合、再起動・再選別、Undo/Redo、原本のSHA-256と変更時刻を確認する。
-
-```powershell
-py -B crates/desktop-host/tests/windows_burst_split.py --namespace $env:LOOMENT_SYNTHETIC_TEST_NAMESPACE --host (Join-Path $env:CARGO_TARGET_DIR 'release/looment-desktop-host.exe')
-```
-
-2026-11-23のローカルWindows GNU試験ではカタログ7件、ホスト2件、通信例26件が通過した。ホストの結合試験では11件の原本を観測し、対応9件を解析して計20件の進捗を記録した。HEIC・動画は未対応、破損JPEGはスキップとなった。連写候補2枚からの差し替え、再起動とUndo/Redo、ホスト強制終了後の走査リトライ、既定5枚でのH.264 1920×1080・150フレームと連結点の復号を確認した。書き出し中の取り消しと再試行、公開後の中断を模したジョブ行からの受領記録回復も確認した。出力衝突時の既存MP4、および走査・復号・書き出しを通した原本のSHA-256と更新時刻は一致した。同じファイルID・長さ・更新時刻でバイト列だけ変えた合成素材は走査で拒否した。
-
-Windows GNUのlockは、RustSec `8b75c83c3c9142dd18e93d75b8d895a13d285861` とcargo-audit 0.23.0で指摘0件。PNGを応答するBase64は既存の解決グラフにある `base64 0.22.1`（MIT OR Apache-2.0）を直接参照する。SQLite、画像、選別、レンダラーは各既存クレートの版を共有する。配布する実行ファイル、追加ランタイムと同梱通知は配布前監査の対象。[配布前監査](release-audit.md)
+GNU ツールチェーンの環境変数の設定は [テストと検証](testing.md#準備) を参照してください。実ホストを使った結合テストも同じ文書にまとめています。
