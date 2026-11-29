@@ -523,7 +523,8 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
             if copied != byte_size || !matches_observation(&source, &item)? {
                 return Err(Error::Unavailable);
             }
-            snapshot.sync_all()?;
+            // No flush to disk: the snapshot is scratch, deleted with this work
+            // directory, and later readers see it through the file cache.
             drop(snapshot);
             let digest = sha.finalize().into();
             if let Some(permit) = permit {

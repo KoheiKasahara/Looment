@@ -359,10 +359,9 @@ public partial class MainWindow
             SimpleFolderProgressTitle.Text = _job.Action == "image_analysis"
                 ? "写真を読み込んでいます（サムネイル作成中）..."
                 : "フォルダー内の写真を調べています...";
-            SimpleFolderProgressDetail.Text = _job.Total is ulong count
-                ? $"進み具合：{_job.Completed.ToString("N0", CultureInfo.CurrentCulture)} / {count.ToString("N0", CultureInfo.CurrentCulture)} 件"
-                : $"確認済み：{_job.Completed.ToString("N0", CultureInfo.CurrentCulture)} 件";
-            SimpleFolderProgress.IsIndeterminate = _job.Total is null;
+            SimpleFolderProgressDetail.Text = _jobProgressText.Describe(_job, DateTime.UtcNow)
+                ?? $"確認済み：{_job.Completed.ToString("N0", CultureInfo.CurrentCulture)} 件";
+            SimpleFolderProgress.IsIndeterminate = _job.Total is null || _job.Completed == 0;
             SimpleFolderProgress.Value = _job.Total is > 0 ? 100.0 * _job.Completed / _job.Total.Value : 0;
         }
 
