@@ -88,6 +88,19 @@ fn personal_folder_requires_confirmation_and_survives_reopen() -> Test {
     let prompt = enrollment.prepare_analysis(&catalog, &source)?;
     assert_eq!(prompt.eligible_count, 1);
     let approval = enrollment.confirm_analysis(&catalog, &prompt.confirmation_id)?;
+    let preview_ids = catalog.analysis_preview_locations(&approval)?;
+    assert_eq!(preview_ids.len(), 1);
+    let mut tiles = Vec::new();
+    catalog.analysis_preview_page(
+        &worker,
+        &approval,
+        &preview_ids,
+        || false,
+        |id, png| {
+            tiles.push((id, png));
+        },
+    )?;
+    assert!(tiles.is_empty()); // This JPEG has no early HEIC thumbnail.
     catalog.queue_approved_analysis(&approval, 1)?;
     assert_eq!(
         catalog
@@ -95,6 +108,24 @@ fn personal_folder_requires_confirmation_and_survives_reopen() -> Test {
             .unwrap()
             .processed,
         1
+    );
+    catalog.analysis_preview_page(
+        &worker,
+        &approval,
+        &preview_ids,
+        || false,
+        |id, png| {
+            tiles.push((id, png));
+        },
+    )?;
+    assert_eq!(tiles.len(), 1);
+    assert_eq!(tiles[0].0, preview_ids[0]);
+    assert!(tiles[0].1.starts_with(b"\x89PNG\r\n\x1a\n"));
+    // A fresh scan supersedes this gallery's approval, even for the same file.
+    scan(&mut catalog, &worker, &source, false)?;
+    assert_eq!(
+        catalog.analysis_preview_page(&worker, &approval, &preview_ids, || false, |_, _| {}),
+        Err(CatalogError::InvalidConfirmation)
     );
     drop(catalog);
     let mut catalog = Catalog::open_desktop_sandbox(&namespace)?;
@@ -379,6 +410,43 @@ fn provider_flags_never_trigger_reads_and_intake_is_single_file() -> Test {
         row.exact_content.unwrap(),
     )?;
     assert_eq!(approved.relative, Path::new("user-confirmed.jpg"));
+    Ok(())
+}
+
+#[test]
+fn cancelling_after_one_photo_commits_only_its_thumbnail_and_resumes_the_other() -> Test {
+    let (_, folder, mut catalog, worker) = setup()?;
+    fs::write(folder.join("first.jpg"), JPEG)?;
+    fs::write(folder.join("second.jpg"), JPEG)?;
+    let source = catalog.register_source(&worker, SourceKind::NativeLocal, &folder)?;
+    scan(&mut catalog, &worker, &source, false)?;
+    catalog.queue_analysis(&source, 2)?;
+    let cancelled = std::cell::Cell::new(false);
+    let interrupted = catalog
+        .run_next_reporting(
+            &worker,
+            TWENTY,
+            || cancelled.get(),
+            |done| {
+                assert_eq!(done, 1);
+                cancelled.set(true);
+            },
+        )?
+        .unwrap();
+    assert_eq!(
+        (interrupted.state, interrupted.processed),
+        (JobState::Cancelled, 1)
+    );
+    let partial = catalog.selection_page(None, 2)?;
+    assert_eq!(partial.len(), 1);
+    assert!(catalog.thumbnail(partial[0].revision_id)?.is_some());
+
+    let resumed = analyze(&mut catalog, &worker, &source)?;
+    assert_eq!((resumed.state, resumed.processed), (JobState::Succeeded, 1));
+    let rows = catalog.selection_page(None, 2)?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].exact_content, rows[1].exact_content);
+    assert!(catalog.thumbnail(rows[1].revision_id)?.is_some());
     Ok(())
 }
 

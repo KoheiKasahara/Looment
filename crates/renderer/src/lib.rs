@@ -893,17 +893,71 @@ impl Soundtrack {
     }
 }
 
-/// Longest side of a preview frame.
-pub const PREVIEW_LONG_SIDE: u32 = 960;
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewView {
+    /// The size expected by v1 clients that omit the view.
+    #[default]
+    Standard,
+    Movie,
+    Photo,
+}
 
-/// A fitted, reduced JPEG of one approved photo for the in-app preview.
-/// Text, motion and transitions are drawn by the UI; this shows exactly how
-/// the export fits the photo into `preset` with `fit`. Nothing is kept: the
-/// snapshot lives in a temporary folder inside `work_root`.
+/// A reduced JPEG of one approved photo for the in-app preview.
+#[derive(Clone)]
 pub struct PreviewFrame {
     pub jpeg: Vec<u8>,
     pub width: u32,
     pub height: u32,
+}
+
+/// Only stand-alone photo views use this LRU. Their output depends on the
+/// source bytes and orientation, not the current project's movie settings.
+#[derive(Default)]
+pub struct PhotoPreviewCache {
+    entries: std::collections::VecDeque<([u8; 32], PreviewFrame)>,
+}
+
+impl PhotoPreviewCache {
+    pub fn photo(
+        &mut self,
+        work_root: &Path,
+        location: &SourceLocation,
+        byte_length: u64,
+        sha256: [u8; 32],
+    ) -> Result<PreviewFrame, Error> {
+        let (mut file, _parent) = open_preview(work_root, location, byte_length)?;
+        if let Some(i) = self.entries.iter().position(|(key, _)| *key == sha256) {
+            // A file can be replaced or edited without changing its mtime and
+            // length. Verify the approved handle even on a cache hit.
+            if transfer(&mut file, &mut io::sink(), byte_length, || Ok(()))? != sha256 {
+                return Err(Error::SourceChanged { position: 0 });
+            }
+            let entry = self.entries.remove(i).expect("existing cache entry");
+            let frame = entry.1.clone();
+            self.entries.push_back(entry);
+            return Ok(frame);
+        }
+        let frame = encode_preview(file, sha256, None, 1600)?;
+        // At most eight JPEGs of 750,000 bytes. No decoded HEIC survives a request.
+        if self.entries.len() == 8 {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((sha256, frame.clone()));
+        Ok(frame)
+    }
+}
+
+fn open_preview(
+    work_root: &Path,
+    location: &SourceLocation,
+    byte_length: u64,
+) -> Result<(File, Directory), Error> {
+    if !(1..=MAX_ENCODED_BYTES).contains(&byte_length) {
+        return Err(Error::InvalidManifest);
+    }
+    let work = Directory::open(work_root, false)?;
+    staging::open_approved_source(location, 0, byte_length, &[], &[work.path()])
 }
 
 pub fn preview_frame(
@@ -913,54 +967,54 @@ pub fn preview_frame(
     sha256: [u8; 32],
     preset: Preset,
     fit: PhotoFit,
+    view: PreviewView,
 ) -> Result<PreviewFrame, Error> {
-    if !(1..=MAX_ENCODED_BYTES).contains(&byte_length) {
-        return Err(Error::InvalidManifest);
-    }
-    let cancel = AtomicBool::new(false);
-    let runner = Runner {
-        cancel: &cancel,
-        deadline: Instant::now() + Duration::from_secs(30),
+    let (file, _parent) = open_preview(work_root, location, byte_length)?;
+    let movie = Some((preset.dimensions(), fit.image()));
+    let (layout, long_side) = match view {
+        PreviewView::Standard => (movie, 960),
+        PreviewView::Movie => (movie, 1280),
+        PreviewView::Photo => (None, 1600),
     };
-    let work = Directory::open(work_root, false)?;
-    let scratch = tempfile::Builder::new()
-        .prefix("preview-")
-        .tempdir_in(work.path())?;
-    let scratch = Directory::open(scratch.path(), false)?;
-    let snapshot = staging::snapshot_source(
-        location,
-        0,
-        byte_length,
-        sha256,
-        &scratch,
-        &[],
-        &[work.path()],
-        &runner,
-    )?;
+    encode_preview(file, sha256, layout, long_side)
+}
+
+fn encode_preview(
+    file: File,
+    sha256: [u8; 32],
+    layout: Option<((u32, u32), looment_images::Fit)>,
+    long_side: u32,
+) -> Result<PreviewFrame, Error> {
     let budget = WorkerBudget::default();
-    let dimensions = preset.dimensions();
-    let image = looment_images::decode_verified(snapshot.as_ref(), sha256, &budget)
-        .and_then(|image| image.into_frame(dimensions, fit.image()))
+    let mut image = looment_images::decode_verified_file(file, sha256, &budget)
+        .and_then(|image| image.into_preview(layout, long_side))
         .map_err(|reason| Error::Image {
             position: 0,
             reason,
         })?
         .into_image();
-    drop(snapshot);
-    let scale = f64::from(PREVIEW_LONG_SIDE) / f64::from(dimensions.0.max(dimensions.1));
-    let width = (f64::from(dimensions.0) * scale).round() as u32;
-    let height = (f64::from(dimensions.1) * scale).round() as u32;
-    let small =
-        image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle);
-    let mut jpeg = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 82)
-        .encode_image(&small)
-        .map_err(|_| Error::InvalidVideo)?;
-    Ok(PreviewFrame {
-        jpeg,
-        width,
-        height,
-    })
+    // One reply has room for at most a million base64 characters. Highly
+    // detailed frames can exceed that; keep the aspect ratio and retry smaller.
+    loop {
+        let (width, height) = image.dimensions();
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)
+            .encode_image(&image)
+            .map_err(|_| Error::InvalidVideo)?;
+        if jpeg.len() <= 750_000 {
+            return Ok(PreviewFrame {
+                jpeg,
+                width,
+                height,
+            });
+        }
+        image = image::imageops::resize(
+            &image,
+            (width * 3 / 4).max(1),
+            (height * 3 / 4).max(1),
+            image::imageops::FilterType::Triangle,
+        );
+    }
 }
 
 fn recover_publication(

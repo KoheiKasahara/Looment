@@ -31,7 +31,11 @@ internal sealed class PreviewWindow : Window
     private readonly MusicOptions _music;
     private readonly PreviewTimeline _timeline;
     private readonly Dictionary<int, BitmapSource?> _frames = [];
-    private readonly HashSet<int> _loading = [];
+    private readonly Func<PreviewItem, BitmapSource?>? _thumbnail;
+    private readonly Func<PreviewItem, CancellationToken, Task<BitmapSource?>>? _loadThumbnail;
+    private readonly Dictionary<int, BitmapSource?> _posters = [];
+    private readonly int _photoCount;
+    private bool _prefetching;
     private int _prefetchIndex = -1;
     private readonly CancellationTokenSource _closing = new();
     private readonly Stopwatch _clock = new();
@@ -67,12 +71,16 @@ internal sealed class PreviewWindow : Window
 
     internal PreviewWindow(Window owner, ProjectSettings settings, IReadOnlyList<PreviewItem> items,
         Func<PreviewItem, CancellationToken, Task<BitmapSource?>> load, IReadOnlyList<PreviewTrack> tracks,
-        MusicOptions? music)
+        MusicOptions? music, Func<PreviewItem, BitmapSource?>? thumbnail = null,
+        Func<PreviewItem, CancellationToken, Task<BitmapSource?>>? loadThumbnail = null)
     {
         Owner = owner;
         _settings = settings;
         _items = items;
         _load = load;
+        _thumbnail = thumbnail;
+        _loadThumbnail = loadThumbnail;
+        _photoCount = items.Count(item => item.Slide is null);
         _tracks = tracks;
         _music = music ?? new MusicOptions(0, 100, false);
         _size = settings.Output switch
@@ -106,8 +114,8 @@ internal sealed class PreviewWindow : Window
         ShowInTaskbar = false;
 
         var stage = new Grid { Width = _size.Width, Height = _size.Height, ClipToBounds = true, Background = Brushes.Black };
-        _from = new Layer(_size);
-        _to = new Layer(_size);
+        _from = new Layer(_size, settings.PhotoFit);
+        _to = new Layer(_size, settings.PhotoFit);
         stage.Children.Add(_from.Root);
         stage.Children.Add(_to.Root);
         stage.Children.Add(_black);
@@ -308,11 +316,7 @@ internal sealed class PreviewWindow : Window
         Content = root;
 
         _player.MediaEnded += (_, _) => NextTrack();
-        Loaded += (_, _) =>
-        {
-            Prefetch(0);
-            DrawAt(0);
-        };
+        Loaded += (_, _) => DrawAt(0);
         Closed += (_, _) =>
         {
             StopRendering();
@@ -360,8 +364,12 @@ internal sealed class PreviewWindow : Window
         return Arrived(state.From) && Arrived(state.To);
 
         bool Arrived(int? index) =>
-            index is not int i || i < 0 || i >= _items.Count || _items[i].Slide is not null || _frames.ContainsKey(i);
+            index is not int i || i < 0 || i >= _items.Count || _items[i].Slide is not null ||
+            _frames.ContainsKey(i) || Poster(i) is not null;
     }
+
+    private BitmapSource? Poster(int index) =>
+        _posters.GetValueOrDefault(index) ?? _thumbnail?.Invoke(_items[index]);
 
     private void StepItem(int delta)
     {
@@ -457,10 +465,10 @@ internal sealed class PreviewWindow : Window
         {
             if (!FramesReady(_stallMs))
             {
-                DrawAt(_offsetMs);
                 return;
             }
             _waiting = false;
+            _offsetMs = _stallMs;
             _clock.Restart();
             SyncMusic(_offsetMs);
         }
@@ -495,7 +503,8 @@ internal sealed class PreviewWindow : Window
     private void DrawAt(double ms)
     {
         PreviewState state = _timeline.At(ms);
-        Prefetch(state.From ?? state.To ?? 0);
+        PreviewState needed = _waiting ? _timeline.At(_stallMs) : state;
+        Prefetch(needed.From ?? needed.To ?? 0);
         _black.Opacity = 0;
         _from.Root.Visibility = Visibility.Collapsed;
         _to.Root.Visibility = Visibility.Collapsed;
@@ -543,13 +552,12 @@ internal sealed class PreviewWindow : Window
         _time.Text = $"{DurationFormatting.Clock((ulong)ms)} / {DurationFormatting.Clock((ulong)_timeline.TotalMs)}";
         int current = state.To is int to && state.Mix >= 0.5 ? to : state.From ?? state.To ?? 0;
         PreviewItem item = _items[Math.Clamp(current, 0, _items.Count - 1)];
-        int photos = _items.Count(entry => entry.Slide is null);
         string shortcut = _tracks.Count > 0
             ? "　｜　Space: 再生/停止 ・ ←/→: コマ送り ・ M: ミュート ・ Esc: 閉じる"
             : "　｜　Space: 再生/停止 ・ ←/→: コマ送り ・ Esc: 閉じる";
         _where.Text = (_waiting ? "写真を読み込み中…（そろい次第続きを再生します）　｜　" : "") + (item.Slide is not null
             ? $"いま：{(current == 0 ? "オープニング" : "エンディング")}の文字スライド"
-            : $"いま：{item.Position + 1} 枚目 / 全 {photos} 枚" + (item.Kind == "video" ? "（動画素材：書き出すと実際の動画が流れます）" : ""))
+            : $"いま：{item.Position + 1} 枚目 / 全 {_photoCount} 枚" + (item.Kind == "video" ? "（動画素材：書き出すと実際の動画が流れます）" : ""))
             + shortcut;
     }
 
@@ -568,14 +576,15 @@ internal sealed class PreviewWindow : Window
             layer.ShowSlide(slide);
             return;
         }
-        _frames.TryGetValue(i, out BitmapSource? frame);
+        bool loaded = _frames.TryGetValue(i, out BitmapSource? frame);
+        frame ??= Poster(i);
         Matrix zoom = Matrix.Identity;
         if (_settings.Motion == "KenBurns" && item.Kind != "video")
         {
             (double z, double cx, double cy) = KenBurns(item.Position, progress, _size);
             zoom = new Matrix(z, 0, 0, z, _size.Width / 2.0 - z * cx, _size.Height / 2.0 - z * cy);
         }
-        layer.ShowPhoto(frame, zoom, item.Caption, item.DateLabel, loading: !_frames.ContainsKey(i));
+        layer.ShowPhoto(frame, zoom, item.Caption, item.DateLabel, loading: !loaded);
     }
 
     /// The same pattern as the export (crates/frames: KenBurns::for_position).
@@ -607,40 +616,78 @@ internal sealed class PreviewWindow : Window
 
     private async void Prefetch(int index)
     {
-        if (index != _prefetchIndex)
+        if (index == _prefetchIndex || _closing.IsCancellationRequested)
         {
-            _prefetchIndex = index;
-            foreach (int old in _frames.Keys.Where(i => i < index - 1 || i > index + Ahead).ToArray())
-            {
-                _frames.Remove(old);
-            }
+            return;
         }
-        for (int i = Math.Max(0, index - 1); index == _prefetchIndex && i < Math.Min(_items.Count, index + Ahead + 1); i++)
+        _prefetchIndex = index;
+        foreach (int old in _frames.Keys.Where(i => i < index - 1 || i > index + Ahead).ToArray())
         {
-            if (_items[i].Slide is not null || _frames.ContainsKey(i) || !_loading.Add(i))
+            _frames.Remove(old);
+        }
+        foreach (int old in _posters.Keys.Where(i => i < index - 1 || i > index + 1).ToArray())
+        {
+            _posters.Remove(old);
+        }
+        if (_prefetching)
+        {
+            return;
+        }
+        _prefetching = true;
+        try
+        {
+            while (!_closing.IsCancellationRequested)
             {
-                continue;
-            }
-            try
-            {
+                // Read the two imminent posters only if neither a full frame
+                // nor its thumbnail is available. Steady playback normally
+                // reaches this position with the full frames already ready.
+                int poster = _prefetchIndex;
+                int posterEnd = Math.Min(_items.Count, poster + 2);
+                while (poster < posterEnd && (_items[poster].Slide is not null || _frames.ContainsKey(poster) ||
+                    _posters.ContainsKey(poster) || Poster(poster) is not null))
+                {
+                    poster++;
+                }
+                if (_loadThumbnail is not null && poster < posterEnd)
+                {
+                    BitmapSource? thumbnail = await _loadThumbnail(_items[poster], _closing.Token);
+                    if (poster >= _prefetchIndex - 1 && poster <= _prefetchIndex + 1)
+                    {
+                        _posters[poster] = thumbnail;
+                    }
+                    if (!_clock.IsRunning && !_closing.IsCancellationRequested)
+                    {
+                        DrawAt(_offsetMs);
+                    }
+                    continue;
+                }
+                // Only one host request is in flight. After a seek the next
+                // request always starts at the new position.
+                int i = _prefetchIndex;
+                int end = Math.Min(_items.Count, i + Ahead + 1);
+                while (i < end && (_frames.ContainsKey(i) || _items[i].Slide is not null))
+                {
+                    i++;
+                }
+                if (i == end)
+                {
+                    return;
+                }
                 BitmapSource? frame = await _load(_items[i], _closing.Token);
                 if (i >= _prefetchIndex - 1 && i <= _prefetchIndex + Ahead)
                 {
                     _frames[i] = frame;
                 }
+                if (!_clock.IsRunning && !_closing.IsCancellationRequested)
+                {
+                    DrawAt(_offsetMs);
+                }
             }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-            finally
-            {
-                _loading.Remove(i);
-            }
-            if (!_clock.IsRunning && !_closing.IsCancellationRequested)
-            {
-                DrawAt(_offsetMs);
-            }
+        }
+        catch (OperationCanceledException) when (_closing.IsCancellationRequested) { }
+        finally
+        {
+            _prefetching = false;
         }
     }
 
@@ -726,7 +773,7 @@ internal sealed class PreviewWindow : Window
     private sealed class Layer
     {
         private readonly (int Width, int Height) _size;
-        private readonly Image _image = new() { Stretch = Stretch.Fill };
+        private readonly Image _image = new();
         private readonly Grid _picture = new();
         private readonly Border _caption;
         private readonly TextBlock _captionText;
@@ -740,9 +787,10 @@ internal sealed class PreviewWindow : Window
 
         internal Grid Root { get; } = new() { ClipToBounds = true };
 
-        internal Layer((int Width, int Height) size)
+        internal Layer((int Width, int Height) size, string fit)
         {
             _size = size;
+            _image.Stretch = fit == "Fill" ? Stretch.UniformToFill : Stretch.Uniform;
             bool portrait = size.Height > size.Width;
             _picture.Children.Add(_image);
             Root.Children.Add(_picture);
@@ -849,12 +897,8 @@ internal sealed class PreviewWindow : Window
             _picture.Visibility = Visibility.Visible;
             _image.Source = frame;
             _picture.RenderTransform = new MatrixTransform(zoom);
-            _loading.Visibility = loading && frame is null ? Visibility.Visible : Visibility.Collapsed;
-            if (!loading && frame is null)
-            {
-                _loading.Text = "この写真はプレビューできません";
-                _loading.Visibility = Visibility.Visible;
-            }
+            _loading.Text = loading ? "写真を読み込み中…" : "この写真はプレビューできません";
+            _loading.Visibility = frame is null ? Visibility.Visible : Visibility.Collapsed;
             _caption.Visibility = string.IsNullOrWhiteSpace(caption) ? Visibility.Collapsed : Visibility.Visible;
             _captionText.Text = caption ?? "";
             _date.Visibility = string.IsNullOrWhiteSpace(date) ? Visibility.Collapsed : Visibility.Visible;
@@ -892,7 +936,8 @@ internal sealed class PreviewTimeline
             return 0;
         }
         ms = Math.Clamp(ms, 0, Math.Max(0, TotalMs - 0.001));
-        return Math.Max(0, _starts.FindLastIndex(start => start <= ms));
+        int position = _starts.BinarySearch(ms);
+        return position >= 0 ? position : Math.Max(0, ~position - 1);
     }
 
     internal double StartOf(int index) =>
@@ -937,8 +982,7 @@ internal sealed class PreviewTimeline
             return new PreviewState(MixKind.None, null, 0, null, 0, 0);
         }
         ms = Math.Clamp(ms, 0, Math.Max(0, TotalMs - 0.001));
-        int i = _starts.FindLastIndex(start => start <= ms);
-        i = Math.Max(0, i);
+        int i = IndexAt(ms);
         double Progress(int index) => (ms - _starts[index]) / _durations[index];
         if (_kind != MixKind.None)
         {

@@ -988,19 +988,19 @@ public partial class MainWindow
 
     private async void SimpleUndoClicked(object sender, RoutedEventArgs args) => await HistoryCoreAsync("undo");
 
-    private async void SimpleZoomSelectedPhoto(object sender, RoutedEventArgs args)
+    private void SimpleZoomSelectedPhoto(object sender, RoutedEventArgs args)
     {
         if (SimpleSlotsList.SelectedItem is PhotoCard { Asset: AssetKey key } card)
         {
-            await ShowPhotoZoomAsync(key, $"{card.BadgeText}　{card.CardTitle}");
+            ShowPhotoZoom(key, $"{card.BadgeText}　{card.CardTitle}", card.Thumbnail, card.IsVideo);
         }
     }
 
-    private async void SimpleSlotDoubleClicked(object sender, MouseButtonEventArgs args)
+    private void SimpleSlotDoubleClicked(object sender, MouseButtonEventArgs args)
     {
         if (SimpleSlotsList.SelectedItem is PhotoCard { Asset: AssetKey key } card)
         {
-            await ShowPhotoZoomAsync(key, $"{card.BadgeText}　{card.CardTitle}");
+            ShowPhotoZoom(key, $"{card.BadgeText}　{card.CardTitle}", card.Thumbnail, card.IsVideo);
         }
     }
 

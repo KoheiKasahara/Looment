@@ -23,6 +23,9 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+mod import_preview;
+use import_preview::{Gallery, PageRequest};
+
 const SCAN_TIME: Duration = Duration::from_secs(90);
 // Listing a large personal folder (thousands of files) on a slow disk. One
 // listing is one worker request, which the worker caps at five minutes.
@@ -231,6 +234,7 @@ struct Signal {
     cancel: AtomicBool,
     render: Control,
     scan: Mutex<ScanProgress>,
+    gallery: Gallery,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -578,7 +582,19 @@ impl Host {
                     if request.op == "job_cancel" {
                         active.signal.cancel();
                     }
-                    return Ok(json!(active.status()));
+                    let job = active.status();
+                    let mut reply = json!(&job);
+                    if request.op == "job_get" && job.action.is_some() && job.state == "running" {
+                        let page: PageRequest = request.decode()?;
+                        if let (Some(offset), Some(total)) = (page.preview_offset, job.total) {
+                            reply["preview"] =
+                                active
+                                    .signal
+                                    .gallery
+                                    .page(offset, total, page.preview_mask)?;
+                        }
+                    }
+                    return Ok(reply);
                 }
                 self.job_transaction(|tx, scope| Ok(json!(read_job(tx, scope, &key)?)))
             }
@@ -689,6 +705,9 @@ impl Host {
             })?;
         let mut core = self.core.take().expect("the writer queued this job");
         let signal = Arc::new(Signal::default());
+        if job.action.is_some() {
+            signal.set_scan(0, job.total);
+        }
         let signal_worker = Arc::clone(&signal);
         let worker = Arc::clone(&self.worker);
         let encoder = self.encoder.directory.clone();
@@ -1014,16 +1033,31 @@ fn analyze(
     let deadline = Instant::now() + SCAN_TIME.max(ANALYSIS_TIME_PER_ITEM * total);
     let mut completed = 0;
     signal.set_scan(0, Some(total));
+    let locations = core
+        .catalog
+        .analysis_preview_locations(approval)
+        .unwrap_or_default();
+    let mut last_page = None;
+    let mut previous = 0;
     while completed < total {
-        let batch = (total - completed).min(64);
+        last_page = Some(signal.gallery.refresh(
+            &mut core.catalog,
+            worker,
+            approval,
+            &locations,
+            last_page,
+            previous as usize..completed as usize,
+            || signal.cancelled() || Instant::now() >= deadline,
+        ));
+        let batch = (total - completed).min(looment_catalog::ANALYSIS_PREVIEW_PAGE as u32);
         let id = core.catalog.queue_approved_analysis(approval, batch)?;
-        // Report every photo, not every batch: one batch can take a minute.
         let report = run_catalog_job(core, worker, id, deadline, signal, |done| {
             signal.set_scan(completed + batch_done(done, batch), Some(total));
         })?;
         if report.processed != u64::from(batch) {
             return Err(Fault::new("catalog_analysis_incomplete"));
         }
+        previous = completed;
         completed += batch;
         signal.set_scan(completed, Some(total));
     }

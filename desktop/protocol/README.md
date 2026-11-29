@@ -38,7 +38,7 @@ WPF は、期待するモードのホストであることを確かめてから�
 | 写真フォルダー | `local_sources_get`、`local_source_prepare`、`local_source_confirm`、`local_source_remove` | 登録できるかの確認、フォルダーの登録・再指定（確認 ID による 2 段階）、一覧から外す |
 | 走査と解析 | `scan_start`、`local_source_analysis_prepare`、`local_source_analysis_confirm` | 写真一覧の読み取り、件数を確認したうえでの解析の開始 |
 | 一覧 | `sources_page`、`source_entries_page`、`catalog_page` | フォルダーの状態、フォルダー内の項目（形式と読み取り状態）、解析済みの素材 |
-| 画像 | `thumbnail`、`preview_frame` | 承認済みの素材のサムネイル（PNG、512 KiB まで）。書き出しと同じ収め方の長辺 960 px の JPEG（文字・ズーム・切替は WPF が描く） |
+| 画像 | `thumbnail`、`preview_frame` | 承認済みの素材のサムネイル（PNG、512 KiB まで）。プレビューの `view` が `photo` の場合は元の縦横比で長辺最大 1600 px、`movie` は指定レイアウトで長辺最大 1280 px、省略時は従来の長辺最大 960 px。JPEG の Base64 は 100 万文字以内 |
 | 選別結果 | `reselect`、`plan_page`、`notices_page`、`project_candidates_page`、`burst_members_page` | 選別し直す。採用順・確認が必要な項目・候補（すべて・採用・不採用）・同じ連写の写真を、版を指定して読む |
 | 編集 | `apply_edits`、`undo`、`redo` | 手動編集（キャプション、連写の分離を含む）と履歴。`reselect:true` で選別し直すところまで 1 回で保存する |
 | エンコーダー | `encoder_get`、`encoder_configure` | FFmpeg 一式の状態（`soundtrack:true` は BGM を付けられる一式、`extended:true` はズームと動画素材も書き出せる一式）。通常版は同梱の `encoder\` を使い、`encoder_configure` は現在の状態を返すだけ |
@@ -72,6 +72,8 @@ WPF は、期待するモードのホストであることを確かめてから�
 - `music_path` は Windows 標準のダイアログで選んだローカルの音楽ファイルで、省略するか null なら無音です。`extra_music_paths`（最大 4 曲）を続けて流し、`music_options`（`start_ms`・`volume_percent`（10〜200）・`loop_music`）で開始位置・音量・くり返しを指定します。ホストは要求の時点で曲をハッシュするため、WPF はこの操作に長めの時間切れを使います。BGM を付けられない一式では `encoder_soundtrack_required` を返します。
 - ジョブのキーは `kind`（`scan` または `export`）と `job_id` です。解析のジョブは `kind:"scan"`・`action:"image_analysis"` で、`job_retry` では再試行できず、新しい確認が必要です。
 - 進捗の母数が決まっていない場合は `total:null` です。`job_retry` は、実際に使うジョブのキーを返します。
+- 承認済みの画像解析が `running` のとき、`job_get` に `preview_offset`（0 以上、`total` 未満の 8 の倍数）を指定すると、応答に `preview: {offset, total, items}` が付きます。`total` は今回の解析対象数、`items` はそのページで用意できた画像（0〜8 件）です。進捗だけを取得するには `preview_offset` を省略します。
+- 各画像には一覧全体での 0 始まりの `position`、`location_id`、長辺最大 160 px・80 KiB までの PNG を Base64 にした `bytes` があります。次の問い合わせでは、受信した各画像の `position - offset` に対応するビットを `preview_mask` に立てると差分を取得できます。ページを変えるときはマスクを 0 に戻します。取り消し中・完了後は進捗と結果だけが返ります。
 - `jobs_page` の各行は `job_get` と同じ状態・進捗・理由のコードを持ち、保存先や写真フォルダーのパスは含みません。ジョブの実行中に別のカタログ操作を要求すると `host_busy` を返します。
 
 ## 写真フォルダーの登録

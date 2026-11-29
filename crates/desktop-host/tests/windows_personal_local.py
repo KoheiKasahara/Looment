@@ -18,10 +18,10 @@ def protected_attempt(host, project, revision, output, code, state="failed"):
     assert not output.exists()
 
 
-def check_photo_preview(host, key):
-    reply = host.call("preview_frame", asset=key, output="Landscape1080p", photo_fit="Letterbox")
+def check_photo_preview(host, key, dimensions, **options):
+    reply = host.call("preview_frame", asset=key, output="Landscape1080p", photo_fit="Letterbox", **options)
     assert reply["asset"] == key and reply["mime"] == "image/jpeg"
-    assert (reply["width"], reply["height"]) == (960, 540)
+    assert (reply["width"], reply["height"]) == dimensions
     jpeg = base64.b64decode(reply["bytes"], validate=True)
     assert jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -36,7 +36,7 @@ def check_photo_preview(host, key):
     """
     result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", decode],
                             input=reply["bytes"], capture_output=True, text=True, check=True, timeout=30)
-    assert result.stdout == "960x540", result.stdout
+    assert result.stdout == f"{dimensions[0]}x{dimensions[1]}", result.stdout
 
 
 def digests(namespace):
@@ -122,7 +122,9 @@ def run(args):
         key = asset(png_row)
         thumb = host.call("thumbnail", asset=key)
         assert base64.b64decode(thumb["bytes"], validate=True).startswith(b"\x89PNG\r\n\x1a\n")
-        check_photo_preview(host, key)
+        check_photo_preview(host, key, (960, 540))
+        check_photo_preview(host, key, (1280, 720), view="movie")
+        check_photo_preview(host, key, (80, 64), view="photo")
         pinned = host.call("apply_edits", project_id=project, expected_revision=demo["revision"],
                            edits=[{"Media": {"base": key, "change": {"Decision": "Pin"}}}])
         revision, slots = plan(host, project, pinned["project"]["revision"])
@@ -156,10 +158,14 @@ def run(args):
         stat = image.stat()
         original_id = identity(image)
         assert len(original) == len(replacement) and original != replacement
+        photo_options = {"asset": key, "output": "Landscape1080p", "photo_fit": "Letterbox", "view": "photo"}
+        first_photo = host.call("preview_frame", **photo_options)
+        assert host.call("preview_frame", **photo_options) == first_photo
         try:
             image.write_bytes(replacement)
             os.utime(image, ns=(stat.st_atime_ns, stat.st_mtime_ns))
             assert identity(image) == original_id and image.stat().st_mtime_ns == stat.st_mtime_ns
+            host.call("preview_frame", **photo_options, error="preview_unavailable")
             protected_attempt(host, project, revision, args.scratch / "古い計画.mp4", "source_unavailable", "blocked")
             host.wait(host.call("scan_start", source_id=source))
             analysis(host, source)

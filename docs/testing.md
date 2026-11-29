@@ -166,7 +166,7 @@ $test = 'desktop/windows/tests/bin/Release/net10.0-windows'
 | （なし） | なし | 通信の例、ダイアログの方針、フレームの計算、画面の標準操作 |
 | `--welcome-guide` ／ `--simple-mode` ／ `--about` | なし | 初回ガイド、かんたんモード、バージョン情報（ブラウザーや既定のアプリは実際には起動しない） |
 | `--about-keyboard` | なし | バージョン情報を実際のキー入力で操作する |
-| `--host-recovery` ／ `--desktop-mode-boundary` | なし（模擬ホスト） | ホストの自動復旧が 1 回だけで、元の操作を再送しないこと。通常版とテスト用ホストの取り違えを拒否すること |
+| `--host-recovery` ／ `--desktop-mode-boundary` | なし（模擬ホスト） | ホストを 1 回だけ復旧し、元の操作を再送しないこと。解析中のサムネイルの差分表示・ページ移動・完了時の解放。通常版とテスト用ホストの取り違えの拒否 |
 | `--host-launch-policy` | 合成試験用 | エラーモードが足りないときのホスト起動の拒否と、正常時の接続 |
 | `--host` ／ `--host-export <encoder>` | 合成試験用 | 永続化と連写の入れ替え。書き出しの中止と再試行 |
 | `--capture` ／ `--burst-split` ／ `--keyboard` | 合成試験用 | 実ウィンドウでの編集、連写からの分離と Undo、実際のキー入力 |
@@ -203,7 +203,7 @@ py -B crates/desktop-host/tests/windows_host.py --host $hostExe --namespace $env
 | `windows_burst_split.py` | `synthetic-test`（WIDE なし） | 連写の分離、イベントの上限、版の競合、再起動と再選別、元のファイルの SHA-256 と更新時刻 |
 | `windows_candidates.py` | `synthetic-test` + `LOOMENT_SYNTHETIC_TEST_WIDE=1` | 48 枠の採用・不採用ページを保存済みの枠と照合 |
 | `windows_job_history.py` | 旧版と新版の `synthetic-test` | 旧版で保存したジョブを新版で見つけ、中断した書き出しを WPF から再試行（`--old-host`・`--host`・`--desktop-test`・`--encoder`・`--namespace`） |
-| `windows_personal_local.py` | 既定 + `LOOMENT_PERSONAL_TEST_NAMESPACE` | 通常版と同じ動作で、隣の `encoder\` を使った BGM 入り MP4 と、複数フォルダーの登録順（`--scratch` に新しいフォルダー） |
+| `windows_personal_local.py` | 既定 + `LOOMENT_PERSONAL_TEST_NAMESPACE` | 隣の `encoder\` を使った BGM 入り MP4、複数フォルダーの登録順、写真を再拡大した後に同じファイル ID・長さ・更新時刻のまま内容を変えた場合のキャッシュ拒否（`--scratch` に新しいフォルダー） |
 | `windows_local_source.py` ／ `windows_local_analysis.py` | `local-source-test` | 下の「写真フォルダーの登録と解析」 |
 | `windows_index_scale.py` | `catalog-scale-test` | 下の「5 万件の索引」 |
 

@@ -98,6 +98,7 @@ fn open_fixture(namespace: &str, project: ProjectId) -> Result<Core> {
         project_ids: std::collections::BTreeSet::from([project.0]),
         enrollment,
         candidate_edits: CandidateEdits::default(),
+        photo_previews: looment_renderer::PhotoPreviewCache::default(),
     })
 }
 

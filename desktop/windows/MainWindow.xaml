@@ -14,6 +14,31 @@
                 <ResourceDictionary Source="Theme.xaml"/>
             </ResourceDictionary.MergedDictionaries>
             <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+            <DataTemplate x:Key="ImportPreviewGallery">
+                <StackPanel Margin="0,10,0,8">
+                    <DockPanel Margin="0,0,0,4">
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                            <Button Content="前へ" Click="PreviousImportPage" IsEnabled="{Binding HasPrevious}" Padding="8,2"/>
+                            <Button Content="次へ" Click="NextImportPage" IsEnabled="{Binding HasNext}" Padding="8,2" Margin="6,0,0,0"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding RangeLabel}" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <ItemsControl ItemsSource="{Binding Tiles}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Height="64" Margin="2" Background="{DynamicResource Canvas}">
+                                    <TextBlock Text="{Binding Number}" Foreground="{DynamicResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Image Source="{Binding Image}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
+                                           AutomationProperties.Name="{Binding Number, StringFormat=写真 {0}}"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </DataTemplate>
 
             <!-- Thumbnails fade in once loaded and downscale with high-quality filtering. -->
             <Style x:Key="Thumb" TargetType="Image">
@@ -1950,6 +1975,7 @@
                                                Style="{StaticResource Body}" Margin="0,6,0,14"/>
                                     <ProgressBar x:Name="JobProgress" Height="8" Minimum="0" Maximum="100" Margin="0,0,0,18"
                                                  AutomationProperties.Name="処理の進み具合"/>
+                                    <ContentControl x:Name="JobGallery" ContentTemplate="{StaticResource ImportPreviewGallery}" Visibility="Collapsed"/>
 
                                     <!-- Completed MP4 Output Card -->
                                     <Border x:Name="JobOutputPanel" Style="{StaticResource SuccessCard}" Visibility="Collapsed" Margin="0,0,0,16" Padding="16,14">
@@ -2081,6 +2107,7 @@
                                             <TextBlock x:Name="SimpleFolderProgressDetail" Style="{StaticResource Caption}" Margin="0,0,0,8"/>
                                             <ProgressBar x:Name="SimpleFolderProgress" Height="8" Minimum="0" Maximum="100"
                                                          AutomationProperties.Name="写真読み込みの進み具合"/>
+                                            <ContentControl x:Name="SimpleJobGallery" ContentTemplate="{StaticResource ImportPreviewGallery}" Visibility="Collapsed"/>
                                         </StackPanel>
                                     </Border>
 

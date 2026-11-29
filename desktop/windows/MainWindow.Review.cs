@@ -655,7 +655,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task<BitmapSource?> TryThumbnailAsync(AssetKey key, CancellationToken cancellation)
+    private async Task<BitmapSource?> TryThumbnailAsync(AssetKey key, CancellationToken cancellation, bool foreground = false)
     {
         if (_thumbnailCache.TryGetValue(key, out BitmapSource? cached))
         {
@@ -663,7 +663,10 @@ public partial class MainWindow
         }
         try
         {
-            await _thumbnailWork.WaitAsync(cancellation);
+            if (!foreground)
+            {
+                await _thumbnailWork.WaitAsync(cancellation);
+            }
             try
             {
                 if (_thumbnailCache.TryGetValue(key, out cached))
@@ -673,6 +676,10 @@ public partial class MainWindow
                 ThumbnailReply reply = await CallAsync<ThumbnailReply>("thumbnail", new { asset = key }, cancellation);
                 BitmapSource image = await Task.Run(() => reply.Decode(key), cancellation);
                 cancellation.ThrowIfCancellationRequested();
+                if (_thumbnailCache.TryGetValue(key, out cached))
+                {
+                    return cached;
+                }
                 if (_thumbnailCache.Count >= 96)
                 {
                     _thumbnailCache.Remove(_thumbnailOrder.Dequeue());
@@ -683,7 +690,10 @@ public partial class MainWindow
             }
             finally
             {
-                _thumbnailWork.Release();
+                if (!foreground)
+                {
+                    _thumbnailWork.Release();
+                }
             }
         }
         catch (Exception error) when (error is HostFault or OperationCanceledException)
@@ -792,46 +802,32 @@ public partial class MainWindow
         }
     }
 
-    private async void OpenPhotoZoom(object sender, MouseButtonEventArgs args)
+    private void OpenPhotoZoom(object sender, MouseButtonEventArgs args)
     {
-        if (CurrentPhoto()?.Asset is AssetKey key)
+        if (CurrentPhoto() is { Asset: AssetKey key } card)
         {
-            await ShowPhotoZoomAsync(key, ReviewTitle.Text);
+            ShowPhotoZoom(card.ThumbnailKey ?? key, ReviewTitle.Text,
+                card.Thumbnail ?? ReviewPreview.Source as BitmapSource, card.IsVideo);
         }
     }
 
-    private async void OpenTimelinePhotoZoom(object sender, MouseButtonEventArgs args)
+    private void OpenTimelinePhotoZoom(object sender, MouseButtonEventArgs args)
     {
         if (CurrentSlot() is SelectionSlot slot)
         {
-            await ShowPhotoZoomAsync(slot.Source, $"#{slot.Slot + 1}　{slot.Capture?.ShortLabel ?? slot.Selected.Label}");
+            ShowPhotoZoom(slot.Source, $"#{slot.Slot + 1}　{slot.Capture?.ShortLabel ?? slot.Selected.Label}",
+                TimelineSelectedPreview.Source as BitmapSource, slot.IsVideo);
         }
     }
 
-    private async Task ShowPhotoZoomAsync(AssetKey key, string title)
+    private void ShowPhotoZoom(AssetKey key, string title, BitmapSource? thumbnail, bool isVideo)
     {
         if (!_ready || _closing)
         {
             return;
         }
-        BitmapSource? image = null;
-        try
-        {
-            string output = _view?.Project.Settings.Output ?? "Landscape1080p";
-            PreviewFrameReply reply = await CallAsync<PreviewFrameReply>("preview_frame", new
-            {
-                asset = key, output, photo_fit = "Letterbox"
-            }, _imageGeneration.Token);
-            image = await Task.Run(() => reply.Decode(key), _imageGeneration.Token);
-        }
-        catch (Exception error) when (error is HostFault or OperationCanceledException)
-        {
-            image = await TryThumbnailAsync(key, _imageGeneration.Token);
-        }
-        if (image is null || _closing)
-        {
-            return;
-        }
+        using var closing = CancellationTokenSource.CreateLinkedTokenSource(_imageGeneration.Token);
+        CancellationToken token = closing.Token;
         var dialog = new Window
         {
             Owner = this,
@@ -851,12 +847,51 @@ public partial class MainWindow
         };
         WindowTheme.Apply(dialog, dark: true);
         dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(); };
-        var img = new Image { Source = image, Stretch = Stretch.Uniform, Margin = new Thickness(18) };
+        var img = new Image { Source = thumbnail ?? _thumbnailCache.GetValueOrDefault(key), Stretch = Stretch.Uniform, Margin = new Thickness(18) };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
         UiHints.SetClipRadius(img, 8);
         img.MouseLeftButtonUp += (_, _) => dialog.Close();
-        dialog.Content = img;
+        var status = new TextBlock
+        {
+            Text = "写真を読み込み中…", Foreground = Brushes.White,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            Visibility = img.Source is null ? Visibility.Visible : Visibility.Collapsed
+        };
+        var content = new Grid();
+        content.Children.Add(img);
+        content.Children.Add(status);
+        dialog.Content = content;
         dialog.Loaded += (_, _) => Motion.Pop(img);
+        dialog.ContentRendered += async (_, _) =>
+        {
+            try
+            {
+                if (img.Source is null)
+                {
+                    img.Source = await TryThumbnailAsync(key, token, foreground: true);
+                    token.ThrowIfCancellationRequested();
+                    if (img.Source is not null)
+                    {
+                        status.Visibility = Visibility.Collapsed;
+                    }
+                }
+                if (!isVideo)
+                {
+                    img.Source = await ReadPreviewFrameAsync(key, "Landscape1080p", "Letterbox", "photo", token);
+                }
+            }
+            catch (HostFault)
+            {
+                // Keep the visible thumbnail when the original is unavailable.
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            status.Text = "この写真はプレビューできません";
+            status.Visibility = img.Source is null ? Visibility.Visible : Visibility.Collapsed;
+        };
+        dialog.Closed += (_, _) => closing.Cancel();
         dialog.ShowDialog();
     }
     private async void CatalogFilterChanged(object sender, SelectionChangedEventArgs args)

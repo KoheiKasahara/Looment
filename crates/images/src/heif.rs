@@ -195,6 +195,55 @@ struct Location {
 
 /// Parse a complete HEIF file held in memory.
 pub(crate) fn parse(file: &[u8]) -> Result<HeifInfo, Skip> {
+    parse_item(file, false)
+}
+
+/// Properties of the unique embedded thumbnail referencing the primary item.
+/// This optional lookup is separate from normal analysis: a broken thumbnail
+/// must not make an otherwise readable photo unavailable.
+#[cfg(any(windows, test))]
+pub(crate) fn embedded_thumbnail(file: &[u8]) -> Result<HeifInfo, Skip> {
+    parse_item(file, true)
+}
+
+fn thumbnail_id(references: &Child<'_>, primary: u32) -> Result<u32, Skip> {
+    let mut header = Reader {
+        data: references.body,
+        at: 0,
+    };
+    let (version, _) = header.full()?;
+    if version > 1 {
+        return Err(Skip::UnsupportedFormat);
+    }
+    let id_length = if version == 0 { 2 } else { 4 };
+    let mut children = Boxes::new(&references.body[header.at..], references.start + header.at);
+    let mut thumbnail = None;
+    while let Some(link) = children.next()? {
+        if &link.kind != b"thmb" {
+            continue;
+        }
+        let mut data = Reader {
+            data: link.body,
+            at: 0,
+        };
+        let from = data.uint(id_length)? as u32;
+        let count = usize::from(data.u16()?);
+        if count > MAX_ITEMS || data.data.len() - data.at != count * id_length {
+            return Err(Skip::Malformed);
+        }
+        for _ in 0..count {
+            if data.uint(id_length)? as u32 == primary {
+                if from == primary || thumbnail.is_some() {
+                    return Err(Skip::Malformed);
+                }
+                thumbnail = Some(from);
+            }
+        }
+    }
+    thumbnail.ok_or(Skip::UnsupportedFormat)
+}
+
+fn parse_item(file: &[u8], thumbnail: bool) -> Result<HeifInfo, Skip> {
     if !sniff(file) {
         return Err(Skip::UnsupportedFormat);
     }
@@ -213,6 +262,7 @@ pub(crate) fn parse(file: &[u8]) -> Result<HeifInfo, Skip> {
         return Err(Skip::Malformed);
     }
     let mut primary = None;
+    let mut references = None;
     let mut types: Vec<(u32, [u8; 4])> = Vec::new();
     let mut locations: Vec<(u32, Location)> = Vec::new();
     let mut properties: Vec<Child<'_>> = Vec::new();
@@ -224,6 +274,11 @@ pub(crate) fn parse(file: &[u8]) -> Result<HeifInfo, Skip> {
             at: 0,
         };
         match &child.kind {
+            b"iref" if thumbnail => {
+                if references.replace(child).is_some() {
+                    return Err(Skip::Malformed);
+                }
+            }
             b"pitm" => {
                 let (version, _) = reader.full()?;
                 primary = Some(if version == 0 {
@@ -265,7 +320,7 @@ pub(crate) fn parse(file: &[u8]) -> Result<HeifInfo, Skip> {
                     }
                 }
             }
-            b"iloc" => locations = parse_iloc(&mut reader)?,
+            b"iloc" if !thumbnail => locations = parse_iloc(&mut reader)?,
             b"iprp" => {
                 let mut inner = Boxes::new(child.body, child.start);
                 while let Some(part) = inner.next()? {
@@ -314,6 +369,18 @@ pub(crate) fn parse(file: &[u8]) -> Result<HeifInfo, Skip> {
     }
 
     let primary = primary.ok_or(Skip::Malformed)?;
+    let selected = if thumbnail {
+        let id = thumbnail_id(&references.ok_or(Skip::UnsupportedFormat)?, primary)?;
+        if !types
+            .iter()
+            .any(|(candidate, kind)| *candidate == id && matches!(kind, b"hvc1" | b"jpeg"))
+        {
+            return Err(Skip::UnsupportedFormat);
+        }
+        id
+    } else {
+        primary
+    };
     let mut info = HeifInfo {
         width: 0,
         height: 0,
@@ -324,7 +391,7 @@ pub(crate) fn parse(file: &[u8]) -> Result<HeifInfo, Skip> {
     };
     let linked = associations
         .iter()
-        .find(|(id, _)| *id == primary)
+        .find(|(id, _)| *id == selected)
         .map(|(_, indices)| indices.as_slice())
         .unwrap_or_default();
     for &index in linked {
@@ -369,7 +436,8 @@ pub(crate) fn parse(file: &[u8]) -> Result<HeifInfo, Skip> {
         return Err(Skip::Malformed);
     }
 
-    if let Some((exif_id, _)) = types.iter().find(|(_, kind)| kind == b"Exif")
+    if !thumbnail
+        && let Some((exif_id, _)) = types.iter().find(|(_, kind)| kind == b"Exif")
         && let Some((_, location)) = locations.iter().find(|(id, _)| id == exif_id)
         && location.construction == 0
         && let [extent] = location.extents.as_slice()
@@ -545,6 +613,65 @@ pub(crate) mod tests {
         assert_eq!(info.orientation(), 6);
         assert_eq!(info.color, HeifColor::Primaries(12));
         assert_eq!(&file[info.exif.unwrap()], tiff);
+        assert_eq!(embedded_thumbnail(&file), Err(Skip::UnsupportedFormat));
+    }
+
+    #[test]
+    fn reads_only_thumbnail_properties_linked_to_the_primary_item() {
+        // Use full-width item IDs and put an unrelated image reference first.
+        let primary = 70000_u32;
+        let thumbnail = 70001_u32;
+        let mut infe = thumbnail.to_be_bytes().to_vec();
+        infe.extend_from_slice(b"\0\0hvc1\0");
+        let mut iinf = 1_u16.to_be_bytes().to_vec();
+        iinf.extend(full(b"infe", 3, 0, &infe));
+        let ispe =
+            |w: u32, h: u32| full(b"ispe", 0, 0, &[w.to_be_bytes(), h.to_be_bytes()].concat());
+        let properties = [ispe(4032, 3024), ispe(320, 240), boxed(b"irot", &[3])].concat();
+        let mut ipma = 2_u32.to_be_bytes().to_vec();
+        ipma.extend_from_slice(&primary.to_be_bytes());
+        ipma.extend_from_slice(&[1, 1]);
+        ipma.extend_from_slice(&thumbnail.to_be_bytes());
+        ipma.extend_from_slice(&[2, 2, 3]);
+        let iprp = [boxed(b"ipco", &properties), full(b"ipma", 1, 0, &ipma)].concat();
+        let link = |from: u32, to: u32| {
+            let mut data = from.to_be_bytes().to_vec();
+            data.extend_from_slice(&1_u16.to_be_bytes());
+            data.extend_from_slice(&to.to_be_bytes());
+            boxed(b"thmb", &data)
+        };
+        let file = |links: &[Vec<u8>]| {
+            let children = [
+                full(b"pitm", 1, 0, &primary.to_be_bytes()),
+                full(b"iinf", 0, 0, &iinf),
+                boxed(b"iprp", &iprp),
+                full(b"iref", 1, 0, &links.concat()),
+            ]
+            .concat();
+            [
+                boxed(b"ftyp", b"heic\0\0\0\0mif1"),
+                full(b"meta", 0, 0, &children),
+            ]
+            .concat()
+        };
+        let valid = file(&[link(5, 6), link(thumbnail, primary)]);
+        let small = embedded_thumbnail(&valid).unwrap();
+        assert_eq!(
+            (small.width, small.height, small.orientation()),
+            (320, 240, 6)
+        );
+        let main = parse(&valid).unwrap();
+        assert_eq!(
+            (main.width, main.height, main.orientation()),
+            (4032, 3024, 1)
+        );
+        assert_eq!(
+            embedded_thumbnail(&file(&[link(primary, thumbnail)])),
+            Err(Skip::UnsupportedFormat)
+        );
+        let ambiguous = file(&[link(thumbnail, primary), link(6, primary)]);
+        assert_eq!(embedded_thumbnail(&ambiguous), Err(Skip::Malformed));
+        assert_eq!(parse(&ambiguous), Ok(main));
     }
 
     #[test]
