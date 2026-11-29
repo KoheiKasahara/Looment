@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PYTHONUTF8: '1'
+
 concurrency:
   group: audit-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -44,7 +47,7 @@ jobs:
           git clone --quiet --depth 1 https://github.com/RustSec/advisory-db.git advisory-db
       - name: Report RustSec setup failure
         if: failure() && steps.rustsec.outcome == 'failure'
-        run: Add-Content $env:GITHUB_STEP_SUMMARY 'RustSec audit incomplete. Check the tool download, checksum and advisory database checkout.'
+        run: Add-Content $env:GITHUB_STEP_SUMMARY 'RustSec の監査は未完了です。cargo-audit の取得、SHA-256 の照合、アドバイザリデータベースの取得結果を確認してください。'
       - name: Check shipping Rust lockfiles
         if: "!cancelled() && steps.rustsec.outcome == 'success'"
         run: |

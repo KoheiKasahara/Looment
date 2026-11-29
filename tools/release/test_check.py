@@ -62,7 +62,7 @@ class PrCheckTests(unittest.TestCase):
         checks = check.Checks(30)
         with patch("check.run", side_effect=run) as commands, redirect_stdout(StringIO()):
             check.check_wpf(checks, 2)
-        self.assertEqual(checks.failures, ["WPF welcome guide"])
+        self.assertEqual(checks.failures, ["WPF の初回ガイド"])
         launches = [call.args[0] for call in commands.call_args_list
                     if call.args[0][0].endswith("Looment.Desktop.Tests.exe")]
         self.assertEqual([argv[1:] for argv in launches],
@@ -74,4 +74,4 @@ class PrCheckTests(unittest.TestCase):
             with redirect_stdout(StringIO()):
                 check.check_wpf(checks, 2)
         self.assertEqual(commands.call_count, 2)
-        self.assertEqual(checks.failures, ["WPF acceptance build"])
+        self.assertEqual(checks.failures, ["WPF アプリと受入テストのビルド"])

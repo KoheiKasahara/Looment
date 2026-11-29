@@ -1,3 +1,5 @@
+from contextlib import redirect_stdout
+from io import StringIO
 import os
 import subprocess
 import tempfile
@@ -22,8 +24,9 @@ class CiAuditTests(unittest.TestCase):
 
             git("init", "--quiet")
             git("commit", "--allow-empty", "-m", "base")
-            with patch.object(ci_audit, "REPO", root), patch.dict(os.environ, GITHUB_EVENT_NAME="pull_request",
-                                                                  GITHUB_OUTPUT=str(output)):
+            with patch.object(ci_audit, "REPO", root), patch("ci_audit.os.environ", {
+                **os.environ, "GITHUB_EVENT_NAME": "pull_request", "GITHUB_OUTPUT": str(output),
+            }):
                 with self.assertRaises(ci_audit.AuditError):
                     ci_audit.scopes()
                 (root / "README.md").write_text("docs", encoding="utf-8")
@@ -46,19 +49,24 @@ class CiAuditTests(unittest.TestCase):
                     self.assertEqual([call.args[2].parent.name for call in scan.call_args_list],
                                      ["desktop-host", "catalog", "frames"])
 
-    @patch("ci_audit.report")
     @patch("ci_audit.read_json")
-    def test_ffmpeg_pagination_keeps_findings_and_service_failure_is_distinct(self, fetch, report):
-        with patch("sys.argv", ["ci_audit.py", "ffmpeg"]):
+    def test_ffmpeg_pagination_keeps_findings_and_service_failure_is_distinct(self, fetch):
+        with tempfile.TemporaryDirectory() as directory, patch("sys.argv", ["ci_audit.py", "ffmpeg"]), redirect_stdout(StringIO()):
+            summary = Path(directory) / "summary.md"
             fetch.side_effect = [
                 {"results": [{"next_page_token": "next"}]},
                 {"results": [{"vulns": [{"id": "OSV-example"}]}]},
             ]
-            self.assertEqual(ci_audit.main(), 2)
-            self.assertEqual(fetch.call_args.args[1]["queries"][0]["page_token"], "next")
-            fetch.side_effect = HTTPError("https://example.invalid", 503, "unavailable", None, None)
-            self.assertEqual(ci_audit.main(), 1)
-            self.assertIn("HTTP 503", report.call_args.args[0])
+            with patch("ci_audit.os.environ", {**os.environ, "GITHUB_STEP_SUMMARY": str(summary)}):
+                self.assertEqual(ci_audit.main(), 2)
+                self.assertEqual(fetch.call_args.args[1]["queries"][0]["page_token"], "next")
+                text = summary.read_text(encoding="utf-8")
+                self.assertIn("依存関係の監査 — FFmpeg の脆弱性", text)
+                self.assertIn("OSV の該当情報 1 件", text)
+                self.assertIn("[OSV-example]", text)
+                fetch.side_effect = HTTPError("https://example.invalid", 503, "unavailable", None, None)
+                self.assertEqual(ci_audit.main(), 1)
+                self.assertIn("**監査未完了** — 照会先のサービスが HTTP 503", summary.read_text(encoding="utf-8"))
 
     @patch("ci_audit.report")
     @patch("ci_audit.ElementTree.parse")
@@ -77,7 +85,7 @@ class CiAuditTests(unittest.TestCase):
 
     @patch("ci_audit.report")
     @patch("ci_audit.cargo_advisories")
-    @patch.dict(os.environ, GITHUB_EVENT_NAME="schedule")
+    @patch("ci_audit.os.environ", {**os.environ, "GITHUB_EVENT_NAME": "schedule"})
     def test_rust_scans_both_shipping_locks_and_preserves_incomplete_status(self, scan, report):
         scan.side_effect = [
             {"status": "findings", "rustsec_commit": "abc", "vulnerabilities": [

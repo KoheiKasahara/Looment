@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       save_coverage:
-        description: Keep the detailed Rust coverage JSON for one day (up to 1 MiB)
+        description: Rust カバレッジの詳細 JSON を 1 日間保存する（1 MiB 以下）
         type: boolean
         default: false
 
@@ -81,7 +81,13 @@ jobs:
         env:
           SUITES: ${{ needs.checks.result }}
         run: |
-          echo "Windows desktop, Rust and synthetic host/worker checks — $SUITES" >> "$GITHUB_STEP_SUMMARY"
+          case "$SUITES" in
+            success) result=成功 ;;
+            failure) result=失敗 ;;
+            cancelled) result=キャンセル ;;
+            *) result=未完了 ;;
+          esac
+          echo "WPF、Rust、合成素材によるホスト・ワーカー結合テストの総合結果は **$result** です。" >> "$GITHUB_STEP_SUMMARY"
           test "$SUITES" = success
 
   coverage:
@@ -106,7 +112,7 @@ jobs:
           if ((Get-Item -LiteralPath out/ci-coverage/coverage.json).Length -le 1MB) {
             'upload=true' >> $env:GITHUB_OUTPUT
           } else {
-            'Detailed Rust coverage exceeded the 1 MiB artifact limit. Results are in the job summary.' >> $env:GITHUB_STEP_SUMMARY
+            '詳細 JSON が 1 MiB を超えたため、関数別のファイルは保存しませんでした。対象ごとのカバレッジはこのサマリーで確認できます。' >> $env:GITHUB_STEP_SUMMARY
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.report.outputs.upload == 'true'
