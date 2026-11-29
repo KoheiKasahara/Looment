@@ -57,6 +57,13 @@ internal sealed class PreviewWindow : Window
     private bool _muted;
     private bool _seeking;
     private bool _rendering;
+    // Playing, but held on the last complete picture until the photos for
+    // `_stallMs` arrive, as a video player buffers.
+    private bool _waiting;
+    private double _stallMs;
+    private double _lastReadyMs;
+    // Photos fetched ahead of the one on screen.
+    private const int Ahead = 6;
 
     internal PreviewWindow(Window owner, ProjectSettings settings, IReadOnlyList<PreviewItem> items,
         Func<PreviewItem, CancellationToken, Task<BitmapSource?>> load, IReadOnlyList<PreviewTrack> tracks,
@@ -149,7 +156,7 @@ internal sealed class PreviewWindow : Window
         };
         UiHints.SetIcon(restart, Glyph("IconRestart"));
         UiHints.SetIcon(_play, Glyph("IconPlay"));
-        restart.Click += (_, _) => Seek(0, keepPlaying: _clock.IsRunning);
+        restart.Click += (_, _) => Seek(0, keepPlaying: Playing);
         var prevItem = new Button
         {
             Style = ghostStyle,
@@ -186,13 +193,13 @@ internal sealed class PreviewWindow : Window
         _seek.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, _) =>
         {
             _seeking = false;
-            Seek(_seek.Value, keepPlaying: _clock.IsRunning);
+            Seek(_seek.Value, keepPlaying: Playing);
         }));
         _seek.PreviewMouseLeftButtonUp += (_, _) =>
         {
             if (!_seeking)
             {
-                Seek(_seek.Value, keepPlaying: _clock.IsRunning);
+                Seek(_seek.Value, keepPlaying: Playing);
             }
         };
         _time = new TextBlock
@@ -344,12 +351,24 @@ internal sealed class PreviewWindow : Window
 
     private double NowMs => _offsetMs + _clock.Elapsed.TotalMilliseconds * _playbackRate;
 
+    private bool Playing => _clock.IsRunning || _waiting;
+
+    /// Every photo drawn at `ms` has arrived (a failed one counts: it shows black).
+    private bool FramesReady(double ms)
+    {
+        PreviewState state = _timeline.At(ms);
+        return Arrived(state.From) && Arrived(state.To);
+
+        bool Arrived(int? index) =>
+            index is not int i || i < 0 || i >= _items.Count || _items[i].Slide is not null || _frames.ContainsKey(i);
+    }
+
     private void StepItem(int delta)
     {
         double now = Math.Clamp(NowMs, 0, Math.Max(0, _timeline.TotalMs - 0.001));
         int current = _timeline.IndexAt(now);
         int target = Math.Clamp(current + delta, 0, Math.Max(0, _items.Count - 1));
-        Seek(_timeline.StartOf(target), keepPlaying: _clock.IsRunning);
+        Seek(_timeline.StartOf(target), keepPlaying: Playing);
     }
 
     private void ToggleMute()
@@ -379,9 +398,10 @@ internal sealed class PreviewWindow : Window
 
     private void TogglePlay()
     {
-        if (_clock.IsRunning)
+        if (Playing)
         {
             _offsetMs = NowMs;
+            _waiting = false;
             _clock.Reset();
             _player.Pause();
             _play.Content = "再生";
@@ -393,6 +413,7 @@ internal sealed class PreviewWindow : Window
         {
             _offsetMs = 0;
         }
+        _lastReadyMs = _offsetMs;
         _clock.Restart();
         _play.Content = "一時停止";
         UiHints.SetIcon(_play, Glyph("IconPause"));
@@ -416,6 +437,8 @@ internal sealed class PreviewWindow : Window
     private void Seek(double ms, bool keepPlaying)
     {
         _offsetMs = Math.Clamp(ms, 0, _timeline.TotalMs);
+        _lastReadyMs = _offsetMs;
+        _waiting = false;
         if (keepPlaying)
         {
             _clock.Restart();
@@ -430,7 +453,31 @@ internal sealed class PreviewWindow : Window
 
     private void OnRendering(object? sender, EventArgs args)
     {
+        if (_waiting)
+        {
+            if (!FramesReady(_stallMs))
+            {
+                DrawAt(_offsetMs);
+                return;
+            }
+            _waiting = false;
+            _clock.Restart();
+            SyncMusic(_offsetMs);
+        }
         double now = NowMs;
+        if (now < _timeline.TotalMs && !FramesReady(now))
+        {
+            // Hold the last complete picture (and the music) instead of
+            // playing on over a photo that has not arrived yet.
+            _waiting = true;
+            _stallMs = now;
+            _offsetMs = _lastReadyMs;
+            _clock.Reset();
+            _player.Pause();
+            DrawAt(_offsetMs);
+            return;
+        }
+        _lastReadyMs = Math.Min(now, _timeline.TotalMs);
         if (now >= _timeline.TotalMs)
         {
             now = _timeline.TotalMs;
@@ -500,7 +547,7 @@ internal sealed class PreviewWindow : Window
         string shortcut = _tracks.Count > 0
             ? "　｜　Space: 再生/停止 ・ ←/→: コマ送り ・ M: ミュート ・ Esc: 閉じる"
             : "　｜　Space: 再生/停止 ・ ←/→: コマ送り ・ Esc: 閉じる";
-        _where.Text = (item.Slide is not null
+        _where.Text = (_waiting ? "写真を読み込み中…（そろい次第続きを再生します）　｜　" : "") + (item.Slide is not null
             ? $"いま：{(current == 0 ? "オープニング" : "エンディング")}の文字スライド"
             : $"いま：{item.Position + 1} 枚目 / 全 {photos} 枚" + (item.Kind == "video" ? "（動画素材：書き出すと実際の動画が流れます）" : ""))
             + shortcut;
@@ -563,12 +610,12 @@ internal sealed class PreviewWindow : Window
         if (index != _prefetchIndex)
         {
             _prefetchIndex = index;
-            foreach (int old in _frames.Keys.Where(i => i < index - 1 || i > index + 3).ToArray())
+            foreach (int old in _frames.Keys.Where(i => i < index - 1 || i > index + Ahead).ToArray())
             {
                 _frames.Remove(old);
             }
         }
-        for (int i = Math.Max(0, index - 1); index == _prefetchIndex && i < Math.Min(_items.Count, index + 4); i++)
+        for (int i = Math.Max(0, index - 1); index == _prefetchIndex && i < Math.Min(_items.Count, index + Ahead + 1); i++)
         {
             if (_items[i].Slide is not null || _frames.ContainsKey(i) || !_loading.Add(i))
             {
@@ -577,7 +624,7 @@ internal sealed class PreviewWindow : Window
             try
             {
                 BitmapSource? frame = await _load(_items[i], _closing.Token);
-                if (i >= _prefetchIndex - 1 && i <= _prefetchIndex + 3)
+                if (i >= _prefetchIndex - 1 && i <= _prefetchIndex + Ahead)
                 {
                     _frames[i] = frame;
                 }

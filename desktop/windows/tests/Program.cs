@@ -34,6 +34,7 @@ internal static partial class Program
             }
             CheckWelcomePreferences();
             CheckPreviewMusicLoop();
+            CheckJobProgressText();
             CheckReleaseInfo();
             if (args.SequenceEqual(["--welcome-guide"]))
             {

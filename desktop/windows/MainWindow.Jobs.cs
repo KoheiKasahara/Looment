@@ -13,6 +13,7 @@ public partial class MainWindow
 {
     private readonly Func<string?> _chooseExportDestination;
     private readonly DispatcherTimer _jobTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
+    private readonly JobProgressText _jobProgressText = new();
     private string? _sourcesNext;
     private readonly Stack<long?> _entriesBack = new();
     private long? _entriesAfter;
@@ -826,9 +827,9 @@ public partial class MainWindow
         JobOutputLocation.Text = published ?? "";
         JobOutputPanel.Visibility = published is null ? Visibility.Collapsed : Visibility.Visible;
         JobTitle.Text = job.HistoryLabel;
-        JobDetail.Text = job.Total is ulong count
+        JobDetail.Text = _jobProgressText.Describe(job, DateTime.UtcNow) ?? (job.Total is ulong count
             ? $"進み具合：{job.Completed.ToString("N0", CultureInfo.CurrentCulture)} / {count.ToString("N0", CultureInfo.CurrentCulture)} 件"
-            : $"処理済み：{job.Completed.ToString("N0", CultureInfo.CurrentCulture)} 件";
+            : $"処理済み：{job.Completed.ToString("N0", CultureInfo.CurrentCulture)} 件");
         if (job.Code is not null)
         {
             JobDetail.Text += $"　{Labels.Error(job.Code)}";
@@ -846,7 +847,9 @@ public partial class MainWindow
         GoToSettingsFromJobButton.Visibility = analysis && job.State == "succeeded"
             ? Visibility.Visible : Visibility.Collapsed;
 
-        JobProgress.IsIndeterminate = job.Running && job.Total is null;
+        // Keep the bar moving until the first item lands, so a slow first
+        // photo does not look like a stalled job.
+        JobProgress.IsIndeterminate = job.Running && (job.Total is null || job.Completed == 0);
         JobProgress.Value = job.Total is > 0
             ? 100.0 * job.Completed / job.Total.Value
             : job.State == "succeeded" ? 100 : 0;

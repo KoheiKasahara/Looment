@@ -546,12 +546,66 @@ fn offline_pin_can_use_verified_alias_and_replaced_asset_is_never_substituted() 
 }
 
 #[test]
+fn blank_limits_spread_a_short_trip_evenly_and_numbers_still_cap() {
+    // A three-day trip: eight photos a day, an hour apart (separate events).
+    let rows: Vec<_> = (0..24_i64)
+        .map(|index| {
+            let millis = 9 * 3_600_000 + (index % 8) as u32 * 3_600_000;
+            item(
+                index + 1,
+                1,
+                Some(capture(8, 11 + (index / 8) as u8, millis)),
+            )
+        })
+        .collect();
+    let snapshot = CatalogSnapshot::new(rows).unwrap();
+    let per_day = |limit: Option<u32>| {
+        let (_scratch, mut db) = fixture_database();
+        let mut config = settings(12);
+        config.per_day = limit;
+        let project = with_project(&mut db, config);
+        let plan = transact(&mut db, |tx| {
+            regenerate(tx, project.project, project.revision, &snapshot)
+        })
+        .unwrap();
+        let slots = transact(&mut db, |tx| {
+            saved_slots(tx, project.project, plan.revision, None, 100)
+        })
+        .unwrap();
+        let mut days = [0; 3];
+        for slot in &slots {
+            days[usize::from(slot.capture.unwrap().day.day - 11)] += 1;
+        }
+        (plan.slot_count, days)
+    };
+
+    let blank = settings(12);
+    assert_eq!(
+        (blank.per_day, blank.per_event, blank.per_month),
+        (None, None, None)
+    );
+    // No cap: the whole target is used and each day gets its share.
+    assert_eq!(per_day(None), (12, [4, 4, 4]));
+    // A number is a hard cap, even when the target is then not reached.
+    assert_eq!(per_day(Some(2)), (6, [2, 2, 2]));
+
+    // Settings saved before limits could be blank keep their numbers.
+    let old: ProjectSettings = serde_json::from_value(serde_json::json!({
+        "name": "以前の設定", "first": null, "last": null, "target": 30,
+        "per_month": null, "per_day": 3, "per_event": 2,
+        "group_bursts": true, "output": "Landscape1080p"
+    }))
+    .unwrap();
+    assert_eq!((old.per_day, old.per_event), (Some(3), Some(2)));
+}
+
+#[test]
 fn review_gates_caps_duplicate_content_unavailable_and_changed_feature_versions() {
     let (_scratch, mut db) = fixture_database();
     let mut config = settings(1);
     config.per_month = Some(1);
-    config.per_day = 1;
-    config.per_event = 1;
+    config.per_day = Some(1);
+    config.per_event = Some(1);
     let project = with_project(&mut db, config);
     let mut rows = [
         item(1, 1, Some(capture(3, 1, 1000))),

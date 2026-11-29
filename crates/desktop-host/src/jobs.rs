@@ -928,12 +928,14 @@ fn load_work(tx: &Transaction<'_>, key: &JobKey) -> Result<Work> {
     }
 }
 
+/// `processed` hears how many items of an analysis batch are done so far.
 fn run_catalog_job(
     core: &mut Core,
     worker: &MediaWorker,
     id: JobId,
     deadline: Instant,
     signal: &Signal,
+    processed: impl FnMut(u64),
 ) -> Result<looment_catalog::JobRow> {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if signal.cancelled() || remaining.is_zero() {
@@ -948,9 +950,12 @@ fn run_catalog_job(
     // are made of several requests (batches) under the same overall deadline.
     let row = core
         .catalog
-        .run_next(worker, remaining.min(WORKER_REQUEST_TIME), || {
-            signal.cancelled() || Instant::now() >= deadline
-        })?
+        .run_next_reporting(
+            worker,
+            remaining.min(WORKER_REQUEST_TIME),
+            || signal.cancelled() || Instant::now() >= deadline,
+            processed,
+        )?
         .filter(|row| row.id == id)
         .ok_or_else(|| Fault::new("host_job_interrupted"))?;
     match row.state {
@@ -967,7 +972,7 @@ fn scan(core: &mut Core, worker: &MediaWorker, source: &SourceId, signal: &Signa
     if core.scans_metadata_only(&source.0) {
         let deadline = Instant::now() + FOLDER_SCAN_TIME;
         let id = core.catalog.queue_scan(source, true)?;
-        let report = run_catalog_job(core, worker, id, deadline, signal)?;
+        let report = run_catalog_job(core, worker, id, deadline, signal, |_| ())?;
         let observed =
             u32::try_from(report.observed).map_err(|_| Fault::new("catalog_integrity_error"))?;
         signal.set_scan(observed, Some(observed));
@@ -979,7 +984,7 @@ fn scan(core: &mut Core, worker: &MediaWorker, source: &SourceId, signal: &Signa
         .pin_source(&scope.directory, &scope.files)
         .map_err(|_| Fault::new("source_unavailable"))?;
     let id = core.catalog.queue_scan(source, true)?;
-    let scan = run_catalog_job(core, worker, id, deadline, signal)?;
+    let scan = run_catalog_job(core, worker, id, deadline, signal, |_| ())?;
     let counts = core.source_row()?;
     let pending = u32::try_from(counts.pending).map_err(|_| Fault::new("demo_scope_invalid"))?;
     let observed = u32::try_from(scan.observed).map_err(|_| Fault::new("demo_scope_invalid"))?;
@@ -987,7 +992,9 @@ fn scan(core: &mut Core, worker: &MediaWorker, source: &SourceId, signal: &Signa
     signal.set_scan(observed, Some(total));
     if pending != 0 {
         let id = core.catalog.queue_analysis(source, 64)?;
-        let analyzed = run_catalog_job(core, worker, id, deadline, signal)?;
+        let analyzed = run_catalog_job(core, worker, id, deadline, signal, |done| {
+            signal.set_scan(observed + batch_done(done, pending), Some(total));
+        })?;
         if analyzed.processed != u64::from(pending) || core.source_row()?.pending != 0 {
             return Err(Fault::new("catalog_analysis_incomplete"));
         }
@@ -1010,7 +1017,10 @@ fn analyze(
     while completed < total {
         let batch = (total - completed).min(64);
         let id = core.catalog.queue_approved_analysis(approval, batch)?;
-        let report = run_catalog_job(core, worker, id, deadline, signal)?;
+        // Report every photo, not every batch: one batch can take a minute.
+        let report = run_catalog_job(core, worker, id, deadline, signal, |done| {
+            signal.set_scan(completed + batch_done(done, batch), Some(total));
+        })?;
         if report.processed != u64::from(batch) {
             return Err(Fault::new("catalog_analysis_incomplete"));
         }
@@ -1018,6 +1028,11 @@ fn analyze(
         signal.set_scan(completed, Some(total));
     }
     Ok(())
+}
+
+/// Items finished in a running batch, never past the batch itself.
+fn batch_done(done: u64, batch: u32) -> u32 {
+    u32::try_from(done).unwrap_or(u32::MAX).min(batch)
 }
 
 fn render_plan(seed: ManifestSeed) -> RenderPlan {

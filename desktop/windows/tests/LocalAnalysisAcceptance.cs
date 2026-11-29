@@ -7,6 +7,34 @@ namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
+    private static void CheckJobProgressText()
+    {
+        var text = new JobProgressText();
+        DateTime start = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        JobInfo Analysis(ulong completed, string state = "running", long id = 7) =>
+            new("scan", id, state, completed, 956, null, "image_analysis");
+
+        string? first = text.Describe(Analysis(0), start);
+        Check(first is not null && first.Contains("0 / 956 件", StringComparison.Ordinal) &&
+            first.Contains("1 件目", StringComparison.Ordinal), "a just-started analysis says the first photo is in progress");
+        string? early = text.Describe(Analysis(2), start.AddSeconds(2));
+        Check(early is not null && early.Contains("（0%）", StringComparison.Ordinal) &&
+            early.Contains("計算", StringComparison.Ordinal), "no estimate from too few photos or seconds");
+        // 64 photos in 32 s is 0.5 s each; 892 left is 446 s, shown rounded up.
+        Check(text.Describe(Analysis(64), start.AddSeconds(32)) == "進み具合：64 / 956 件（6%）・残り約 8 分",
+            "steady pace gives a minute estimate");
+        Check(text.Describe(Analysis(950), start.AddSeconds(475))?.EndsWith("残り 1 分未満", StringComparison.Ordinal) == true,
+            "the last seconds are not shown as minutes");
+
+        // A new job starts its own pace, even if it is already under way when first seen.
+        string? next = text.Describe(Analysis(100, id: 8), start.AddSeconds(600));
+        Check(next?.Contains("計算", StringComparison.Ordinal) == true, "a different job restarts the estimate");
+        Check(text.Describe(Analysis(956, "succeeded", 8), start.AddSeconds(900)) is null, "finished jobs keep the plain count");
+        Check(text.Describe(new JobInfo("scan", 9, "running", 5, null, null), start) is null, "folder listing without a total");
+        Check(text.Describe(new JobInfo("export", 10, "running", 5, 100, null), start) is null, "exports keep the plain count");
+        Check(JobProgressText.Left(TimeSpan.FromMinutes(61)) == "残り約 1 時間 1 分", "hours past the first");
+    }
+
     private static int RunLocalAnalysisAcceptance(string? fixture, string? encoderDirectory, bool personal = false)
     {
         if (fixture is not null)

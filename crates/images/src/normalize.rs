@@ -3,6 +3,7 @@ use image::{
     DynamicImage, ExtendedColorType, GenericImageView, GrayImage, ImageEncoder, Luma, Rgb, RgbImage,
 };
 use image_hasher::{BitOrder, FilterType, HashAlg, HasherConfig};
+use std::ops::Range;
 
 use crate::Skip;
 
@@ -19,16 +20,92 @@ pub(crate) fn oriented_dimensions((width, height): (u32, u32), orientation: u8) 
     }
 }
 
-fn original_coordinate(x: u32, y: u32, width: u32, height: u32, orientation: u8) -> (u32, u32) {
-    match orientation {
-        2 => (width - 1 - x, y),
-        3 => (width - 1 - x, height - 1 - y),
-        4 => (x, height - 1 - y),
-        5 => (y, x),
-        6 => (y, height - 1 - x),
-        7 => (width - 1 - y, height - 1 - x),
-        8 => (width - 1 - y, x),
-        _ => (x, y),
+/// Black-matted RGB of one pixel, as every sampler in this module sums it.
+fn matted([r, g, b, alpha]: [u8; 4]) -> [u64; 3] {
+    [r, g, b].map(|channel| u64::from((u16::from(channel) * u16::from(alpha) + 127) / 255))
+}
+
+/// Sums black-matted RGB over rectangles given in oriented coordinates.
+///
+/// Every Exif orientation is a flip and/or a transpose, so an oriented
+/// rectangle covers exactly one stored rectangle. Summing that stored
+/// rectangle row by row adds the same pixels as visiting them one at a time
+/// in oriented order, and integer sums do not depend on the order.
+struct Sampler<'a> {
+    source: &'a DynamicImage,
+    width: u64,
+    height: u64,
+    orientation: u8,
+}
+
+impl<'a> Sampler<'a> {
+    fn new(source: &'a DynamicImage, orientation: u8) -> Self {
+        let (width, height) = source.dimensions();
+        Self {
+            source,
+            width: u64::from(width),
+            height: u64::from(height),
+            orientation,
+        }
+    }
+
+    /// The stored columns and rows covered by oriented columns `x` and rows `y`.
+    fn stored(&self, x: Range<u64>, y: Range<u64>) -> (Range<u64>, Range<u64>) {
+        let flip = |range: Range<u64>, side: u64| side - range.end..side - range.start;
+        let (width, height) = (self.width, self.height);
+        match self.orientation {
+            2 => (flip(x, width), y),
+            3 => (flip(x, width), flip(y, height)),
+            4 => (x, flip(y, height)),
+            5 => (y, x),
+            6 => (y, flip(x, height)),
+            7 => (flip(y, width), flip(x, height)),
+            8 => (flip(y, width), x),
+            _ => (x, y),
+        }
+    }
+
+    fn sum(&self, x: Range<u64>, y: Range<u64>) -> [u64; 3] {
+        let (columns, rows) = self.stored(x, y);
+        let mut sums = [0_u64; 3];
+        let row_span = |raw: &'a [u8], channels: u64, row: u64| {
+            let start = (row * self.width + columns.start) * channels;
+            let end = (row * self.width + columns.end) * channels;
+            &raw[start as usize..end as usize]
+        };
+        match self.source {
+            // Opaque RGB is its own matte: (c * 255 + 127) / 255 == c.
+            DynamicImage::ImageRgb8(image) => {
+                for row in rows {
+                    for [r, g, b] in row_span(image.as_raw(), 3, row).as_chunks::<3>().0 {
+                        sums[0] += u64::from(*r);
+                        sums[1] += u64::from(*g);
+                        sums[2] += u64::from(*b);
+                    }
+                }
+            }
+            DynamicImage::ImageRgba8(image) => {
+                for row in rows {
+                    for pixel in row_span(image.as_raw(), 4, row).as_chunks::<4>().0 {
+                        let matted = matted(*pixel);
+                        for (sum, value) in sums.iter_mut().zip(matted) {
+                            *sum += value;
+                        }
+                    }
+                }
+            }
+            source => {
+                for row in rows {
+                    for column in columns.clone() {
+                        let matted = matted(source.get_pixel(column as u32, row as u32).0);
+                        for (sum, value) in sums.iter_mut().zip(matted) {
+                            *sum += value;
+                        }
+                    }
+                }
+            }
+        }
+        sums
     }
 }
 
@@ -40,7 +117,7 @@ pub(crate) fn thumbnail(
     let dominant = width.max(height);
     let thumbnail_width = fit(width, dominant);
     let thumbnail_height = fit(height, dominant);
-    let (source_width, source_height) = source.dimensions();
+    let sampler = Sampler::new(source, orientation);
 
     RgbImage::from_fn(thumbnail_width, thumbnail_height, |x, y| {
         let top = u64::from(y) * u64::from(height) / u64::from(thumbnail_height);
@@ -48,22 +125,7 @@ pub(crate) fn thumbnail(
         let left = u64::from(x) * u64::from(width) / u64::from(thumbnail_width);
         let right = u64::from(x + 1) * u64::from(width) / u64::from(thumbnail_width);
         let samples = (right - left) * (bottom - top);
-        let mut channels = [0_u64; 3];
-        for y in top..bottom {
-            for x in left..right {
-                let (x, y) = original_coordinate(
-                    x as u32,
-                    y as u32,
-                    source_width,
-                    source_height,
-                    orientation,
-                );
-                let [r, g, b, alpha] = source.get_pixel(x, y).0;
-                for (sum, channel) in channels.iter_mut().zip([r, g, b]) {
-                    *sum += u64::from((u16::from(channel) * u16::from(alpha) + 127) / 255);
-                }
-            }
-        }
+        let channels = sampler.sum(left..right, top..bottom);
         Rgb(channels.map(|sum| ((sum + samples / 2) / samples) as u8))
     })
 }
@@ -114,7 +176,7 @@ fn area_sample(
     left: u32,
     top: u32,
 ) {
-    let (source_width, source_height) = source.dimensions();
+    let sampler = Sampler::new(source, orientation);
     for output_y in 0..out_height {
         let y0 = crop.y + u64::from(output_y) * crop.height / u64::from(out_height);
         let y1 =
@@ -123,22 +185,7 @@ fn area_sample(
             let x0 = crop.x + u64::from(output_x) * crop.width / u64::from(out_width);
             let x1 =
                 (crop.x + u64::from(output_x + 1) * crop.width / u64::from(out_width)).max(x0 + 1);
-            let mut channels = [0_u64; 3];
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let (x, y) = original_coordinate(
-                        x as u32,
-                        y as u32,
-                        source_width,
-                        source_height,
-                        orientation,
-                    );
-                    let [r, g, b, alpha] = source.get_pixel(x, y).0;
-                    for (sum, channel) in channels.iter_mut().zip([r, g, b]) {
-                        *sum += u64::from((u16::from(channel) * u16::from(alpha) + 127) / 255);
-                    }
-                }
-            }
+            let channels = sampler.sum(x0..x1, y0..y1);
             let samples = (x1 - x0) * (y1 - y0);
             output.put_pixel(
                 left + output_x,
@@ -380,4 +427,121 @@ pub(crate) fn encode(thumbnail: RgbImage) -> Result<Vec<u8>, Skip> {
         )
         .map_err(|_| Skip::ThumbnailFailed)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{GrayAlphaImage, GrayImage, ImageBuffer, LumaA, Rgba, RgbaImage};
+
+    /// The pixel-by-pixel walk the sampler replaced, kept as the reference.
+    fn reference_sum(
+        source: &DynamicImage,
+        orientation: u8,
+        x: Range<u64>,
+        y: Range<u64>,
+    ) -> [u64; 3] {
+        let (width, height) = source.dimensions();
+        let mut sums = [0_u64; 3];
+        for oriented_y in y {
+            for oriented_x in x.clone() {
+                let (x, y) = (oriented_x as u32, oriented_y as u32);
+                let (x, y) = match orientation {
+                    2 => (width - 1 - x, y),
+                    3 => (width - 1 - x, height - 1 - y),
+                    4 => (x, height - 1 - y),
+                    5 => (y, x),
+                    6 => (y, height - 1 - x),
+                    7 => (width - 1 - y, height - 1 - x),
+                    8 => (width - 1 - y, x),
+                    _ => (x, y),
+                };
+                for (sum, value) in sums.iter_mut().zip(matted(source.get_pixel(x, y).0)) {
+                    *sum += value;
+                }
+            }
+        }
+        sums
+    }
+
+    fn images() -> Vec<DynamicImage> {
+        let mut state = 0x2545_f491_u32;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state
+        };
+        let (width, height) = (37, 23);
+        vec![
+            DynamicImage::ImageRgb8(RgbImage::from_fn(width, height, |_, _| {
+                Rgb(next().to_le_bytes()[..3].try_into().unwrap())
+            })),
+            DynamicImage::ImageRgba8(RgbaImage::from_fn(width, height, |_, _| {
+                Rgba(next().to_le_bytes())
+            })),
+            DynamicImage::ImageLuma8(GrayImage::from_fn(width, height, |_, _| {
+                Luma([next() as u8])
+            })),
+            DynamicImage::ImageLumaA8(GrayAlphaImage::from_fn(width, height, |_, _| {
+                let [luma, alpha, ..] = next().to_le_bytes();
+                LumaA([luma, alpha])
+            })),
+            DynamicImage::ImageRgb16(ImageBuffer::from_fn(width, height, |_, _| {
+                Rgb([next() as u16, next() as u16, next() as u16])
+            })),
+        ]
+    }
+
+    #[test]
+    fn sampler_matches_pixel_by_pixel_sums_for_every_orientation() {
+        for image in images() {
+            for orientation in 1..=8 {
+                let sampler = Sampler::new(&image, orientation);
+                let (width, height) = oriented_dimensions(image.dimensions(), orientation);
+                let (width, height) = (u64::from(width), u64::from(height));
+                let mut rectangles = vec![(0..width, 0..height), (0..1, 0..1)];
+                rectangles.push((width - 1..width, height - 1..height));
+                for x0 in (0..width).step_by(5) {
+                    for y0 in (0..height).step_by(4) {
+                        let x1 = (x0 + 1 + (x0 * 7 + y0) % 9).min(width);
+                        let y1 = (y0 + 1 + (y0 * 5 + x0) % 7).min(height);
+                        rectangles.push((x0..x1, y0..y1));
+                    }
+                }
+                for (x, y) in rectangles {
+                    assert_eq!(
+                        sampler.sum(x.clone(), y.clone()),
+                        reference_sum(&image, orientation, x.clone(), y.clone()),
+                        "{:?} orientation {orientation} at {x:?} x {y:?}",
+                        image.color()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn thumbnails_and_render_frames_match_the_reference_walk() {
+        let image = images().swap_remove(0);
+        for orientation in 1..=8 {
+            let oriented = oriented_dimensions(image.dimensions(), orientation);
+            let fitted = thumbnail(&image, orientation, oriented);
+            let (width, height) = (oriented.0, oriented.1);
+            let expected = RgbImage::from_fn(width, height, |x, y| {
+                let sums = reference_sum(
+                    &image,
+                    orientation,
+                    u64::from(x)..u64::from(x) + 1,
+                    u64::from(y)..u64::from(y) + 1,
+                );
+                Rgb(sums.map(|sum| sum as u8))
+            });
+            assert_eq!(fitted, expected, "orientation {orientation}");
+            for fit in [Fit::Letterbox, Fit::Fill, Fit::BlurredBackground] {
+                let frame = fit_frame(&image, orientation, (64, 36), fit);
+                assert_eq!(frame.dimensions(), (64, 36));
+            }
+        }
+    }
 }

@@ -1056,21 +1056,23 @@
                                           IsExpanded="False" Margin="0,8,0,16">
                                     <StackPanel>
                                         <CheckBox x:Name="GroupBursts" Content="連写や似た写真から自動でベストな1枚を選ぶ" Margin="0,2,0,12"/>
+                                        <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                                   Text="上限は空欄のままで大丈夫です。空欄なら、日・場面・月が偏らないよう自動で均等に選びます。数字を入れると、その枚数を超えないように選びます。"/>
                                         <UniformGrid Columns="3">
                                             <StackPanel Margin="0,0,10,0">
                                                 <Label Content="1日あたりの上限" Target="{Binding ElementName=DayLimit}"/>
-                                                <TextBox x:Name="DayLimit" AutomationProperties.Name="1日あたりの上限" local:UiHints.Placeholder="例: 3"/>
-                                                <TextBlock Text="同じ日の偏りを防ぎます" Style="{StaticResource Caption}" FontSize="11"/>
+                                                <TextBox x:Name="DayLimit" AutomationProperties.Name="1日あたりの上限" local:UiHints.Placeholder="空欄は自動"/>
+                                                <TextBlock Text="同じ日から選ぶ最大の枚数" Style="{StaticResource Caption}" FontSize="11"/>
                                             </StackPanel>
                                             <StackPanel Margin="5,0">
                                                 <Label Content="場面ごとの上限" Target="{Binding ElementName=EventLimit}"/>
-                                                <TextBox x:Name="EventLimit" AutomationProperties.Name="イベントあたりの上限" local:UiHints.Placeholder="例: 2"/>
-                                                <TextBlock Text="近い時間のまとまりの上限" Style="{StaticResource Caption}" FontSize="11"/>
+                                                <TextBox x:Name="EventLimit" AutomationProperties.Name="イベントあたりの上限" local:UiHints.Placeholder="空欄は自動"/>
+                                                <TextBlock Text="近い時間のまとまりから選ぶ最大の枚数" Style="{StaticResource Caption}" FontSize="11"/>
                                             </StackPanel>
                                             <StackPanel Margin="10,0,0,0">
                                                 <Label Content="1か月の上限" Target="{Binding ElementName=MonthLimit}"/>
-                                                <TextBox x:Name="MonthLimit" AutomationProperties.Name="1か月の上限" local:UiHints.Placeholder="空欄は制限なし"/>
-                                                <TextBlock Text="空欄なら上限なし" Style="{StaticResource Caption}" FontSize="11"/>
+                                                <TextBox x:Name="MonthLimit" AutomationProperties.Name="1か月の上限" local:UiHints.Placeholder="空欄は自動"/>
+                                                <TextBlock Text="同じ月から選ぶ最大の枚数" Style="{StaticResource Caption}" FontSize="11"/>
                                             </StackPanel>
                                         </UniformGrid>
                                     </StackPanel>
@@ -1237,6 +1239,9 @@
                                             </ListBox>
                                             <WrapPanel Grid.Row="2" Margin="0,8,0,0">
                                                 <Button x:Name="ClearNoticeButton" Content="設定を自動に戻す" Style="{StaticResource SoftButton}" Click="ClearNotice"/>
+                                                <Button x:Name="ClearMissingButton" Content="見つからない写真の指定をまとめて解除" Style="{StaticResource SoftButton}"
+                                                        Visibility="Collapsed" Click="ClearMissingNotices"
+                                                        ToolTip="外したフォルダーなど、もう見つからない写真に付けた「必ず入れる」「使わない」などの指定をすべて解除します（元に戻すで取り消せます）"/>
                                                 <Button Content="期間・枚数を見直す" Click="OpenSettings"/>
                                                 <Button x:Name="NoticeUseSlotCountButton" Content="今の枚数で決定" Style="{StaticResource SoftButton}"
                                                         Visibility="Collapsed" Click="UseSlotCount"/>
@@ -2330,13 +2335,18 @@
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <Viewbox Width="17" Height="17" Margin="0,0,10,0" VerticalAlignment="Center">
                                             <Path Style="{StaticResource ToneIcon}"/>
                                         </Viewbox>
                                         <TextBlock x:Name="SimpleBlockingText" Grid.Column="1" Foreground="{StaticResource WarningInk}"
                                                    FontSize="13" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                                        <Button Grid.Column="2" Content="詳細モードで確認する" Style="{StaticResource SoftButton}"
+                                        <Button x:Name="SimpleClearMissingButton" Grid.Column="2" Content="見つからない写真の指定を解除"
+                                                Style="{StaticResource SoftButton}" MinHeight="30" Padding="11,4" Margin="10,0,0,0"
+                                                Click="ClearMissingNotices"
+                                                ToolTip="外したフォルダーなど、もう見つからない写真に付けた指定をすべて解除します（元に戻すで取り消せます）"/>
+                                        <Button Grid.Column="3" Content="詳細モードで確認する" Style="{StaticResource SoftButton}"
                                                 MinHeight="30" Padding="11,4" Margin="10,0,0,0" Click="SimpleOpenNoticesInDetailed"/>
                                     </Grid>
                                 </Border>

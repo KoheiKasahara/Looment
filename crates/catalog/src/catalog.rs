@@ -940,6 +940,19 @@ impl Catalog {
         timeout: Duration,
         cancelled: impl Fn() -> bool,
     ) -> Result<Option<JobRow>> {
+        self.run_next_reporting(worker, timeout, cancelled, |_| ())
+    }
+
+    /// `run_next` that also reports, after each item an analysis job finishes,
+    /// how many items it has finished so far. A batch can take minutes, so
+    /// callers use this to show steady progress instead of one step per batch.
+    pub fn run_next_reporting(
+        &mut self,
+        worker: &MediaWorker,
+        timeout: Duration,
+        cancelled: impl Fn() -> bool,
+        mut processed: impl FnMut(u64),
+    ) -> Result<Option<JobRow>> {
         let queued = self.db.query_row("SELECT id,source_id,kind,verify,batch_limit FROM jobs WHERE state=0 AND kind<>2 ORDER BY id LIMIT 1", [],
             |r| Ok((JobId(r.get(0)?), SourceId(r.get(1)?), r.get::<_, i64>(2)?, r.get::<_, bool>(3)?, r.get::<_, u32>(4)?))).optional()?;
         let Some((job, source, kind, verify, limit)) = queued else {
@@ -955,9 +968,16 @@ impl Catalog {
             Ok(Some(root)) if kind == 0 => {
                 self.run_scan(worker, &source, root, job, verify, timeout, &cancelled)
             }
-            Ok(Some(root)) if root.metadata.is_none() || approved => {
-                self.run_analysis(worker, &source, &root, job, limit, timeout, &cancelled)
-            }
+            Ok(Some(root)) if root.metadata.is_none() || approved => self.run_analysis(
+                worker,
+                &source,
+                &root,
+                job,
+                limit,
+                timeout,
+                &cancelled,
+                &mut processed,
+            ),
             Ok(_) => Err(CatalogError::IneligibleSource),
             Err(error) => Err(error),
         };
@@ -1066,6 +1086,7 @@ impl Catalog {
         limit: u32,
         timeout: Duration,
         cancelled: &dyn Fn() -> bool,
+        processed: &mut dyn FnMut(u64),
     ) -> Result<()> {
         let available: bool =
             self.db
@@ -1075,7 +1096,10 @@ impl Catalog {
         if !available {
             return Err(CatalogError::Unavailable);
         }
-        for _ in 0..limit {
+        for done in 0..u64::from(limit) {
+            if done != 0 {
+                processed(done);
+            }
             if cancelled() {
                 return Err(CatalogError::Cancelled);
             }
