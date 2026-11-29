@@ -215,6 +215,7 @@ internal sealed class PreviewWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(10, 0, 0, 0),
             MinWidth = 86,
+            TextAlignment = TextAlignment.Right,
             FontSize = 13,
             Foreground = (Brush)FindResource("InkSecondary")
         };
@@ -316,7 +317,11 @@ internal sealed class PreviewWindow : Window
         Content = root;
 
         _player.MediaEnded += (_, _) => NextTrack();
-        Loaded += (_, _) => DrawAt(0);
+        Loaded += (_, _) =>
+        {
+            FixTimeWidth();
+            DrawAt(0);
+        };
         Closed += (_, _) =>
         {
             StopRendering();
@@ -500,6 +505,19 @@ internal sealed class PreviewWindow : Window
         FadeMusic(now);
     }
 
+    private string TimeText(double ms) =>
+        $"{DurationFormatting.PlaybackClock((ulong)ms)} / {DurationFormatting.PlaybackClock((ulong)_timeline.TotalMs)}";
+
+    // Lock the time label to the width of its longest possible text so the seek bar next to it
+    // never resizes during playback. The position never exceeds the total, so "total / total"
+    // with every digit set to '0' (digits are tabular) is the upper bound.
+    private void FixTimeWidth()
+    {
+        _time.Text = new string(TimeText(_timeline.TotalMs).Select(c => char.IsAsciiDigit(c) ? '0' : c).ToArray());
+        _time.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        _time.Width = Math.Max(_time.MinWidth, Math.Ceiling(_time.DesiredSize.Width) + 2);
+    }
+
     private void DrawAt(double ms)
     {
         PreviewState state = _timeline.At(ms);
@@ -549,7 +567,7 @@ internal sealed class PreviewWindow : Window
         {
             _seek.Value = ms;
         }
-        _time.Text = $"{DurationFormatting.Clock((ulong)ms)} / {DurationFormatting.Clock((ulong)_timeline.TotalMs)}";
+        _time.Text = TimeText(ms);
         int current = state.To is int to && state.Mix >= 0.5 ? to : state.From ?? state.To ?? 0;
         PreviewItem item = _items[Math.Clamp(current, 0, _items.Count - 1)];
         string shortcut = _tracks.Count > 0

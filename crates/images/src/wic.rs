@@ -12,12 +12,14 @@ use std::ptr::null_mut;
 use windows_sys::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows_sys::core::{GUID, HRESULT};
 
-use crate::{Skip, com::Apartment};
+use crate::{OsDecoded, Skip, com::Apartment};
 
 const CLSID_WIC_IMAGING_FACTORY: GUID = GUID::from_u128(0xcacaf262_9370_4615_a13b_9f5539da4c0a);
 const IID_IWIC_IMAGING_FACTORY: GUID = GUID::from_u128(0xec5ec8a9_c395_4314_9c77_54d7a935ff70);
 const GUID_WIC_PIXEL_FORMAT_24BPP_RGB: GUID =
     GUID::from_u128(0x6fddc324_4e03_4bfe_b185_3d77768dc90d);
+/// PROPVARIANT's type tag for an unsigned 16-bit integer.
+const VT_UI2: u16 = 18;
 /// The codec is missing: WINCODEC_ERR_COMPONENTNOTFOUND.
 const WINCODEC_ERR_COMPONENTNOTFOUND: HRESULT = 0x88982F50_u32 as HRESULT;
 
@@ -101,9 +103,33 @@ struct SourceVtbl {
 #[repr(C)]
 struct FrameVtbl {
     source: SourceVtbl,
-    get_metadata_query_reader: usize,
+    get_metadata_query_reader: unsafe extern "system" fn(Unknown, *mut Unknown) -> HRESULT,
     get_color_contexts: usize,
     get_thumbnail: unsafe extern "system" fn(Unknown, *mut Unknown) -> HRESULT,
+}
+
+/// IWICMetadataQueryReader, slots 0..=5.
+#[repr(C)]
+struct QueryReaderVtbl {
+    base: UnknownVtbl,
+    get_container_format: usize,
+    get_location: usize,
+    get_metadata_by_name:
+        unsafe extern "system" fn(Unknown, *const u16, *mut PropVariant) -> HRESULT,
+}
+
+/// PROPVARIANT: a type tag, three reserved words and a value that is as
+/// wide as two pointers. Only the tag and a 16-bit value are read here.
+#[repr(C)]
+struct PropVariant {
+    vt: u16,
+    reserved: [u16; 3],
+    value: [usize; 2],
+}
+
+#[link(name = "ole32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn PropVariantClear(value: *mut PropVariant) -> HRESULT;
 }
 
 /// IWICFormatConverter: IWICBitmapSource plus Initialize at slot 8.
@@ -141,25 +167,23 @@ fn check(result: HRESULT) -> Result<(), Skip> {
     }
 }
 
-/// Decode the first frame of an in-memory HEIF file to packed RGB8, as
-/// stored (Windows does not apply the file's rotation).
-pub(crate) fn decode_rgb(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Skip> {
+/// Decode the first frame of an in-memory HEIF file to packed RGB8, with
+/// the orientation the codec reports for those pixels. The Windows HEIF
+/// codec applies the file's `irot`/`imir` itself and then reports 1.
+pub(crate) fn decode_rgb(bytes: &[u8]) -> Result<OsDecoded, Skip> {
     decode_source(bytes, None)
 }
 
 /// Ask for the small image belonging to this frame. A codec without this
 /// facility may decline; never substitute a decode of the main frame here.
-pub(crate) fn decode_thumbnail(
-    bytes: &[u8],
-    dimensions: (u32, u32),
-) -> Result<(u32, u32, Vec<u8>), Skip> {
+pub(crate) fn decode_thumbnail(bytes: &[u8], dimensions: (u32, u32)) -> Result<OsDecoded, Skip> {
     decode_source(bytes, Some(dimensions))
 }
 
 fn decode_source(
     bytes: &[u8],
     thumbnail_dimensions: Option<(u32, u32)>,
-) -> Result<(u32, u32, Vec<u8>), Skip> {
+) -> Result<OsDecoded, Skip> {
     let length = u32::try_from(bytes.len()).map_err(|_| Skip::EncodedLimit)?;
     let _apartment = Apartment::enter()?;
     unsafe {
@@ -209,6 +233,11 @@ fn decode_source(
         ))?;
         let frame = Com(raw);
         let thumbnail;
+        // The frame's metadata describes the frame, not its thumbnail.
+        let reported_orientation = match thumbnail_dimensions {
+            None => reported_orientation(&frame),
+            Some(_) => None,
+        };
         let source = if let Some(expected) = thumbnail_dimensions {
             let mut raw = null_mut();
             check((frame.vtbl::<FrameVtbl>().get_thumbnail)(frame.0, &mut raw))?;
@@ -268,6 +297,46 @@ fn decode_source(
             size,
             buffer.as_mut_ptr(),
         ))?;
-        Ok((width, height, buffer))
+        Ok(OsDecoded {
+            width,
+            height,
+            rgb: buffer,
+            reported_orientation,
+        })
+    }
+}
+
+/// The frame's `System.Photo.Orientation` (1..=8), if the codec reports one.
+unsafe fn reported_orientation(frame: &Com) -> Option<u8> {
+    unsafe {
+        let mut raw = null_mut();
+        if (frame.vtbl::<FrameVtbl>().get_metadata_query_reader)(frame.0, &mut raw) != 0
+            || raw.is_null()
+        {
+            return None;
+        }
+        let reader = Com(raw);
+        let name: Vec<u16> = "System.Photo.Orientation"
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let mut value = PropVariant {
+            vt: 0,
+            reserved: [0; 3],
+            value: [0; 2],
+        };
+        if (reader.vtbl::<QueryReaderVtbl>().get_metadata_by_name)(
+            reader.0,
+            name.as_ptr(),
+            &mut value,
+        ) != 0
+        {
+            return None;
+        }
+        let orientation = (value.vt == VT_UI2).then(|| value.value[0] as u16);
+        PropVariantClear(&mut value);
+        orientation
+            .filter(|orientation| (1..=8).contains(orientation))
+            .map(|orientation| orientation as u8)
     }
 }

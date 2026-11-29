@@ -9,7 +9,7 @@ use crate::Skip;
 
 pub const NORMALIZATION_VERSION: &str = "looment-srgb8-fit256-v1";
 pub const HASH_VERSION: &str = "looment-image-hash64-v1";
-pub const RENDER_NORMALIZATION_VERSION: &str = "looment-srgb8-fit1080-area-v1";
+pub const RENDER_NORMALIZATION_VERSION: &str = "looment-srgb8-fit1080-area-v2";
 const THUMBNAIL_SIDE: u32 = 256;
 
 pub(crate) fn oriented_dimensions((width, height): (u32, u32), orientation: u8) -> (u32, u32) {

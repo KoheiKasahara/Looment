@@ -561,8 +561,10 @@ fn decode_open_file<'a>(
     }
     let decoded = catch_unwind(AssertUnwindSafe(|| {
         let mut metadata = metadata::read(&snapshot, &owned_header, modified)?;
-        let pixels = decode(&snapshot[..primary_end], &owned_header)?;
-        metadata.orientation = heif_orientation(&owned_header, &pixels, metadata.orientation);
+        let (pixels, orientation) = decode(&snapshot[..primary_end], &owned_header)?;
+        if let Some(orientation) = orientation {
+            metadata.orientation = orientation;
+        }
         Ok::<_, Skip>((pixels, metadata))
     }))
     .map_err(|_| Skip::DecoderPanic)??;
@@ -607,7 +609,9 @@ fn validate_container(snapshot: &[u8], header: &Header) -> Result<usize, Skip> {
     }
 }
 
-fn decode(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Skip> {
+/// Decode the primary image. For HEIC this also returns the orientation
+/// still to apply, which depends on what the operating system's codec did.
+fn decode(snapshot: &[u8], header: &Header) -> Result<(DynamicImage, Option<u8>), Skip> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(header.width);
     limits.max_image_height = Some(header.height);
@@ -631,29 +635,65 @@ fn decode(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Skip> {
             if let Some(profile) = profile {
                 normalize_jpeg_color(&mut pixels, &profile)?;
             }
-            Ok(pixels)
+            Ok((pixels, None))
         }
         Format::Png => {
             let decoder = PngDecoder::with_limits(cursor, limits).map_err(|_| Skip::Malformed)?;
-            decode_checked(decoder, header)
+            Ok((decode_checked(decoder, header)?, None))
         }
         Format::Heic => decode_heif(snapshot, header),
         Format::Video => Err(Skip::UnsupportedFormat),
     }
 }
 
-/// Decode HEIC with the operating system and bring it to sRGB. Windows hands
-/// back the stored (unrotated) image; if a decoder ever returns it already
-/// rotated, the swapped size shows that and the rotation is not applied twice.
-fn decode_heif(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Skip> {
+/// Pixels from the operating system's HEIF codec, with the orientation it
+/// reports for them (`None` when it reports none).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) struct OsDecoded {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
+    pub reported_orientation: Option<u8>,
+}
+
+/// Decode HEIC with the operating system and bring it to sRGB, returning the
+/// orientation still to apply (see `remaining_heif_orientation`).
+fn decode_heif(snapshot: &[u8], header: &Header) -> Result<(DynamicImage, Option<u8>), Skip> {
     let info = header.heif.as_ref().ok_or(Skip::Malformed)?;
-    heif_pixels(snapshot, info, os_decode_heif(snapshot)?)
+    let decoded = os_decode_heif(snapshot)?;
+    let orientation = remaining_heif_orientation(info, &decoded);
+    Ok((heif_pixels(snapshot, info, decoded)?, Some(orientation)))
+}
+
+/// The display transform still to apply to a codec's HEIF pixels, so the
+/// file's `irot`/`imir` is applied exactly once. The Windows codec applies it
+/// and reports orientation 1; a codec that returns the stored image reports
+/// the file's own orientation or none. A quarter turn of a non-square image
+/// is also visible in the swapped size, which then decides; a half turn or a
+/// mirror keeps the size, so only the codec's report can tell them apart.
+fn remaining_heif_orientation(info: &heif::HeifInfo, decoded: &OsDecoded) -> u8 {
+    let stored = info.orientation();
+    let swapped = (decoded.width, decoded.height) == (info.height, info.width);
+    match stored {
+        1 => 1,
+        5..=8 if info.width != info.height => {
+            if swapped {
+                1
+            } else {
+                stored
+            }
+        }
+        _ if decoded.reported_orientation == Some(1) => 1,
+        _ => stored,
+    }
 }
 
 fn heif_pixels(
     snapshot: &[u8],
     info: &heif::HeifInfo,
-    (width, height, rgb): (u32, u32, Vec<u8>),
+    OsDecoded {
+        width, height, rgb, ..
+    }: OsDecoded,
 ) -> Result<DynamicImage, Skip> {
     if (width, height) != (info.width, info.height) && (height, width) != (info.width, info.height)
     {
@@ -680,27 +720,14 @@ fn heif_pixels(
 }
 
 #[cfg(windows)]
-fn os_decode_heif(snapshot: &[u8]) -> Result<(u32, u32, Vec<u8>), Skip> {
+fn os_decode_heif(snapshot: &[u8]) -> Result<OsDecoded, Skip> {
     wic::decode_rgb(snapshot)
 }
 
 /// Only Windows provides a HEIC decoder to this crate.
 #[cfg(not(windows))]
-fn os_decode_heif(_snapshot: &[u8]) -> Result<(u32, u32, Vec<u8>), Skip> {
+fn os_decode_heif(_snapshot: &[u8]) -> Result<OsDecoded, Skip> {
     Err(Skip::CodecUnavailable)
-}
-
-/// The orientation to apply after decoding (see `decode_heif`).
-fn heif_orientation(header: &Header, pixels: &DynamicImage, metadata_orientation: u8) -> u8 {
-    match &header.heif {
-        Some(info)
-            if info.width != info.height
-                && (pixels.width(), pixels.height()) == (info.height, info.width) =>
-        {
-            1
-        }
-        _ => metadata_orientation,
-    }
 }
 
 fn normalize_jpeg_color(pixels: &mut DynamicImage, profile: &[u8]) -> Result<(), Skip> {
@@ -814,6 +841,38 @@ mod tests {
             decode_heif(&file, &header).err(),
             Some(Skip::CodecUnavailable)
         );
+    }
+
+    #[test]
+    fn heif_orientation_is_applied_exactly_once() {
+        let info = |rotation| heif::HeifInfo {
+            width: 4032,
+            height: 3024,
+            rotation,
+            mirror: None,
+            color: heif::HeifColor::Unspecified,
+            exif: None,
+        };
+        let decoded = |width, height, reported_orientation| OsDecoded {
+            width,
+            height,
+            rgb: Vec::new(),
+            reported_orientation,
+        };
+        let remaining = |rotation, width, height, reported| {
+            remaining_heif_orientation(&info(rotation), &decoded(width, height, reported))
+        };
+        // A half turn keeps the size: the codec's own report decides
+        // (Windows applies `irot` and reports 1).
+        assert_eq!(remaining(2, 4032, 3024, Some(1)), 1);
+        assert_eq!(remaining(2, 4032, 3024, Some(3)), 3);
+        assert_eq!(remaining(2, 4032, 3024, None), 3);
+        // A quarter turn is decided by the size, whatever is reported.
+        assert_eq!(remaining(3, 3024, 4032, Some(1)), 1);
+        assert_eq!(remaining(3, 3024, 4032, None), 1);
+        assert_eq!(remaining(3, 4032, 3024, Some(6)), 6);
+        assert_eq!(remaining(3, 4032, 3024, Some(1)), 6);
+        assert_eq!(remaining(0, 4032, 3024, Some(1)), 1);
     }
 
     #[test]
