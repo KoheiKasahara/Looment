@@ -112,11 +112,20 @@ impl<'a> Sampler<'a> {
 pub(crate) fn thumbnail(
     source: &DynamicImage,
     orientation: u8,
+    dimensions: (u32, u32),
+) -> RgbImage {
+    thumbnail_at_size(source, orientation, dimensions, THUMBNAIL_SIDE)
+}
+
+pub(crate) fn thumbnail_at_size(
+    source: &DynamicImage,
+    orientation: u8,
     (width, height): (u32, u32),
+    side_limit: u32,
 ) -> RgbImage {
     let dominant = width.max(height);
-    let thumbnail_width = fit(width, dominant);
-    let thumbnail_height = fit(height, dominant);
+    let thumbnail_width = fit(width, dominant, side_limit);
+    let thumbnail_height = fit(height, dominant, side_limit);
     let sampler = Sampler::new(source, orientation);
 
     RgbImage::from_fn(thumbnail_width, thumbnail_height, |x, y| {
@@ -382,19 +391,22 @@ fn box_blur(image: &RgbImage) -> RgbImage {
     })
 }
 
-fn fit(side: u32, dominant: u32) -> u32 {
-    if dominant <= THUMBNAIL_SIDE {
+fn fit(side: u32, dominant: u32, side_limit: u32) -> u32 {
+    if dominant <= side_limit {
         return side;
     }
-    let fitted = u64::from(side) * u64::from(THUMBNAIL_SIDE) + u64::from(dominant / 2);
+    let fitted = u64::from(side) * u64::from(side_limit) + u64::from(dominant / 2);
     ((fitted / u64::from(dominant)) as u32).max(1)
 }
 
-pub(crate) fn hashes(thumbnail: &RgbImage) -> ([u8; 8], [u8; 8]) {
-    let gray = GrayImage::from_fn(thumbnail.width(), thumbnail.height(), |x, y| {
+pub(crate) fn luma(thumbnail: &RgbImage) -> GrayImage {
+    GrayImage::from_fn(thumbnail.width(), thumbnail.height(), |x, y| {
         let [r, g, b] = thumbnail.get_pixel(x, y).0.map(u32::from);
         Luma([((2126 * r + 7152 * g + 722 * b + 5000) / 10_000) as u8])
-    });
+    })
+}
+
+pub(crate) fn hashes(gray: &GrayImage) -> ([u8; 8], [u8; 8]) {
     let config = || {
         HasherConfig::with_bytes_type::<[u8; 8]>()
             .hash_size(8, 8)
@@ -404,12 +416,12 @@ pub(crate) fn hashes(thumbnail: &RgbImage) -> ([u8; 8], [u8; 8]) {
     let dhash = config()
         .hash_alg(HashAlg::Gradient)
         .to_hasher()
-        .hash_image(&gray);
+        .hash_image(gray);
     let phash = config()
         .hash_alg(HashAlg::Median)
         .preproc_dct()
         .to_hasher()
-        .hash_image(&gray);
+        .hash_image(gray);
     (
         dhash.as_bytes().try_into().expect("fixed 64-bit dHash"),
         phash.as_bytes().try_into().expect("fixed 64-bit pHash"),

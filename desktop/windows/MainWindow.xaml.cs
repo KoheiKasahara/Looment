@@ -267,6 +267,7 @@ public partial class MainWindow : Window
         }
         _jobTimer.Stop();
         ResetImages();
+        ResetImportGallery();
         IHostSession? previous = _host;
         _host = null;
         if (previous is not null)

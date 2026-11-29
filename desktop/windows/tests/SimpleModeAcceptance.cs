@@ -1,6 +1,8 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Looment.Desktop;
 
@@ -8,6 +10,48 @@ namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
+    private static async Task CheckPreviewSeekAsync(Window owner, ProjectSettings settings)
+    {
+        var items = Enumerable.Range(0, 16).Select(position =>
+            new PreviewItem("photo", null, null, null, null, null, position)).ToList();
+        var first = new TaskCompletionSource<BitmapSource?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        BitmapSource image = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Gray8, null, new byte[] { 127 }, 1);
+        var requests = new List<(string Kind, int Position)>();
+        var preview = new PreviewWindow(owner, settings, items,
+            (item, _) =>
+            {
+                requests.Add(("frame", item.Position));
+                return item.Position == 0 ? first.Task : Task.FromResult<BitmapSource?>(image);
+            },
+            [], null, loadThumbnail: (item, _) =>
+            {
+                requests.Add(("poster", item.Position));
+                return Task.FromResult<BitmapSource?>(image);
+            });
+        try
+        {
+            preview.Show();
+            await UntilAsync(() => requests.Contains(("frame", 0)));
+            Check(requests.SequenceEqual([("poster", 0), ("poster", 1), ("frame", 0)]),
+                "cold playback prioritizes only the two imminent posters");
+            for (int i = 0; i < 8; i++)
+            {
+                preview.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(preview),
+                    0, Key.Right) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            }
+            Check(requests.Count == 3, "rapid seeking queues no additional frame while the first is loading");
+            first.SetResult(image);
+            await UntilAsync(() => requests.Contains(("frame", 14)));
+            Check(requests.Skip(3).Take(3).SequenceEqual([("poster", 8), ("poster", 9), ("frame", 8)]) &&
+                requests.Count == 12, "seek prioritizes the final position and caps prefetch at six frames ahead");
+        }
+        finally
+        {
+            first.TrySetResult(image);
+            preview.Close();
+        }
+    }
+
     private static void CheckPreviewMusicLoop()
     {
         PreviewTrack[] tracks = [new("first.wav", 3000), new("second.wav", 4500), new("third.wav", 2500)];
@@ -193,6 +237,7 @@ internal static partial class Program
                     "preview volume updates immediately");
                 Check(previewWindow.Resources.MergedDictionaries.Count > 0, "preview window loads Theme.xaml");
                 Check(previewWindow.TryFindResource("Primary") is Style, "preview window resolves Primary button style");
+                await CheckPreviewSeekAsync(window, previewSettings);
 
                 // 8. Switch to Detailed Mode via sidebar toggle and confirm state carries over.
                 Click(window, "DetailedModeButton");

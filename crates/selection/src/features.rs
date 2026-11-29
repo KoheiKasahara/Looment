@@ -1,5 +1,5 @@
+use image::GrayImage;
 use image::imageops::{self, FilterType};
-use image::{GrayImage, Luma};
 use looment_images::Analysis;
 
 pub const FEATURE_VERSION: &str = "looment-selection-metrics-v1-poc";
@@ -18,21 +18,15 @@ impl Features {
     /// Copies only fixed-size features out of the bounded P0-C result. Optional
     /// luma tiles are for PoC comparisons and can be released immediately.
     pub fn from_analysis(analysis: &Analysis<'_>, keep_tile: bool) -> image::ImageResult<Self> {
-        let rgb =
-            image::load_from_memory_with_format(analysis.thumbnail_png(), image::ImageFormat::Png)?
-                .into_rgb8();
-        let grayscale = GrayImage::from_fn(rgb.width(), rgb.height(), |x, y| {
-            let [r, g, b] = rgb.get_pixel(x, y).0.map(u32::from);
-            Luma([((2126 * r + 7152 * g + 722 * b + 5000) / 10_000) as u8])
-        });
+        let grayscale = analysis.thumbnail_luma();
         let small = imageops::resize(
-            &grayscale,
+            grayscale,
             TILE_SIDE as u32,
             TILE_SIDE as u32,
             FilterType::Triangle,
         );
         let tile = GrayTile::new(small.into_raw().try_into().expect("fixed tile dimensions"));
-        let quality = measure(&grayscale, analysis.oriented_dimensions);
+        let quality = measure(grayscale, analysis.oriented_dimensions);
         Ok(Self {
             dhash: analysis.dhash,
             phash: analysis.phash,
@@ -207,6 +201,7 @@ fn measure(gray: &GrayImage, dimensions: (u32, u32)) -> Metrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::Luma;
 
     #[test]
     fn maximal_thumbnail_edge_energy_and_extreme_aspect_ratios_fit_counters() {

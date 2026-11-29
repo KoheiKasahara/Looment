@@ -23,7 +23,7 @@ pub(crate) struct Header {
     pub heif: Option<crate::heif::HeifInfo>,
 }
 
-pub(crate) fn probe(input: &mut (impl Read + Seek), size: u64) -> Result<Header, Skip> {
+pub(crate) fn probe_jpeg_png(input: &mut (impl Read + Seek), size: u64) -> Result<Header, Skip> {
     seek(input, 0)?;
     let magic: [u8; 8] = read(input)?;
     if &magic == PNG_MAGIC {
@@ -31,33 +31,14 @@ pub(crate) fn probe(input: &mut (impl Read + Seek), size: u64) -> Result<Header,
     } else if magic.starts_with(b"\xff\xd8") {
         seek(input, 2)?;
         jpeg(input, size)
-    } else if &magic[4..8] == b"ftyp" {
-        heif(input, size)
     } else {
         Err(Skip::UnsupportedFormat)
     }
 }
 
-/// HEIF keeps its metadata in boxes that may follow the image data, so the
-/// whole (size-limited) file is read once here.
-fn heif(input: &mut (impl Read + Seek), size: u64) -> Result<Header, Skip> {
-    seek(input, 0)?;
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(size as usize)
-        .map_err(|_| Skip::WorkerBudget)?;
-    bytes.resize(size as usize, 0);
-    input.read_exact(&mut bytes).map_err(|error| {
-        if error.kind() == io::ErrorKind::UnexpectedEof {
-            Skip::Malformed
-        } else {
-            Skip::ReadFailed
-        }
-    })?;
-    if !crate::heif::sniff(&bytes) {
-        return Err(Skip::UnsupportedFormat);
-    }
-    let info = crate::heif::parse(&bytes)?;
+/// HEIF metadata may follow the image data. Parse the owned snapshot in place.
+pub(crate) fn heif(bytes: &[u8]) -> Result<Header, Skip> {
+    let info = crate::heif::parse(bytes)?;
     dimensions(info.width, info.height)?;
     if info
         .exif

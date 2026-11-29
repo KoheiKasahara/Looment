@@ -115,7 +115,7 @@
       "reply": {"$ref":"#/$defs/Thumbnail"}
     },
     "preview_frame": {
-      "args": {"type":"object","properties":{"asset":{"$ref":"#/$defs/AssetKey"},"output":{"$ref":"#/$defs/Layout"},"photo_fit":{"$ref":"#/$defs/PhotoFit"}},"required":["asset","output"],"additionalProperties":false},
+      "args": {"type":"object","properties":{"asset":{"$ref":"#/$defs/AssetKey"},"output":{"$ref":"#/$defs/Layout"},"photo_fit":{"$ref":"#/$defs/PhotoFit"},"view":{"enum":["standard","movie","photo"]}},"required":["asset","output"],"additionalProperties":false},
       "reply": {"$ref":"#/$defs/PreviewFrame"}
     },
     "plan_page": {
@@ -251,7 +251,11 @@
     "job_get": {
       "args": {
         "type": "object",
-        "properties": {"kind":{"enum":["scan","export"]},"job_id":{"type":"integer","minimum":1}},
+        "properties": {
+          "kind":{"enum":["scan","export"]},"job_id":{"type":"integer","minimum":1},
+          "preview_offset":{"type":"integer","minimum":0,"maximum":9999},
+          "preview_mask":{"type":"integer","minimum":0,"maximum":255}
+        },
         "required": ["kind","job_id"],
         "additionalProperties": false
       },
@@ -932,8 +936,8 @@
       "properties": {
         "asset": {"$ref":"#/$defs/AssetKey"},
         "mime": {"const":"image/jpeg"},
-        "width": {"type":"integer","minimum":1,"maximum":960},
-        "height": {"type":"integer","minimum":1,"maximum":960},
+        "width": {"type":"integer","minimum":1,"maximum":1600},
+        "height": {"type":"integer","minimum":1,"maximum":1600},
         "bytes": {"type":"string","contentEncoding":"base64","maxLength":1000000,"minLength":1}
       },
       "required": ["asset","mime","width","height","bytes"],
@@ -966,6 +970,21 @@
       "required": ["items","next_before"],
       "additionalProperties": false
     },
+    "ImportPreview": {
+      "type":"object",
+      "properties":{
+        "offset":{"type":"integer","minimum":0,"maximum":9999},
+        "total":{"type":"integer","minimum":1,"maximum":10000},
+        "items":{"type":"array","maxItems":8,"items":{
+          "type":"object","properties":{
+            "position":{"type":"integer","minimum":0,"maximum":9999},
+            "location_id":{"type":"integer","minimum":1},
+            "bytes":{"type":"string","minLength":1,"maxLength":109228}
+          },"required":["position","location_id","bytes"],"additionalProperties":false
+        }}
+      },
+      "required":["offset","total","items"],"additionalProperties":false
+    },
     "Job": {
       "type": "object",
       "properties": {
@@ -975,7 +994,8 @@
         "completed": {"type":"integer","minimum":0},
         "total": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
         "code": {"anyOf":[{"$ref":"#/$defs/ErrorCode"},{"type":"null"}]},
-        "action": {"const":"image_analysis"}
+        "action": {"const":"image_analysis"},
+        "preview": {"$ref":"#/$defs/ImportPreview"}
       },
       "required": ["kind","job_id","state","completed","total","code"],
       "additionalProperties": false

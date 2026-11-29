@@ -1,4 +1,5 @@
 use crate::SyntheticFile;
+use crate::cache::Work;
 use crate::local_source::MetadataScope;
 use crate::model::{
     CaptureMetadata, CaptureOffsetStatus, CaptureProvenance, CatalogError as Error, FeatureRow,
@@ -24,11 +25,16 @@ use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::ptr::null;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::WAIT_FAILED;
 use windows_sys::Win32::System::JobObjects::*;
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows_sys::Win32::System::Threading::{
+    BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, WaitForSingleObject,
+};
 
 pub(crate) const MAX_THUMBNAIL: u64 = 512 * 1024;
 pub(crate) const CONFIGURATION_VERSION: u32 = 1;
@@ -37,6 +43,7 @@ pub(crate) const THUMBNAIL: &str = "thumbnail.png";
 const FRAME_BYTES: u64 = 400 * 1024;
 const QUEUE: usize = 32;
 const MAX_FIXTURE_CHECKPOINTS: usize = 16_384;
+pub(crate) const HEIC_BATCH_LIMIT: usize = 4;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,6 +64,14 @@ pub(crate) struct Observation {
     pub format: MediaFormat,
 }
 
+impl Observation {
+    pub(crate) fn can_batch_heic(&self) -> bool {
+        // The whole batch retains these snapshots until its worker exits.
+        self.format == MediaFormat::Heic
+            && (0..=8 * looment_images::MIB as i64).contains(&self.bytes)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Request {
     // V4 requires the worker to enforce the external content proof.
@@ -67,6 +82,10 @@ pub(crate) enum Request {
     Scan(SourceRef),
     #[serde(rename = "analyze_v4")]
     Analyze(SourceRef, Observation),
+    #[serde(rename = "analyze_heic_batch_v1")]
+    AnalyzeHeicBatch(SourceRef, Vec<(String, Observation)>),
+    #[serde(rename = "embedded_previews_v1")]
+    EmbeddedPreviews(SourceRef, Vec<Observation>),
     #[serde(rename = "compare_v4")]
     Compare(SourceRef, Observation),
 }
@@ -92,6 +111,11 @@ pub(crate) enum Response {
     Blocked,
     Progress,
     Analyzed(Analysis),
+    ItemChanged,
+    EmbeddedPreview {
+        index: usize,
+        png: Vec<u8>,
+    },
     Equal(bool),
     Finished,
     Unavailable,
@@ -99,11 +123,12 @@ pub(crate) enum Response {
 }
 
 /// Supply the fixed installed worker executable from trusted Rust startup.
-/// Each service admits a single job-bound process and one in-flight request.
+/// Each slot admits one job-bound process. Only photo analysis uses both slots.
 pub struct MediaWorker {
     executable: PathBuf,
     _lease: File,
     previous: Mutex<Option<Child>>,
+    second_photo: Mutex<Option<Child>>,
     #[cfg(test)]
     dump_policy: Option<fn(Image) -> io::Result<DumpEnvironment>>,
 }
@@ -128,6 +153,7 @@ impl MediaWorker {
             executable,
             _lease: file.file,
             previous: Mutex::new(None),
+            second_photo: Mutex::new(None),
             #[cfg(test)]
             dump_policy: None,
         })
@@ -135,6 +161,18 @@ impl MediaWorker {
 
     pub(crate) fn run(
         &self,
+        cwd: &Path,
+        request: &Request,
+        timeout: Duration,
+        cancelled: &dyn Fn() -> bool,
+        receive: impl FnMut(Response) -> Result<()>,
+    ) -> Result<()> {
+        self.run_in_slot(&self.previous, cwd, request, timeout, cancelled, receive)
+    }
+
+    fn run_in_slot(
+        &self,
+        slot: &Mutex<Option<Child>>,
         cwd: &Path,
         request: &Request,
         timeout: Duration,
@@ -147,7 +185,11 @@ impl MediaWorker {
         if cancelled() {
             return Err(Error::Cancelled);
         }
-        let mut previous = self.previous.try_lock().map_err(|_| Error::Busy)?;
+        let payload = serde_json::to_vec(request).map_err(|_| Error::WorkerFailed)?;
+        if payload.len() as u64 >= FRAME_BYTES {
+            return Err(Error::InvalidRequest);
+        }
+        let mut previous = slot.try_lock().map_err(|_| Error::Busy)?;
         if let Some(old) = previous.as_mut()
             && old.try_wait()?.is_none()
         {
@@ -173,7 +215,18 @@ impl MediaWorker {
             .env("TEMP", cwd)
             .env("TMP", cwd)
             .current_dir(cwd)
-            .creation_flags(CREATE_NO_WINDOW)
+            .creation_flags(
+                if matches!(
+                    request,
+                    Request::Analyze(..)
+                        | Request::AnalyzeHeicBatch(..)
+                        | Request::EmbeddedPreviews(..)
+                ) {
+                    CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+                } else {
+                    CREATE_NO_WINDOW
+                },
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -188,11 +241,6 @@ impl MediaWorker {
         };
         let input = child.stdin.take().ok_or(Error::WorkerFailed)?;
         let output = child.stdout.take().ok_or(Error::WorkerFailed)?;
-        let payload = serde_json::to_vec(request).map_err(|_| Error::WorkerFailed)?;
-        if payload.len() as u64 >= FRAME_BYTES {
-            return Err(Error::InvalidRequest);
-        }
-
         // The worker checks the dump policy at entry. It receives its first
         // source path only after the job limits are active.
         thread::spawn(move || {
@@ -234,6 +282,14 @@ impl MediaWorker {
                     .saturating_duration_since(Instant::now())
                     .min(Duration::from_millis(20));
                 if disconnected {
+                    // Wake as soon as the worker exits instead of adding a
+                    // whole polling interval to a successful photo decode.
+                    if unsafe {
+                        WaitForSingleObject(child.as_raw_handle(), wait.as_millis() as u32)
+                    } == WAIT_FAILED
+                    {
+                        return Err(io::Error::last_os_error().into());
+                    }
                     if let Some(status) = child.try_wait()? {
                         return if status.success() {
                             terminal.unwrap_or(Err(Error::WorkerFailed))
@@ -241,7 +297,6 @@ impl MediaWorker {
                             Err(Error::WorkerFailed)
                         };
                     }
-                    thread::sleep(wait);
                     continue;
                 }
                 match receiver.recv_timeout(wait) {
@@ -273,6 +328,134 @@ impl MediaWorker {
         }
         result
     }
+
+    /// Publish in catalog order even when the second photo decodes first.
+    /// Its work directory and job stay isolated during duplicate comparisons.
+    pub(crate) fn analyze_items(
+        &self,
+        source: &SourceRef,
+        tasks: &[(&Observation, Work)],
+        parallel: bool,
+        timeout: Duration,
+        cancelled: &dyn Fn() -> bool,
+        mut publish: impl FnMut(usize, Result<Analysis>) -> Result<()>,
+    ) -> Result<()> {
+        if !parallel && tasks.len() > 1 {
+            return self.analyze_heic_batch(source, tasks, timeout, cancelled, publish);
+        }
+        let analyze = |index: usize, slot: &Mutex<Option<Child>>, stop: &dyn Fn() -> bool| {
+            let (item, work) = &tasks[index];
+            let request = Request::Analyze(source.clone(), (*item).clone());
+            let mut analysis = None;
+            self.run_in_slot(slot, work.path(), &request, timeout, stop, |reply| {
+                if let Response::Analyzed(value) = reply
+                    && analysis.replace(value).is_none()
+                {
+                    return Ok(());
+                }
+                Err(Error::WorkerFailed)
+            })?;
+            analysis.ok_or(Error::WorkerFailed)
+        };
+        if tasks.len() == 1 {
+            return publish(0, analyze(0, &self.previous, cancelled));
+        }
+        debug_assert_eq!(tasks.len(), 2);
+        let stop = AtomicBool::new(false);
+        let analyze_second = || analyze(1, &self.second_photo, &|| stop.load(Ordering::Relaxed));
+        thread::scope(|scope| {
+            let (sender, receiver) = mpsc::sync_channel(1);
+            let Ok(secondary) = thread::Builder::new().spawn_scoped(scope, move || {
+                let _ = sender.send(analyze_second());
+            }) else {
+                // Resources may have changed since the memory check. Both
+                // observations can still use the primary slot in order.
+                publish(0, analyze(0, &self.previous, cancelled))?;
+                return publish(1, analyze(1, &self.previous, cancelled));
+            };
+            let result = (|| {
+                publish(0, analyze(0, &self.previous, cancelled))?;
+                loop {
+                    if cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                    match receiver.recv_timeout(Duration::from_millis(20)) {
+                        Ok(outcome) => return publish(1, outcome),
+                        Err(mpsc::RecvTimeoutError::Timeout) => (),
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            return Err(Error::WorkerFailed);
+                        }
+                    }
+                }
+            })();
+            stop.store(true, Ordering::Relaxed);
+            secondary.join().map_err(|_| Error::WorkerFailed)?;
+            result
+        })
+    }
+
+    /// Amortize WIC startup when memory pressure admits only one photo at a time.
+    /// Reap the bounded job before publishing, as publication may require a
+    /// worker to confirm exact duplicates against each photo's own snapshot.
+    fn analyze_heic_batch(
+        &self,
+        source: &SourceRef,
+        tasks: &[(&Observation, Work)],
+        timeout: Duration,
+        cancelled: &dyn Fn() -> bool,
+        mut publish: impl FnMut(usize, Result<Analysis>) -> Result<()>,
+    ) -> Result<()> {
+        let mut items = Vec::with_capacity(tasks.len());
+        for (item, work) in tasks {
+            let directory_id = work
+                .path()
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix("work-"))
+                .ok_or(Error::InvalidRequest)?;
+            items.push((directory_id.to_owned(), (*item).clone()));
+        }
+        let request = Request::AnalyzeHeicBatch(source.clone(), items);
+        let mut outcomes = Vec::with_capacity(tasks.len());
+        let status = self.run(tasks[0].1.path(), &request, timeout, cancelled, |reply| {
+            if outcomes.len() >= tasks.len() {
+                return Err(Error::WorkerFailed);
+            }
+            outcomes.push(match reply {
+                Response::Analyzed(analysis) => Ok(analysis),
+                Response::ItemChanged => Err(Error::ContentChanged),
+                _ => return Err(Error::WorkerFailed),
+            });
+            Ok(())
+        });
+        if status.is_ok() && outcomes.len() != tasks.len() {
+            return Err(Error::WorkerFailed);
+        }
+        if status.is_ok() || matches!(status, Err(Error::Unavailable)) {
+            for (index, outcome) in outcomes.into_iter().enumerate() {
+                if cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                publish(index, outcome)?;
+            }
+        }
+        status
+    }
+}
+
+/// Leave at least two GiB beyond the two worst-case 512 MiB decoder jobs.
+/// Recheck the free physical and commit budgets before each pair.
+pub(crate) fn can_pair_photos() -> bool {
+    if !thread::available_parallelism().is_ok_and(|count| count.get() >= 4) {
+        return false;
+    }
+    let mut status = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    let success = unsafe { GlobalMemoryStatusEx(&mut status) };
+    let required = 2 * WORKER_BUDGET_BYTES + 2048 * looment_images::MIB;
+    success != 0 && status.ullAvailPhys >= required && status.ullAvailPageFile >= required
 }
 
 fn limit_process(child: &Child) -> Result<OwnedHandle> {
@@ -348,6 +531,7 @@ fn unsafe_dump_destination_stops_worker_before_spawn() {
         executable: own.with_file_name("not-an-installed-test-worker.exe"),
         _lease: File::open(&own).unwrap(),
         previous: Mutex::new(None),
+        second_photo: Mutex::new(None),
         dump_policy: Some(|image| {
             assert_eq!(image, Image::MediaWorker);
             Err(io::ErrorKind::PermissionDenied.into())
@@ -365,6 +549,131 @@ fn unsafe_dump_destination_stops_worker_before_spawn() {
         Err(Error::DumpPolicy),
     );
     assert!(worker.previous.lock().unwrap().is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn photo_workers_publish_in_order_and_stop_publishing_on_cancel() -> Result<()> {
+    use crate::storage;
+    use std::cell::Cell;
+
+    // The complete Cargo test build supplies the companion binary for the
+    // Windows integration tests. Support both Cargo's deps and build layouts.
+    let harness = std::env::current_exe()?;
+    let profile = harness
+        .ancestors()
+        .find(|dir| {
+            matches!(
+                dir.file_name().and_then(|s| s.to_str()),
+                Some("deps" | "build")
+            )
+        })
+        .and_then(Path::parent)
+        .expect("Cargo test profile directory");
+    let worker = MediaWorker::new(&profile.join("looment-media-worker.exe"))?;
+    let app = storage::app_directory(&format!("LoomentCatalogSandbox-{}", windows::new_id()?))?;
+    let catalog = storage::subdirectory(&app, "catalog")?;
+    let scratch = storage::subdirectory(&catalog, "work")?;
+    let fixture = storage::subdirectory(&app, "fixture")?;
+    let source = SourceRef {
+        root: path_bytes(&fixture.path),
+        identity: fixture.id(),
+        only_file: None,
+        permits: None,
+        metadata: None,
+    };
+    // HEIC extensions exercise batch dispatch. The decoder identifies the two
+    // small fixture payloads by signature, independent of installed HEVC codecs.
+    let files: [(&str, &[u8]); 2] = [
+        (
+            "first.heic",
+            include_bytes!("../../images/tests/fixtures/progressive-420.jpg"),
+        ),
+        (
+            "second.heic",
+            include_bytes!("../tests/fixtures/synthetic.png"),
+        ),
+    ];
+    let mut items = Vec::new();
+    for (name, bytes) in files {
+        let path = fixture.path.join(name);
+        fs::write(&path, bytes)?;
+        items.push(observe(
+            path_bytes(Path::new(name)),
+            MediaFormat::for_path(&path).unwrap(),
+            &Guard::at(&path, false, false)?,
+        )?);
+    }
+    for (parallel, cancel_after_first) in
+        [(true, false), (true, true), (false, false), (false, true)]
+    {
+        // Exercise both admission modes independently of the test host's free memory.
+        let tasks = [
+            (&items[0], Work::create(&scratch)?),
+            (&items[1], Work::create(&scratch)?),
+        ];
+        let cancelled = Cell::new(false);
+        let mut published = Vec::new();
+        let outcome = worker.analyze_items(
+            &source,
+            &tasks,
+            parallel,
+            Duration::from_secs(20),
+            &|| cancelled.get(),
+            |index, result| {
+                let analysis = result?;
+                assert_eq!(
+                    analysis.digest,
+                    <[u8; 32]>::from(Sha256::digest(files[index].1))
+                );
+                assert!(analysis.features.is_some());
+                assert_eq!(
+                    fs::read(tasks[index].1.path().join(SNAPSHOT))?,
+                    files[index].1
+                );
+                assert_eq!(
+                    fs::metadata(tasks[index].1.path().join(THUMBNAIL))?.len(),
+                    analysis.thumbnail_bytes
+                );
+                published.push(index);
+                cancelled.set(cancel_after_first);
+                Ok(())
+            },
+        );
+        if cancel_after_first {
+            assert_eq!(outcome, Err(Error::Cancelled));
+            assert_eq!(published, [0]);
+        } else {
+            outcome?;
+            assert_eq!(published, [0, 1]);
+        }
+    }
+    // A malformed first image must not discard the next image's good result.
+    let broken = fixture.path.join("broken.heic");
+    fs::write(&broken, b"not an image")?;
+    let broken = observe(
+        path_bytes(Path::new("broken.heic")),
+        MediaFormat::Heic,
+        &Guard::at(&broken, false, false)?,
+    )?;
+    let tasks = [
+        (&broken, Work::create(&scratch)?),
+        (&items[1], Work::create(&scratch)?),
+    ];
+    let mut decoded = Vec::new();
+    worker.analyze_items(
+        &source,
+        &tasks,
+        false,
+        Duration::from_secs(20),
+        &|| false,
+        |_, result| {
+            decoded.push(result?.features.is_some());
+            Ok(())
+        },
+    )?;
+    assert_eq!(decoded, [false, true]);
+    Ok(())
 }
 
 fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> Result<()> {
@@ -489,56 +798,45 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
             })?;
             let _revalidated = open_root(&source)?;
         }
-        Request::Analyze(source, item) => {
-            if !item.format.supports_analysis() {
-                return Err(Error::IneligibleSource);
-            }
-            let byte_size = u64::try_from(item.bytes).map_err(|_| Error::Unavailable)?;
-            if byte_size > item.format.byte_limit() {
-                return Err(Error::IneligibleSource);
-            }
+        Request::EmbeddedPreviews(source, items) => {
             let _workspace = verify_work_directory()?;
-            let permit = permit_for(&source, &item)?;
-            let expected = approved_digest(&source, &item)?;
-            let (_parent, mut source) = open_observation(&source, &item)?;
-            let mut snapshot = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(SNAPSHOT)?;
-            let mut sha = Sha256::new();
-            let mut scratch = [0u8; 64 * 1024];
-            let mut copied = 0;
-            loop {
-                let count = source.file.read(&mut scratch)?;
-                if count == 0 {
-                    break;
+            if source.metadata.is_none() || items.len() > crate::ANALYSIS_PREVIEW_PAGE {
+                return Err(Error::IneligibleSource);
+            }
+            let _apartment = looment_images::DecoderApartment::enter().ok();
+            for (index, item) in items.iter().enumerate() {
+                // This page is illustrative. A vanished, ineligible or
+                // malformed item cannot prevent the others from appearing.
+                if let Ok(Some(png)) = embedded_preview(&source, item) {
+                    send(&Response::EmbeddedPreview { index, png })?;
                 }
-                copied += count as u64;
-                if copied > byte_size {
-                    return Err(Error::Unavailable);
+            }
+        }
+        Request::Analyze(source, item) => {
+            let work = verify_work_directory()?;
+            send(&Response::Analyzed(analyze_observation(
+                &source, &item, &work.path,
+            )?))?;
+        }
+        Request::AnalyzeHeicBatch(source, items) => {
+            if !(2..=HEIC_BATCH_LIMIT).contains(&items.len()) {
+                return Err(Error::InvalidRequest);
+            }
+            let first = verify_work_directory()?;
+            let parent = first.path.parent().ok_or(Error::IneligibleSource)?;
+            let _apartment = looment_images::DecoderApartment::enter().ok();
+            for (directory_id, item) in items {
+                if !crate::storage::is_id(&directory_id) || !item.can_batch_heic() {
+                    return Err(Error::InvalidRequest);
                 }
-                snapshot.write_all(&scratch[..count])?;
-                sha.update(&scratch[..count]);
+                // Only a checked sibling under this catalog's private work root.
+                let work = Root::local(&parent.join(format!("work-{directory_id}")), true)?;
+                match analyze_observation(&source, &item, &work.path) {
+                    Ok(analysis) => send(&Response::Analyzed(analysis))?,
+                    Err(Error::ContentChanged) => send(&Response::ItemChanged)?,
+                    Err(error) => return Err(error),
+                }
             }
-            if copied != byte_size || !matches_observation(&source, &item)? {
-                return Err(Error::Unavailable);
-            }
-            // No flush to disk: the snapshot is scratch, deleted with this work
-            // directory, and later readers see it through the file cache.
-            drop(snapshot);
-            let digest = sha.finalize().into();
-            if let Some(permit) = permit {
-                permit.verify_hash(digest)?;
-            }
-            if expected.is_some_and(|expected| expected != digest) {
-                return Err(Error::ContentChanged);
-            }
-            let analysis = if item.format == MediaFormat::Video {
-                analyze_video_snapshot(digest, item.mtime)?
-            } else {
-                analyze_snapshot(digest, item.mtime)?
-            };
-            send(&Response::Analyzed(analysis))?;
         }
         Request::Compare(source, item) => {
             let _workspace = verify_work_directory()?;
@@ -587,6 +885,56 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
     Ok(())
 }
 
+fn analyze_observation(source: &SourceRef, item: &Observation, work: &Path) -> Result<Analysis> {
+    if !item.format.supports_analysis() {
+        return Err(Error::IneligibleSource);
+    }
+    let byte_size = u64::try_from(item.bytes).map_err(|_| Error::Unavailable)?;
+    if byte_size > item.format.byte_limit() {
+        return Err(Error::IneligibleSource);
+    }
+    let permit = permit_for(source, item)?;
+    let expected = approved_digest(source, item)?;
+    let (_parent, mut source) = open_observation(source, item)?;
+    let mut snapshot = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(work.join(SNAPSHOT))?;
+    let mut sha = Sha256::new();
+    let mut scratch = [0u8; 64 * 1024];
+    let mut copied = 0;
+    loop {
+        let count = source.file.read(&mut scratch)?;
+        if count == 0 {
+            break;
+        }
+        copied += count as u64;
+        if copied > byte_size {
+            return Err(Error::Unavailable);
+        }
+        snapshot.write_all(&scratch[..count])?;
+        sha.update(&scratch[..count]);
+    }
+    if copied != byte_size || !matches_observation(&source, item)? {
+        return Err(Error::Unavailable);
+    }
+    // No flush to disk: the snapshot is scratch, deleted with this work
+    // directory, and later readers see it through the file cache.
+    drop(snapshot);
+    let digest = sha.finalize().into();
+    if let Some(permit) = permit {
+        permit.verify_hash(digest)?;
+    }
+    if expected.is_some_and(|expected| expected != digest) {
+        return Err(Error::ContentChanged);
+    }
+    if item.format == MediaFormat::Video {
+        analyze_video_snapshot(digest, item.mtime, work)
+    } else {
+        analyze_snapshot(digest, item.mtime, work)
+    }
+}
+
 fn verify_work_directory() -> Result<Root> {
     let path = std::env::current_dir()?;
     let local = Root::local(&windows::local_app_data()?, true)?;
@@ -621,6 +969,31 @@ fn verify_work_directory() -> Result<Root> {
     Ok(root)
 }
 
+fn embedded_preview(source: &SourceRef, item: &Observation) -> Result<Option<Vec<u8>>> {
+    let size = u64::try_from(item.bytes).map_err(|_| Error::Unavailable)?;
+    if item.format != MediaFormat::Heic || size > looment_images::MAX_EARLY_FILE_BYTES {
+        return Ok(None);
+    }
+    let permit = permit_for(source, item)?;
+    let expected = approved_digest(source, item)?;
+    let (_parent, mut input) = open_observation(source, item)?;
+    let mut bytes = vec![0; size as usize];
+    input.file.read_exact(&mut bytes)?;
+    if !matches_observation(&input, item)? {
+        return Err(Error::Unavailable);
+    }
+    if permit.is_some() || expected.is_some() {
+        let digest = Sha256::digest(&bytes).into();
+        if let Some(permit) = permit {
+            permit.verify_hash(digest)?;
+        }
+        if expected.is_some_and(|value| value != digest) {
+            return Err(Error::ContentChanged);
+        }
+    }
+    Ok(looment_images::embedded_heic_preview(&bytes).ok())
+}
+
 fn observe(relative: Vec<u8>, format: MediaFormat, guard: &Guard) -> Result<Observation> {
     let metadata = guard.file.metadata()?;
     Ok(Observation {
@@ -635,19 +1008,23 @@ fn observe(relative: Vec<u8>, format: MediaFormat, guard: &Guard) -> Result<Obse
 /// Videos are analyzed from a hard link with the extension Windows needs to
 /// pick its MP4/QuickTime reader. The link is removed before replying, so
 /// the snapshot keeps a single link for later comparisons.
-fn analyze_video_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
+fn analyze_video_snapshot(digest: [u8; 32], source_mtime: i64, work: &Path) -> Result<Analysis> {
     let mut head = [0_u8; 12];
-    File::open(SNAPSHOT)?.read_exact(&mut head)?;
+    let snapshot = work.join(SNAPSHOT);
+    File::open(&snapshot)?.read_exact(&mut head)?;
     let Some(extension) = looment_images::video_extension(&head) else {
         return Ok(skipped(digest, source_mtime, MediaIssue::UnsupportedFormat));
     };
+    // Video always runs alone in this verified working directory. The Media
+    // Foundation URL reader accepts its DOS path, whereas Root uses a verbatim
+    // Win32 path for filesystem operations.
     let link = std::env::current_dir()?.join(format!("video.{extension}"));
-    fs::hard_link(SNAPSHOT, &link)?;
+    fs::hard_link(snapshot, &link)?;
     let budget = WorkerBudget::default();
     let outcome = looment_images::analyze_video(&link, digest, &budget);
     fs::remove_file(&link)?;
     match outcome {
-        Ok(analysis) => finish_analysis(analysis, digest, source_mtime),
+        Ok(analysis) => finish_analysis(analysis, digest, source_mtime, work),
         Err(reason) => Ok(skipped(digest, source_mtime, skip_reason(reason))),
     }
 }
@@ -664,9 +1041,9 @@ fn skipped(digest: [u8; 32], source_mtime: i64, issue: MediaIssue) -> Analysis {
     }
 }
 
-fn analyze_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
+fn analyze_snapshot(digest: [u8; 32], source_mtime: i64, work: &Path) -> Result<Analysis> {
     let budget = WorkerBudget::default();
-    let analysis = match looment_images::analyze(Path::new(SNAPSHOT), &budget) {
+    let analysis = match looment_images::analyze(&work.join(SNAPSHOT), &budget) {
         Ok(analysis) => analysis,
         Err(reason) => {
             return Ok(Analysis {
@@ -680,13 +1057,14 @@ fn analyze_snapshot(digest: [u8; 32], source_mtime: i64) -> Result<Analysis> {
             });
         }
     };
-    finish_analysis(analysis, digest, source_mtime)
+    finish_analysis(analysis, digest, source_mtime, work)
 }
 
 fn finish_analysis(
     analysis: looment_images::Analysis<'_>,
     digest: [u8; 32],
     source_mtime: i64,
+    work: &Path,
 ) -> Result<Analysis> {
     if analysis.sha256 != digest {
         return Err(Error::Corrupt);
@@ -726,7 +1104,7 @@ fn finish_analysis(
     let mut thumbnail = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(THUMBNAIL)?;
+        .open(work.join(THUMBNAIL))?;
     thumbnail.write_all(analysis.thumbnail_png())?;
     thumbnail.sync_all()?;
     Ok(Analysis {

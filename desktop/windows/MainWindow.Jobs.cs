@@ -821,7 +821,8 @@ public partial class MainWindow
         {
             _exportedOnce = true;
         }
-        _job = job;
+        _job = job with { Preview = null };
+        SyncImportGallery(job);
         string? published = job.Kind == "export" && job.State == "succeeded" &&
             _chosenExport is { } chosen && chosen.JobId == job.JobId ? chosen.Location : null;
         JobOutputLocation.Text = published ?? "";
@@ -884,13 +885,20 @@ public partial class MainWindow
         if (_job is JobInfo previous)
         {
             IHostSession? session = _host;
-            JobInfo current = await CallAsync<JobInfo>("job_get", new { previous.Kind, previous.JobId });
+            object args = previous.Running && previous.Action == "image_analysis"
+                ? new { previous.Kind, previous.JobId, preview_offset = _galleryOffset, preview_mask = _galleryMask }
+                : new { previous.Kind, previous.JobId };
+            JobInfo current = await CallAsync<JobInfo>("job_get", args);
             if (!ReferenceEquals(_host, session) || _job?.JobId != previous.JobId || _job.Kind != previous.Kind)
             {
                 // Another action chose a different job while this status was in flight.
                 return;
             }
             SetJob(current, previous.Kind);
+            if (current.Preview is { } page)
+            {
+                await ApplyImportPageAsync(page, current.JobId);
+            }
             if (previous.Running && !current.Running && _currentScreen == Screen.Recovery)
             {
                 await LoadJobHistoryAsync(null);

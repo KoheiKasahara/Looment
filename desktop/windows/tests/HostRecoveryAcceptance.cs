@@ -19,6 +19,7 @@ internal static partial class Program
                 await CheckRecoveryAsync(fixtures, null, poll: true);
                 await CheckRecoveryAsync(fixtures, "host_timeout", poll: false);
                 await CheckRecoveryAsync(fixtures, "host_restart_required", poll: false);
+                await CheckImportGalleryAsync(fixtures);
                 Console.WriteLine("host_recovery=one_attempt original_operation=not_replayed poll=restored fallback=visible_only_on_error privacy=app_restart");
                 result = 0;
             }

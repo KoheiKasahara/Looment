@@ -290,8 +290,10 @@ internal sealed record EncoderInfo(string State, string? Code, bool Soundtrack, 
 // Start, volume and repeat of the BGM, sent with export_start.
 internal sealed record MusicOptions(uint StartMs, ushort VolumePercent, bool LoopMusic);
 internal sealed record JobPage(List<JobInfo> Items, long? NextBefore);
+internal sealed record ImportPreviewItem(int Position, long LocationId, string Bytes);
+internal sealed record ImportPreviewPage(int Offset, int Total, List<ImportPreviewItem> Items);
 internal sealed record JobInfo(string Kind, long JobId, string State, ulong Completed, ulong? Total, string? Code,
-    string? Action = null)
+    string? Action = null, ImportPreviewPage? Preview = null)
 {
     internal bool Valid => JobId > 0 && Kind is "scan" or "export" &&
         State is "queued" or "running" or "cancelling" or "succeeded" or "blocked" or "cancelled" or "failed" or "interrupted" &&
@@ -307,7 +309,7 @@ internal sealed record PreviewFrameReply(AssetKey Asset, string Mime, int Width,
 {
     internal BitmapSource Decode(AssetKey expected)
     {
-        if (Asset != expected || Mime != "image/jpeg" || Width is < 1 or > 960 || Height is < 1 or > 960 ||
+        if (Asset != expected || Mime != "image/jpeg" || Width is < 1 or > 1600 || Height is < 1 or > 1600 ||
             Bytes.Length > 1_000_000)
         {
             throw new HostFault("preview_invalid");
@@ -340,26 +342,36 @@ internal sealed record ThumbnailReply(AssetKey Asset, string Mime, int Width, in
 {
     internal BitmapSource Decode(AssetKey expected)
     {
-        if (Asset != expected || Mime != "image/png" || Width is < 1 or > 256 || Height is < 1 or > 256 ||
-            Bytes.Length > ((Protocol.ThumbnailBytes + 2) / 3) * 4)
+        if (Asset != expected || Mime != "image/png")
         {
             throw new HostFault("thumbnail_invalid");
         }
+        return DecodePng(Bytes, Protocol.ThumbnailBytes, 256, Width, Height);
+    }
+
+    internal static BitmapSource DecodePng(string bytes, int maxBytes, int maxSide,
+        int? expectedWidth = null, int? expectedHeight = null)
+    {
+        if (bytes.Length > ((maxBytes + 2) / 3) * 4)
+            throw new HostFault("thumbnail_invalid");
         try
         {
-            byte[] png = Convert.FromBase64String(Bytes);
+            byte[] png = Convert.FromBase64String(bytes);
             ReadOnlySpan<byte> signature = [137, 80, 78, 71, 13, 10, 26, 10];
-            if (png.Length < 33 || png.Length > Protocol.ThumbnailBytes || !png.AsSpan().StartsWith(signature) ||
-                !png.AsSpan(12, 4).SequenceEqual("IHDR"u8) ||
-                BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)) != Width ||
-                BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)) != Height)
+            if (png.Length < 33 || png.Length > maxBytes || !png.AsSpan().StartsWith(signature) ||
+                !png.AsSpan(12, 4).SequenceEqual("IHDR"u8))
+                throw new HostFault("thumbnail_invalid");
+            int width = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4));
+            int height = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4));
+            if (width < 1 || width > maxSide || height < 1 || height > maxSide ||
+                (expectedWidth.HasValue && expectedWidth != width) || (expectedHeight.HasValue && expectedHeight != height))
             {
                 throw new HostFault("thumbnail_invalid");
             }
             using var stream = new MemoryStream(png, writable: false);
             var decoder = new PngBitmapDecoder(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
             BitmapSource image = decoder.Frames[0];
-            if (image.PixelWidth != Width || image.PixelHeight != Height)
+            if (image.PixelWidth != width || image.PixelHeight != height)
             {
                 throw new HostFault("thumbnail_invalid");
             }

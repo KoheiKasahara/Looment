@@ -195,7 +195,7 @@ impl Cache {
 
     pub(crate) fn read(
         &self,
-        db: &Connection,
+        db: &mut Connection,
         revision: RevisionId,
         version: &str,
     ) -> Result<Option<Vec<u8>>> {
@@ -228,10 +228,12 @@ impl Cache {
             }
             Err(error) => return Err(error),
         };
-        db.execute(
+        let transaction = db.transaction()?;
+        transaction.execute(
             "UPDATE cache SET last_used=?2 WHERE id=?1",
-            params![id, next_tick(db)?],
+            params![id, next_tick(&transaction)?],
         )?;
+        transaction.commit()?;
         Ok(Some(data))
     }
 }
@@ -291,7 +293,7 @@ mod tests {
             storage::subdirectory(&local, "cache")?,
             2 * png.len() as u64,
         );
-        let db = Connection::open_in_memory()?;
+        let mut db = Connection::open_in_memory()?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         db.execute_batch(include_str!("catalog.sql"))?;
         db.execute_batch("INSERT INTO content_groups(id,byte_length,sha256,byte_variant) VALUES (1,1,zeroblob(32),0);
@@ -299,28 +301,28 @@ mod tests {
             INSERT INTO revisions(id,media_id,group_id,analysis_ok) VALUES (1,1,1,1),(2,2,1,1),(3,3,1,1),(4,4,1,1);
             INSERT INTO jobs(id,kind) VALUES(1,2);")?;
 
-        let publish = |number| -> Result<()> {
+        let publish = |db: &Connection, number| -> Result<()> {
             let work = Work::create(&work_root)?;
             fs::write(work.path().join(THUMBNAIL), png)?;
-            cache.publish(&db, RevisionId(number), "version", &work, png.len() as u64)
+            cache.publish(db, RevisionId(number), "version", &work, png.len() as u64)
         };
-        publish(1)?;
-        publish(2)?;
-        assert!(cache.read(&db, RevisionId(1), "version")?.is_some());
+        publish(&db, 1)?;
+        publish(&db, 2)?;
+        assert!(cache.read(&mut db, RevisionId(1), "version")?.is_some());
         assert!(set_pin(&db, JobId(1), RevisionId(2), "version")?);
-        publish(3)?;
-        assert!(cache.read(&db, RevisionId(1), "version")?.is_none());
-        assert!(cache.read(&db, RevisionId(2), "version")?.is_some());
-        assert!(cache.read(&db, RevisionId(3), "version")?.is_some());
+        publish(&db, 3)?;
+        assert!(cache.read(&mut db, RevisionId(1), "version")?.is_none());
+        assert!(cache.read(&mut db, RevisionId(2), "version")?.is_some());
+        assert!(cache.read(&mut db, RevisionId(3), "version")?.is_some());
         db.execute("DELETE FROM cache_pins WHERE job_id=1", [])?;
-        publish(4)?;
-        assert!(cache.read(&db, RevisionId(2), "version")?.is_none());
+        publish(&db, 4)?;
+        assert!(cache.read(&mut db, RevisionId(2), "version")?.is_none());
         let key: String = db.query_row("SELECT key FROM cache WHERE revision_id=3", [], |row| {
             row.get(0)
         })?;
         fs::remove_file(cache.path(&key)?)?;
         cache.recover(&db)?;
-        assert!(cache.read(&db, RevisionId(3), "version")?.is_none());
+        assert!(cache.read(&mut db, RevisionId(3), "version")?.is_none());
         assert_eq!(
             db.query_row("SELECT sum(bytes) FROM cache", [], |row| row
                 .get::<_, i64>(0))?,

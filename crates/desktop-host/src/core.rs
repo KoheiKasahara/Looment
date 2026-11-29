@@ -34,6 +34,7 @@ pub struct Core {
     project_ids: BTreeSet<i64>,
     enrollment: LocalSourceEnrollment,
     candidate_edits: CandidateEdits,
+    photo_previews: looment_renderer::PhotoPreviewCache,
 }
 
 #[derive(Default)]
@@ -176,6 +177,8 @@ struct PreviewArgs {
     output: projects::OutputLayout,
     #[serde(default)]
     photo_fit: projects::PhotoFit,
+    #[serde(default)]
+    view: looment_renderer::PreviewView,
 }
 
 #[derive(Deserialize)]
@@ -300,6 +303,7 @@ impl Core {
             project_ids,
             enrollment,
             candidate_edits: CandidateEdits::default(),
+            photo_previews: looment_renderer::PhotoPreviewCache::default(),
         })
     }
 
@@ -767,14 +771,24 @@ impl Core {
             projects::PhotoFit::BlurredBackground => looment_renderer::PhotoFit::BlurredBackground,
             projects::PhotoFit::Fill => looment_renderer::PhotoFit::Fill,
         };
-        let frame = looment_renderer::preview_frame(
-            self.workspace.render_path(),
-            &location,
-            evidence.byte_length,
-            evidence.sha256,
-            preset,
-            fit,
-        )
+        let frame = if matches!(args.view, looment_renderer::PreviewView::Photo) {
+            self.photo_previews.photo(
+                self.workspace.render_path(),
+                &location,
+                evidence.byte_length,
+                evidence.sha256,
+            )
+        } else {
+            looment_renderer::preview_frame(
+                self.workspace.render_path(),
+                &location,
+                evidence.byte_length,
+                evidence.sha256,
+                preset,
+                fit,
+                args.view,
+            )
+        }
         .map_err(|_| Fault::new("preview_unavailable"))?;
         Ok(
             json!({"asset": args.asset, "mime": "image/jpeg", "width": frame.width,
@@ -1178,7 +1192,7 @@ pub(crate) fn selection_item(row: SelectionRow) -> CatalogItem {
     }
 }
 
-fn png_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
+pub(crate) fn png_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
     let unavailable = || Fault::new("thumbnail_unavailable");
     if bytes.len() < 33
         || bytes.len() > 512 * 1024

@@ -6,10 +6,11 @@ use windows_sys::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUn
 use crate::Skip;
 
 /// Holds one COM initialization on its calling thread.
-pub(crate) struct Apartment(PhantomData<*mut ()>);
+pub struct Apartment(PhantomData<*mut ()>);
 
 impl Apartment {
-    pub(crate) fn enter() -> Result<Option<Self>, Skip> {
+    /// Keep the Windows codecs initialized across decodes on this thread.
+    pub fn enter() -> Result<Option<Self>, Skip> {
         match unsafe { CoInitializeEx(null(), COINIT_MULTITHREADED as u32) } {
             result if result >= 0 => Ok(Some(Self(PhantomData))),
             // The caller has already initialized a different apartment.

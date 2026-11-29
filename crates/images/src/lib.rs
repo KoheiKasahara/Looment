@@ -2,6 +2,10 @@
 
 #[cfg(windows)]
 mod com;
+#[cfg(windows)]
+pub use com::Apartment as DecoderApartment;
+#[cfg(windows)]
+mod early_preview;
 mod header;
 mod heif;
 mod inventory;
@@ -15,7 +19,8 @@ mod video;
 mod wic;
 
 use std::fmt;
-use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Cursor, Read, Seek};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,6 +30,10 @@ use image::codecs::{jpeg::JpegDecoder, png::PngDecoder};
 use image::{DynamicImage, ImageDecoder, Limits};
 use sha2::{Digest, Sha256};
 
+#[cfg(windows)]
+pub use early_preview::{
+    MAX_EARLY_FILE_BYTES, MAX_EARLY_PNG_BYTES, catalog_list_preview, embedded_heic_preview,
+};
 pub use inventory::{ExtensionCounts, count_extensions};
 pub use metadata::{CaptureTime, ExifSource, ExifStatus, OffsetStatus};
 pub use normalize::{
@@ -129,21 +138,12 @@ pub struct WorkerBudget {
 
 impl WorkerBudget {
     fn reserve(&self, bytes: u64) -> Result<Reservation<'_>, Skip> {
-        if bytes > WORKER_BUDGET_BYTES {
-            return Err(Skip::WorkerBudget);
-        }
-        let previous = self
-            .used
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                (used + bytes <= WORKER_BUDGET_BYTES).then_some(used + bytes)
-            })
-            .map_err(|_| Skip::WorkerBusy)?;
-        self.high_water
-            .fetch_max(previous + bytes, Ordering::Relaxed);
-        Ok(Reservation {
+        let mut reservation = Reservation {
             budget: self,
-            bytes,
-        })
+            bytes: 0,
+        };
+        reservation.grow_to(bytes)?;
+        Ok(reservation)
     }
 
     pub fn reserved_bytes(&self) -> u64 {
@@ -158,6 +158,27 @@ impl WorkerBudget {
 struct Reservation<'a> {
     budget: &'a WorkerBudget,
     bytes: u64,
+}
+
+impl Reservation<'_> {
+    fn grow_to(&mut self, total: u64) -> Result<(), Skip> {
+        if total > WORKER_BUDGET_BYTES {
+            return Err(Skip::WorkerBudget);
+        }
+        let extra = total - self.bytes;
+        let previous = self
+            .budget
+            .used
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                (used + extra <= WORKER_BUDGET_BYTES).then_some(used + extra)
+            })
+            .map_err(|_| Skip::WorkerBusy)?;
+        self.bytes = total;
+        self.budget
+            .high_water
+            .fetch_max(previous + extra, Ordering::Relaxed);
+        Ok(())
+    }
 }
 
 impl Drop for Reservation<'_> {
@@ -179,12 +200,18 @@ pub struct Analysis<'a> {
     pub dhash: [u8; 8],
     pub phash: [u8; 8],
     thumbnail: Vec<u8>,
+    thumbnail_luma: image::GrayImage,
     reservation: Reservation<'a>,
 }
 
 impl Analysis<'_> {
     pub fn thumbnail_png(&self) -> &[u8] {
         &self.thumbnail
+    }
+
+    /// The same luma samples used for the perceptual hashes and selection metrics.
+    pub fn thumbnail_luma(&self) -> &image::GrayImage {
+        &self.thumbnail_luma
     }
 
     pub fn reserved_bytes(&self) -> u64 {
@@ -216,14 +243,15 @@ pub fn analyze<'a>(path: &Path, budget: &'a WorkerBudget) -> Result<Analysis<'a>
         metadata,
         sha256,
         reservation,
-    } = decode_file(path, budget, None)?;
+    } = decode_open_file(source::open_source(path)?, budget, None)?;
     let encoded_dimensions = (pixels.width(), pixels.height());
     let oriented_dimensions =
         normalize::oriented_dimensions(encoded_dimensions, metadata.orientation);
     let thumbnail = normalize::thumbnail(&pixels, metadata.orientation, oriented_dimensions);
     drop(pixels);
     let thumbnail_dimensions = thumbnail.dimensions();
-    let (dhash, phash) = normalize::hashes(&thumbnail);
+    let thumbnail_luma = normalize::luma(&thumbnail);
+    let (dhash, phash) = normalize::hashes(&thumbnail_luma);
     Ok(Analysis {
         format: header.format,
         encoded_dimensions,
@@ -237,6 +265,7 @@ pub fn analyze<'a>(path: &Path, budget: &'a WorkerBudget) -> Result<Analysis<'a>
         dhash,
         phash,
         thumbnail: normalize::encode(thumbnail)?,
+        thumbnail_luma,
         reservation,
     })
 }
@@ -279,7 +308,8 @@ pub fn analyze_video<'a>(
     let thumbnail = normalize::thumbnail(&frame, orientation, oriented_dimensions);
     drop(frame);
     let thumbnail_dimensions = thumbnail.dimensions();
-    let (dhash, phash) = normalize::hashes(&thumbnail);
+    let thumbnail_luma = normalize::luma(&thumbnail);
+    let (dhash, phash) = normalize::hashes(&thumbnail_luma);
     Ok(Analysis {
         format: Format::Video,
         encoded_dimensions,
@@ -293,6 +323,7 @@ pub fn analyze_video<'a>(
         dhash,
         phash,
         thumbnail: normalize::encode(thumbnail)?,
+        thumbnail_luma,
         reservation,
     })
 }
@@ -379,6 +410,40 @@ impl<'a> VerifiedImage<'a> {
         if !RENDER_DIMENSIONS.contains(&dimensions) {
             return Err(Skip::PixelLimit);
         }
+        Ok(self.fit(dimensions, fit))
+    }
+
+    /// Sample directly at display resolution. A photo viewed on its own
+    /// keeps its oriented aspect ratio without padding or upscaling.
+    pub fn into_preview(
+        self,
+        movie: Option<((u32, u32), Fit)>,
+        long_side: u32,
+    ) -> Result<RenderPixels<'a>, Skip> {
+        if !(1..=1600).contains(&long_side) {
+            return Err(Skip::PixelLimit);
+        }
+        let (dimensions, fit) = match movie {
+            Some((size, fit)) if RENDER_DIMENSIONS.contains(&size) => (size, fit),
+            Some(_) => return Err(Skip::PixelLimit),
+            None => (
+                normalize::oriented_dimensions(
+                    (self.decoded.pixels.width(), self.decoded.pixels.height()),
+                    self.decoded.metadata.orientation,
+                ),
+                Fit::Letterbox,
+            ),
+        };
+        let dominant = dimensions.0.max(dimensions.1);
+        let target = long_side.min(dominant);
+        let scale = |side| {
+            ((u64::from(side) * u64::from(target) + u64::from(dominant / 2)) / u64::from(dominant))
+                .max(1) as u32
+        };
+        Ok(self.fit((scale(dimensions.0), scale(dimensions.1)), fit))
+    }
+
+    fn fit(self, dimensions: (u32, u32), fit: Fit) -> RenderPixels<'a> {
         let decoded = self.decoded;
         let image = normalize::fit_frame(
             &decoded.pixels,
@@ -386,10 +451,10 @@ impl<'a> VerifiedImage<'a> {
             dimensions,
             fit,
         );
-        Ok(RenderPixels {
+        RenderPixels {
             image,
             _reservation: decoded.reservation,
-        })
+        }
     }
 }
 
@@ -403,8 +468,19 @@ pub fn decode_verified<'a>(
     sha256: [u8; 32],
     budget: &'a WorkerBudget,
 ) -> Result<VerifiedImage<'a>, Skip> {
+    decode_verified_file(source::open_source(path)?, sha256, budget)
+}
+
+/// Decode the approved bytes from a handle already checked by the caller.
+/// The bounded in-memory snapshot is hashed before any pixel decoder runs.
+pub fn decode_verified_file<'a>(
+    mut file: File,
+    sha256: [u8; 32],
+    budget: &'a WorkerBudget,
+) -> Result<VerifiedImage<'a>, Skip> {
+    file.rewind().map_err(|_| Skip::ReadFailed)?;
     Ok(VerifiedImage {
-        decoded: decode_file(path, budget, Some(sha256))?,
+        decoded: decode_open_file(file, budget, Some(sha256))?,
     })
 }
 
@@ -419,12 +495,11 @@ struct DecodedFile<'a> {
 // Covers the fitted RGB frame and downstream PNG encoding scratch once per worker.
 const RENDER_SCRATCH: u64 = 32 * MIB;
 
-fn decode_file<'a>(
-    path: &Path,
+fn decode_open_file<'a>(
+    file: File,
     budget: &'a WorkerBudget,
     expected: Option<[u8; 32]>,
 ) -> Result<DecodedFile<'a>, Skip> {
-    let file = source::open_source(path)?;
     let before = file.metadata().map_err(|_| Skip::ReadFailed)?;
     if !before.is_file() || source::redirected(&before) {
         return Err(Skip::UnsafeSource);
@@ -435,12 +510,21 @@ fn decode_file<'a>(
     }
     let modified = before.modified().ok();
     let mut input = BufReader::new(file);
-    let initial_header = header::probe(&mut input, size)?;
-    let estimated = estimate_bytes(size, &initial_header) + expected.map_or(0, |_| RENDER_SCRATCH);
-    let reservation = budget.reserve(estimated)?;
-    input
-        .seek(SeekFrom::Start(0))
-        .map_err(|_| Skip::ReadFailed)?;
+    let estimate =
+        |header: &Header| estimate_bytes(size, header) + expected.map_or(0, |_| RENDER_SCRATCH);
+    // JPEG and PNG dimensions can be checked before allocating their snapshot.
+    // HEIF needs the whole container; read it once and admit pixel buffers once
+    // its dimensions are known. Keep the encoded bytes charged throughout.
+    let prefix = input.fill_buf().map_err(|_| Skip::ReadFailed)?;
+    let is_heif = !prefix.starts_with(b"\xff\xd8") && prefix.get(4..8) == Some(b"ftyp");
+    let initial_header = if is_heif {
+        None
+    } else {
+        let header = header::probe_jpeg_png(&mut input, size)?;
+        input.rewind().map_err(|_| Skip::ReadFailed)?;
+        Some(header)
+    };
+    let mut reservation = budget.reserve(initial_header.as_ref().map_or(size, estimate))?;
     let mut snapshot = Vec::new();
     snapshot
         .try_reserve_exact(size as usize)
@@ -459,10 +543,17 @@ fn decode_file<'a>(
     }
     drop(input);
 
-    let owned_header = header::probe(&mut Cursor::new(&snapshot), size)?;
-    if owned_header != initial_header {
-        return Err(Skip::SourceChanged);
-    }
+    let owned_header = if let Some(initial) = initial_header {
+        let header = header::probe_jpeg_png(&mut Cursor::new(&snapshot), size)?;
+        if header != initial {
+            return Err(Skip::SourceChanged);
+        }
+        header
+    } else {
+        let header = header::heif(&snapshot)?;
+        reservation.grow_to(estimate(&header))?;
+        header
+    };
     let primary_end = validate_container(&snapshot, &owned_header)?;
     let sha256 = Sha256::digest(&snapshot).into();
     if expected.is_some_and(|hash| hash != sha256) {
@@ -556,7 +647,14 @@ fn decode(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Skip> {
 /// rotated, the swapped size shows that and the rotation is not applied twice.
 fn decode_heif(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Skip> {
     let info = header.heif.as_ref().ok_or(Skip::Malformed)?;
-    let (width, height, rgb) = os_decode_heif(snapshot)?;
+    heif_pixels(snapshot, info, os_decode_heif(snapshot)?)
+}
+
+fn heif_pixels(
+    snapshot: &[u8],
+    info: &heif::HeifInfo,
+    (width, height, rgb): (u32, u32, Vec<u8>),
+) -> Result<DynamicImage, Skip> {
     if (width, height) != (info.width, info.height) && (height, width) != (info.width, info.height)
     {
         return Err(Skip::Malformed);
@@ -626,14 +724,37 @@ fn normalize_profile(
             TransformOptions::default(),
         )
         .map_err(|_| Skip::UnsupportedColor)?;
-    let mut buffer = vec![0; rgb.width() as usize * 3];
-    for row in rgb.as_mut().chunks_exact_mut(buffer.len()) {
-        transform
-            .transform(row, &mut buffer)
-            .map_err(|_| Skip::UnsupportedColor)?;
-        row.copy_from_slice(&buffer);
+    let (width, height) = rgb.dimensions();
+    let row_bytes = width as usize * 3;
+    let convert_rows = |rows: &mut [u8]| -> Result<(), Skip> {
+        let mut buffer = vec![0; row_bytes];
+        for row in rows.chunks_exact_mut(row_bytes) {
+            transform
+                .transform(row, &mut buffer)
+                .map_err(|_| Skip::UnsupportedColor)?;
+            row.copy_from_slice(&buffer);
+        }
+        Ok(())
+    };
+    // Each thread applies the same transform to whole rows in the existing
+    // decoded buffer. A second decoder or full-size RGB copy is unnecessary.
+    if u64::from(width) * u64::from(height) >= 4_000_000
+        && row_bytes <= 64 * 1024
+        && std::thread::available_parallelism().is_ok_and(|count| count.get() >= 4)
+    {
+        let (top, bottom) = rgb.as_mut().split_at_mut(height as usize / 2 * row_bytes);
+        let result = std::thread::scope(|scope| {
+            let other = std::thread::Builder::new()
+                .spawn_scoped(scope, || convert_rows(bottom))
+                .ok()?;
+            let first = convert_rows(top);
+            Some(first.and(other.join().unwrap_or(Err(Skip::DecoderPanic))))
+        });
+        if let Some(result) = result {
+            return result;
+        }
     }
-    Ok(())
+    convert_rows(rgb.as_mut())
 }
 
 fn decode_checked(decoder: impl ImageDecoder, header: &Header) -> Result<DynamicImage, Skip> {
@@ -651,12 +772,36 @@ mod tests {
     use std::sync::Barrier;
 
     #[test]
+    fn large_profile_conversion_matches_individual_rows() {
+        let width = 2003;
+        let height = 2001;
+        let samples = image::RgbImage::from_fn(width, 3, |x, y| {
+            image::Rgb([
+                (x * 31 + y) as u8,
+                (x + y * 61) as u8,
+                (x * 17 + y * 89) as u8,
+            ])
+        });
+        let large = image::RgbImage::from_fn(width, height, |x, y| *samples.get_pixel(x, y % 3));
+        let mut reference = DynamicImage::ImageRgb8(samples);
+        let mut photo = DynamicImage::ImageRgb8(large);
+        let profile = moxcms::ColorProfile::new_display_p3();
+        normalize_profile(&mut reference, &profile).unwrap();
+        normalize_profile(&mut photo, &profile).unwrap();
+        let stride = width as usize * 3;
+        let expected: Vec<_> = reference.as_bytes().chunks_exact(stride).collect();
+        for (index, row) in photo.as_bytes().chunks_exact(stride).enumerate() {
+            assert_eq!(row, expected[index % 3]);
+        }
+    }
+
+    #[test]
     fn heic_header_and_exif_are_read_before_any_decode() {
         // A big-endian TIFF with one IFD entry: DateTimeOriginal is not
         // needed here; an empty IFD is a valid Exif block.
         let tiff = b"MM\0*\0\0\0\x08\0\0\0\0\0\0";
         let file = heif::tests::synthetic(tiff, 3);
-        let header = header::probe(&mut Cursor::new(&file), file.len() as u64).unwrap();
+        let header = header::heif(&file).unwrap();
         assert_eq!(header.format, Format::Heic);
         assert_eq!((header.width, header.height), (4032, 3024));
         assert_eq!(header.color, Color::TaggedSrgb);
@@ -698,5 +843,23 @@ mod tests {
             budget.reserve(WORKER_BUDGET_BYTES + 1).err(),
             Some(Skip::WorkerBudget)
         );
+    }
+
+    #[test]
+    fn heif_snapshot_stays_charged_while_admitting_its_decode() {
+        let budget = WorkerBudget::default();
+        let mut snapshot = budget.reserve(20 * MIB).unwrap();
+        let other = budget.reserve(300 * MIB).unwrap();
+        assert_eq!(snapshot.grow_to(300 * MIB), Err(Skip::WorkerBusy));
+        assert_eq!(budget.reserved_bytes(), 320 * MIB);
+        drop(other);
+        assert_eq!(
+            snapshot.grow_to(WORKER_BUDGET_BYTES + 1),
+            Err(Skip::WorkerBudget)
+        );
+        snapshot.grow_to(300 * MIB).unwrap();
+        assert_eq!(budget.reserved_bytes(), 300 * MIB);
+        drop(snapshot);
+        assert_eq!(budget.reserved_bytes(), 0);
     }
 }

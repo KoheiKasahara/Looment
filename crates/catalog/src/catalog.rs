@@ -20,6 +20,7 @@ const ANALYZED_FORMATS: &str = "'jpeg','png','heic','video'";
 pub const MAX_PERSONAL_SOURCES: usize = 8;
 /// Photos and videos one personal folder may contribute to analysis.
 pub const MAX_PERSONAL_ITEMS: u32 = 10_000;
+pub const ANALYSIS_PREVIEW_PAGE: usize = 8;
 const PAGE: u32 = 500;
 const BATCH: usize = 256;
 const MAX_QUEUED: i64 = 32;
@@ -771,6 +772,141 @@ impl Catalog {
         ).optional()?.ok_or(CatalogError::Unavailable)
     }
 
+    fn preview_source(&self, approval: &LocalAnalysisApproval) -> Result<SourceRef> {
+        if self.external_scan_generation(&approval.source)? != approval.generation {
+            return Err(CatalogError::InvalidConfirmation);
+        }
+        self.source_ref(&approval.source)?
+            .filter(|source| source.metadata.is_some())
+            .ok_or(CatalogError::IneligibleSource)
+    }
+
+    /// Freeze the membership/order before the first approved analysis batch
+    /// starts removing pending rows. No image data or paths leave the catalog.
+    pub fn analysis_preview_locations(
+        &self,
+        approval: &LocalAnalysisApproval,
+    ) -> Result<Vec<LocationId>> {
+        self.preview_source(approval)?;
+        let mut query = self.db.prepare_cached(
+            "SELECT id FROM locations WHERE source_id=?1 AND missing=0 AND pending=1 ORDER BY id LIMIT ?2"
+        )?;
+        let ids = query
+            .query_map(params![approval.source.0, approval.count + 1], |row| {
+                Ok(LocationId(row.get(0)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if ids.len() != approval.count as usize {
+            return Err(CatalogError::InvalidConfirmation);
+        }
+        Ok(ids)
+    }
+
+    /// Send only the requested visible tiles. Finished entries use their
+    /// catalog image. One short-lived worker handles the pending HEIC entries
+    /// of this page without retaining decoded images or writing a new cache.
+    pub fn analysis_preview_page(
+        &mut self,
+        worker: &MediaWorker,
+        approval: &LocalAnalysisApproval,
+        locations: &[LocationId],
+        cancelled: impl Fn() -> bool,
+        mut receive: impl FnMut(LocationId, Vec<u8>),
+    ) -> Result<()> {
+        if locations.len() > ANALYSIS_PREVIEW_PAGE {
+            return Err(CatalogError::InvalidRequest);
+        }
+        let source = self.preview_source(approval)?;
+        let scope = source
+            .metadata
+            .as_ref()
+            .ok_or(CatalogError::IneligibleSource)?;
+        let mut observations = Vec::new();
+        let mut pending_ids = Vec::new();
+        for &id in locations {
+            if cancelled() {
+                return Err(CatalogError::Cancelled);
+            }
+            let row = self.db.query_row(
+                "SELECT l.relative,l.identity,l.byte_size,l.mtime,l.format,l.pending,r.id,g.sha256
+                 FROM locations l
+                 LEFT JOIN media m ON m.id=l.media_id AND l.verified=1 AND l.pending=0 AND l.issue IS NULL
+                 LEFT JOIN revisions r ON r.id=m.current_revision
+                 LEFT JOIN content_groups g ON g.id=r.group_id
+                 WHERE l.id=?1 AND l.source_id=?2 AND l.missing=0",
+                params![id.0, approval.source.0],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get::<_, Vec<u8>>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, bool>(5)?,
+                        r.get::<_, Option<i64>>(6)?,
+                        r.get::<_, Option<Vec<u8>>>(7)?,
+                    ))
+                },
+            ).optional()?;
+            let Some((relative, identity, bytes, mtime, format, pending, revision, digest)) = row
+            else {
+                continue;
+            };
+            if let (Some(revision), Some(digest)) = (revision, digest) {
+                let allowed = scope.is_personal()
+                    || scope
+                        .file(&identity, bytes as u64)
+                        .and_then(|file| file.sha256)
+                        .is_some_and(|hash| hash.as_slice() == digest);
+                if allowed
+                    && let Some(png) = self.thumbnail(RevisionId(revision))?
+                    && let Ok(tile) = looment_images::catalog_list_preview(&png)
+                {
+                    receive(id, tile);
+                }
+            } else if pending
+                && format == MediaFormat::Heic.code()
+                && bytes >= 0
+                && bytes as u64 <= looment_images::MAX_EARLY_FILE_BYTES
+            {
+                pending_ids.push(id);
+                observations.push(Observation {
+                    relative,
+                    identity: identity.try_into().map_err(|_| CatalogError::Corrupt)?,
+                    bytes,
+                    mtime,
+                    format: MediaFormat::Heic,
+                });
+            }
+        }
+        if observations.is_empty() {
+            return Ok(());
+        }
+        let work = Work::create(&self.work)?;
+        let mut last = None;
+        worker.run(
+            work.path(),
+            &Request::EmbeddedPreviews(source, observations),
+            Duration::from_secs(10),
+            &cancelled,
+            |response| {
+                let Response::EmbeddedPreview { index, png } = response else {
+                    return Err(CatalogError::WorkerFailed);
+                };
+                if index >= pending_ids.len()
+                    || last.is_some_and(|previous| previous >= index)
+                    || !png.starts_with(b"\x89PNG\r\n\x1a\n")
+                    || png.len() > looment_images::MAX_EARLY_PNG_BYTES
+                {
+                    return Err(CatalogError::WorkerFailed);
+                }
+                last = Some(index);
+                receive(pending_ids[index], png);
+                Ok(())
+            },
+        )
+    }
+
     pub(crate) fn prepare_external_analysis(
         &self,
         source: &SourceId,
@@ -1096,120 +1232,164 @@ impl Catalog {
         if !available {
             return Err(CatalogError::Unavailable);
         }
-        for done in 0..u64::from(limit) {
-            if done != 0 {
-                processed(done);
-            }
+        let pending = self.pending_batch(id, limit)?;
+        let mut done = 0;
+        let mut single_until = 0;
+        while done < pending.len() {
             if cancelled() {
                 return Err(CatalogError::Cancelled);
             }
-            let Some(item) = self.next_pending(id)? else {
-                break;
-            };
-            if item.observation.bytes as u64 > item.observation.format.byte_limit() {
-                let transaction = self.db.transaction()?;
-                transaction.execute(
-                    "UPDATE locations SET pending=0,verified=0,issue=?2 WHERE id=?1",
-                    params![item.id, MediaIssue::EncodedLimit.code()],
-                )?;
-                transaction
-                    .execute("UPDATE jobs SET processed=processed+1 WHERE id=?1", [job.0])?;
-                transaction.commit()?;
+            let remaining = &pending[done..];
+            if remaining[0].over_limit() {
+                self.skip_pending(job, &remaining[0], MediaIssue::EncodedLimit)?;
+                done += 1;
+                processed(done as u64);
                 continue;
             }
-            let work = Work::create(&self.work)?;
-            let mut analysis = None;
-            let outcome = worker.run(
-                work.path(),
-                &Request::Analyze(root.clone(), item.observation.clone()),
+            let parallel = done >= single_until
+                && remaining.len() >= 2
+                && remaining[..2].iter().all(|item| {
+                    item.observation.format != MediaFormat::Video && !item.over_limit()
+                })
+                && worker::can_pair_photos();
+            let width = if done < single_until {
+                1
+            } else if parallel {
+                2
+            } else {
+                remaining
+                    .iter()
+                    .take(worker::HEIC_BATCH_LIMIT)
+                    .take_while(|item| item.observation.can_batch_heic())
+                    .count()
+                    .max(1)
+            };
+            let tasks = remaining[..width]
+                .iter()
+                .map(|item| Ok((&item.observation, Work::create(&self.work)?)))
+                .collect::<Result<Vec<_>>>()?;
+            let start = done;
+            let outcome = worker.analyze_items(
+                root,
+                &tasks,
+                parallel,
                 timeout,
                 cancelled,
-                |reply| {
-                    let Response::Analyzed(value) = reply else {
-                        return Err(CatalogError::WorkerFailed);
-                    };
-                    if analysis.replace(value).is_some() {
-                        return Err(CatalogError::WorkerFailed);
+                |index, outcome| {
+                    let item = &remaining[index];
+                    if cancelled() {
+                        return Err(CatalogError::Cancelled);
                     }
+                    match outcome {
+                        Err(CatalogError::ContentChanged) if root.metadata.is_some() => {
+                            self.skip_pending(job, item, MediaIssue::SourceChanged)?;
+                        }
+                        result => self.finish_pending(
+                            worker,
+                            id,
+                            job,
+                            item,
+                            &tasks[index].1,
+                            &result?,
+                            timeout,
+                            cancelled,
+                        )?,
+                    }
+                    done += 1;
+                    processed(done as u64);
                     Ok(())
                 },
             );
-            if matches!(outcome, Err(CatalogError::ContentChanged)) && root.metadata.is_some() {
-                let transaction = self.db.transaction()?;
-                transaction.execute(
-                    "UPDATE locations SET pending=0,verified=0,issue=?2 WHERE id=?1",
-                    params![item.id, MediaIssue::SourceChanged.code()],
-                )?;
-                transaction
-                    .execute("UPDATE jobs SET processed=processed+1 WHERE id=?1", [job.0])?;
-                transaction.commit()?;
+            if !parallel
+                && width > 1
+                && done == start
+                && matches!(
+                    outcome,
+                    Err(CatalogError::WorkerFailed | CatalogError::InvalidRequest)
+                )
+            {
+                // A combined request can exceed the IPC frame limit, or a codec
+                // can terminate its job. Retry the group once with a fresh job
+                // and fresh private scratch directory for each observation.
+                single_until = start + width;
                 continue;
             }
             outcome?;
-            let analysis = analysis.ok_or(CatalogError::WorkerFailed)?;
-            let existing_media =
-                item.media
-                    .or(self.rename_candidate(id, &item, &analysis.digest)?);
-            let prior = existing_media
-                .map(|media| self.current_content(media))
-                .transpose()?
-                .flatten();
-            let identical = prior.as_ref().is_some_and(|(digest, bytes, _, _)| {
-                *digest == analysis.digest && *bytes == item.observation.bytes
-            });
-            let group = if identical {
-                prior.as_ref().map(|(_, _, group, _)| *group)
-            } else {
-                self.match_content(
-                    worker,
-                    work.path(),
-                    id,
-                    &item,
-                    &analysis.digest,
-                    timeout,
-                    cancelled,
-                )?
-            };
-            if cancelled() {
-                return Err(CatalogError::Cancelled);
-            }
-            let revision =
-                self.publish_analysis(id, job, &item, existing_media, prior, group, &analysis)?;
-            // The DB records valid feature data independently of a disposable thumbnail.
-            if analysis.thumbnail_bytes != 0 {
-                self.cache.publish(
-                    &self.db,
-                    revision,
-                    &version_key(),
-                    &work,
-                    analysis.thumbnail_bytes,
-                )?;
-            }
         }
         Ok(())
     }
 
-    fn next_pending(&self, id: &SourceId) -> Result<Option<Pending>> {
-        let row = self
-            .db
-            .query_row(
-                "SELECT id,media_id,relative,identity,byte_size,mtime,format FROM locations
-            WHERE source_id=?1 AND missing=0 AND pending=1 ORDER BY id LIMIT 1",
-                [&id.0],
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get::<_, Option<i64>>(1)?,
-                        r.get(2)?,
-                        r.get::<_, Vec<u8>>(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get::<_, String>(6)?,
-                    ))
-                },
-            )
-            .optional()?;
-        row.map(|(id, media, relative, identity, bytes, mtime, format)| {
+    fn skip_pending(&mut self, job: JobId, item: &Pending, issue: MediaIssue) -> Result<()> {
+        let transaction = self.db.transaction()?;
+        transaction.execute(
+            "UPDATE locations SET pending=0,verified=0,issue=?2 WHERE id=?1",
+            params![item.id, issue.code()],
+        )?;
+        transaction.execute("UPDATE jobs SET processed=processed+1 WHERE id=?1", [job.0])?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_pending(
+        &mut self,
+        worker: &MediaWorker,
+        id: &SourceId,
+        job: JobId,
+        item: &Pending,
+        work: &Work,
+        analysis: &Analysis,
+        timeout: Duration,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let existing_media = match item.media {
+            Some(media) => Some(media),
+            None => self.rename_candidate(id, item, &analysis.digest)?,
+        };
+        let prior = existing_media
+            .map(|media| self.current_content(media))
+            .transpose()?
+            .flatten();
+        let identical = prior.as_ref().is_some_and(|(digest, bytes, _, _)| {
+            *digest == analysis.digest && *bytes == item.observation.bytes
+        });
+        let group = if identical {
+            prior.as_ref().map(|(_, _, group, _)| *group)
+        } else {
+            self.match_content(
+                worker,
+                work.path(),
+                id,
+                item,
+                &analysis.digest,
+                timeout,
+                cancelled,
+            )?
+        };
+        if cancelled() {
+            return Err(CatalogError::Cancelled);
+        }
+        self.publish_analysis(id, job, item, existing_media, prior, group, analysis, work)
+    }
+
+    fn pending_batch(&self, id: &SourceId, limit: u32) -> Result<Vec<Pending>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT id,media_id,relative,identity,byte_size,mtime,format FROM locations
+            WHERE source_id=?1 AND missing=0 AND pending=1 ORDER BY id LIMIT ?2",
+        )?;
+        let rows = query.query_map(params![id.0, limit], |r| {
+            Ok((
+                r.get(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get(2)?,
+                r.get::<_, Vec<u8>>(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get::<_, String>(6)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (id, media, relative, identity, bytes, mtime, format) = row?;
             Ok(Pending {
                 id,
                 media: media.map(MediaId),
@@ -1222,7 +1402,7 @@ impl Catalog {
                 },
             })
         })
-        .transpose()
+        .collect()
     }
 
     fn rename_candidate(
@@ -1339,7 +1519,8 @@ impl Catalog {
         prior: Option<PriorContent>,
         group: Option<i64>,
         result: &Analysis,
-    ) -> Result<RevisionId> {
+        work: &Work,
+    ) -> Result<()> {
         let transaction = self.db.transaction()?;
         let media = match media {
             Some(media) => media,
@@ -1393,9 +1574,20 @@ impl Catalog {
                 params![revision.0, version_key(), encoded],
             )?;
         }
+        // The cache entry (including its LRU tick), features and progress become
+        // visible together with a single durable SQLite commit per item.
+        if result.thumbnail_bytes != 0 {
+            self.cache.publish(
+                &transaction,
+                revision,
+                &version_key(),
+                work,
+                result.thumbnail_bytes,
+            )?;
+        }
         transaction.execute("UPDATE jobs SET processed=processed+1 WHERE id=?1", [job.0])?;
         transaction.commit()?;
-        Ok(revision)
+        Ok(())
     }
 
     pub fn media_page(&self, after: Option<MediaId>, limit: u32) -> Result<Vec<MediaRow>> {
@@ -1620,7 +1812,7 @@ impl Catalog {
     }
 
     pub fn thumbnail(&mut self, revision: RevisionId) -> Result<Option<Vec<u8>>> {
-        self.cache.read(&self.db, revision, &version_key())
+        self.cache.read(&mut self.db, revision, &version_key())
     }
 
     pub fn approve_render_source(
@@ -1800,6 +1992,12 @@ struct Pending {
     id: i64,
     media: Option<MediaId>,
     observation: Observation,
+}
+
+impl Pending {
+    fn over_limit(&self) -> bool {
+        self.observation.bytes as u64 > self.observation.format.byte_limit()
+    }
 }
 type PriorContent = ([u8; 32], i64, i64, RevisionId);
 

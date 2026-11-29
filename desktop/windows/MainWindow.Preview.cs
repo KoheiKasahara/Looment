@@ -29,9 +29,13 @@ public partial class MainWindow
             {
                 Page<SelectionSlot> page = await CallAsync<Page<SelectionSlot>>("plan_page", new
                 {
-                    project_id = plan.Project, selection_revision = plan.Revision, after, limit = PageSize
+                    project_id = plan.Project, selection_revision = plan.Revision, after, limit = Protocol.PageItems
                 });
-                slots.AddRange(Bounded(page, PageSize));
+                slots.AddRange(Bounded(page, Protocol.PageItems));
+                if (slots.Count > plan.SlotCount || page.NextAfter is long next && next <= (after ?? -1))
+                {
+                    throw new HostFault("protocol_error");
+                }
                 after = page.NextAfter;
             } while (after is not null);
         });
@@ -62,15 +66,19 @@ public partial class MainWindow
             tracks.AddRange(_extraMusic.Select(track => new PreviewTrack(track.Path, track.Info.DurationMs)));
         }
         MusicOptions? options = CurrentMusicOptions(out _);
-        var window = new PreviewWindow(this, settings, items, LoadPreviewFrameAsync, tracks, options);
+        var window = new PreviewWindow(this, settings, items,
+            (item, token) => LoadPreviewFrameAsync(item, settings, token), tracks, options,
+            item => item.Source is { } key ? _thumbnailCache.GetValueOrDefault(key) : null,
+            (item, token) => item.Source is { } key ? TryThumbnailAsync(key, token, foreground: true)
+                : Task.FromResult<BitmapSource?>(null));
         window.Show();
     }
 
     /// The photo fitted exactly as the export will fit it. Video clips and
     /// photos the host cannot read fall back to the catalog thumbnail.
-    private async Task<BitmapSource?> LoadPreviewFrameAsync(PreviewItem item, CancellationToken cancellation)
+    private async Task<BitmapSource?> LoadPreviewFrameAsync(PreviewItem item, ProjectSettings settings, CancellationToken cancellation)
     {
-        if (item.Source is not { } source || _view?.Project.Settings is not { } settings)
+        if (item.Source is not { } source)
         {
             return null;
         }
@@ -78,19 +86,7 @@ public partial class MainWindow
         {
             try
             {
-                await _thumbnailWork.WaitAsync(cancellation);
-                try
-                {
-                    PreviewFrameReply reply = await CallAsync<PreviewFrameReply>("preview_frame", new
-                    {
-                        asset = source, output = settings.Output, photo_fit = settings.PhotoFit
-                    }, cancellation);
-                    return await Task.Run(() => reply.Decode(source), cancellation);
-                }
-                finally
-                {
-                    _thumbnailWork.Release();
-                }
+                return await ReadPreviewFrameAsync(source, settings.Output, settings.PhotoFit, "movie", cancellation);
             }
             catch (HostFault)
             {
@@ -98,5 +94,14 @@ public partial class MainWindow
             }
         }
         return await TryThumbnailAsync(item.Selected ?? source, cancellation);
+    }
+
+    private async Task<BitmapSource> ReadPreviewFrameAsync(AssetKey key, string output, string fit, string view,
+        CancellationToken cancellation)
+    {
+        // Go straight to the single host command queue, ahead of queued grid thumbnails.
+        PreviewFrameReply reply = await CallAsync<PreviewFrameReply>("preview_frame",
+            new { asset = key, output, photo_fit = fit, view }, cancellation);
+        return await Task.Run(() => reply.Decode(key), cancellation);
     }
 }

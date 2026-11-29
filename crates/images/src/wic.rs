@@ -97,6 +97,15 @@ struct SourceVtbl {
     copy_pixels: unsafe extern "system" fn(Unknown, *const c_void, u32, u32, *mut u8) -> HRESULT,
 }
 
+/// IWICBitmapFrameDecode: IWICBitmapSource plus slots 8..=10.
+#[repr(C)]
+struct FrameVtbl {
+    source: SourceVtbl,
+    get_metadata_query_reader: usize,
+    get_color_contexts: usize,
+    get_thumbnail: unsafe extern "system" fn(Unknown, *mut Unknown) -> HRESULT,
+}
+
 /// IWICFormatConverter: IWICBitmapSource plus Initialize at slot 8.
 #[repr(C)]
 struct ConverterVtbl {
@@ -135,6 +144,22 @@ fn check(result: HRESULT) -> Result<(), Skip> {
 /// Decode the first frame of an in-memory HEIF file to packed RGB8, as
 /// stored (Windows does not apply the file's rotation).
 pub(crate) fn decode_rgb(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Skip> {
+    decode_source(bytes, None)
+}
+
+/// Ask for the small image belonging to this frame. A codec without this
+/// facility may decline; never substitute a decode of the main frame here.
+pub(crate) fn decode_thumbnail(
+    bytes: &[u8],
+    dimensions: (u32, u32),
+) -> Result<(u32, u32, Vec<u8>), Skip> {
+    decode_source(bytes, Some(dimensions))
+}
+
+fn decode_source(
+    bytes: &[u8],
+    thumbnail_dimensions: Option<(u32, u32)>,
+) -> Result<(u32, u32, Vec<u8>), Skip> {
     let length = u32::try_from(bytes.len()).map_err(|_| Skip::EncodedLimit)?;
     let _apartment = Apartment::enter()?;
     unsafe {
@@ -183,6 +208,27 @@ pub(crate) fn decode_rgb(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Skip> {
             decoder.0, 0, &mut raw,
         ))?;
         let frame = Com(raw);
+        let thumbnail;
+        let source = if let Some(expected) = thumbnail_dimensions {
+            let mut raw = null_mut();
+            check((frame.vtbl::<FrameVtbl>().get_thumbnail)(frame.0, &mut raw))?;
+            if raw.is_null() {
+                return Err(Skip::Malformed);
+            }
+            thumbnail = Com(raw);
+            let (mut width, mut height) = (0, 0);
+            check((thumbnail.vtbl::<SourceVtbl>().get_size)(
+                thumbnail.0,
+                &mut width,
+                &mut height,
+            ))?;
+            if (width, height) != expected && (height, width) != expected {
+                return Err(Skip::Malformed);
+            }
+            &thumbnail
+        } else {
+            &frame
+        };
         let mut raw = null_mut();
         check((factory.vtbl::<FactoryVtbl>().create_format_converter)(
             factory.0, &mut raw,
@@ -191,7 +237,7 @@ pub(crate) fn decode_rgb(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Skip> {
         // WICBitmapDitherTypeNone = 0, WICBitmapPaletteTypeCustom = 0.
         check((converter.vtbl::<ConverterVtbl>().initialize)(
             converter.0,
-            frame.0,
+            source.0,
             &GUID_WIC_PIXEL_FORMAT_24BPP_RGB,
             0,
             null_mut(),

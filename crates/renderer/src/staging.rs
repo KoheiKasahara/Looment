@@ -349,7 +349,7 @@ impl Stage<'_> {
 /// Copy the exact approved bytes of a source file into `into`. The source
 /// root may not contain any of `outputs` or overlap any of `private`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn snapshot_source(
+fn snapshot_source(
     location: &SourceLocation,
     position: u32,
     byte_length: u64,
@@ -359,6 +359,34 @@ pub(crate) fn snapshot_source(
     private: &[&Path],
     runner: &Runner<'_>,
 ) -> Result<tempfile::TempPath, Error> {
+    let (mut input, _parent) =
+        open_approved_source(location, position, byte_length, outputs, private)?;
+    let changed = || Error::SourceChanged { position };
+    let mut owned = tempfile::NamedTempFile::new_in(into.path())?;
+    let digest =
+        transfer(&mut input, &mut owned, byte_length, || runner.check()).map_err(|error| {
+            if error == Error::InvalidManifest {
+                changed()
+            } else {
+                error
+            }
+        })?;
+    if digest != sha256 {
+        return Err(changed());
+    }
+    owned.as_file().sync_all()?;
+    Ok(owned.into_temp_path())
+}
+
+/// Hold the checked file and its ancestors through the read. Both the
+/// in-memory preview and the export snapshot verify the bytes from this handle.
+pub(crate) fn open_approved_source(
+    location: &SourceLocation,
+    position: u32,
+    byte_length: u64,
+    outputs: &[&Path],
+    private: &[&Path],
+) -> Result<(File, Directory), Error> {
     let unavailable = || Error::SourceUnavailable { position };
     let changed = || Error::SourceChanged { position };
     if !location
@@ -387,7 +415,7 @@ pub(crate) fn snapshot_source(
     if !parent.path().starts_with(root.path()) {
         return Err(Error::UnsafePath);
     }
-    let mut input = parent
+    let input = parent
         .read(absolute.file_name().ok_or(Error::UnsafePath)?)
         .map_err(|error| match error {
             Error::Io(_) => unavailable(),
@@ -402,20 +430,7 @@ pub(crate) fn snapshot_source(
         return Err(changed());
     }
 
-    let mut owned = tempfile::NamedTempFile::new_in(into.path())?;
-    let digest =
-        transfer(&mut input, &mut owned, byte_length, || runner.check()).map_err(|error| {
-            if error == Error::InvalidManifest {
-                changed()
-            } else {
-                error
-            }
-        })?;
-    if digest != sha256 {
-        return Err(changed());
-    }
-    owned.as_file().sync_all()?;
-    Ok(owned.into_temp_path())
+    Ok((input, parent))
 }
 
 /// Attempt file name of the `index`th music track (the first keeps its
