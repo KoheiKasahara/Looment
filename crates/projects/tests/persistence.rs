@@ -126,6 +126,7 @@ fn item(media_id: i64, revision_id: i64, capture: Option<LocalCapture>) -> Catal
                 exposure: 700,
                 resolution: 1000,
                 high_frequency: 12,
+                motion: 40,
             },
             interdecile_range: 57,
             edge_permille: 150,

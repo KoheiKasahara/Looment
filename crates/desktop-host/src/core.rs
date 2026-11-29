@@ -1232,6 +1232,7 @@ pub(crate) fn selection_item(row: SelectionRow) -> CatalogItem {
             exposure: features.exposure,
             resolution: features.resolution,
             high_frequency: features.high_frequency,
+            motion: features.motion,
         },
         interdecile_range: features.interdecile_range,
         edge_permille: features.edge_permille,

@@ -17,7 +17,7 @@ const ROWS: i64 = 50_000;
 const PICKS: [i64; 3] = [4, 25_000, 49_999];
 const NORMALIZATION: &str = "looment-srgb8-fit256-v1";
 const HASH: &str = "looment-image-hash64-v1";
-const METRICS: &str = "looment-selection-metrics-v1-poc";
+const METRICS: &str = "looment-selection-metrics-v2";
 
 fn marker(number: i64) -> String {
     format!("Looment generated index fixture {number:05}\n")
@@ -146,7 +146,7 @@ fn seed_real_index() -> Result<(), Box<dyn std::error::Error>> {
                 let features = FeatureRow {
                     normalization_version: NORMALIZATION.into(), image_hash_version: HASH.into(), feature_version: METRICS.into(),
                     configuration_version: 1, width: 128, height: 96, dhash: id.to_le_bytes(), phash: id.to_be_bytes(),
-                    sharpness: 700, exposure: 770, resolution: 500, high_frequency: 300, interdecile_range: 123, edge_permille: 230,
+                    sharpness: 700, exposure: 770, resolution: 500, high_frequency: 300, motion: 80, interdecile_range: 123, edge_permille: 230,
                 };
                 group.execute(params![id, size, &digest[..]])?;
                 media.execute([id])?;

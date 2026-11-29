@@ -390,6 +390,8 @@ pub struct FeatureRow {
     pub exposure: u16,
     pub resolution: u16,
     pub high_frequency: u16,
+    #[cfg_attr(feature = "runtime", serde(default))]
+    pub motion: u16,
     pub interdecile_range: u8,
     pub edge_permille: u16,
 }

@@ -37,6 +37,7 @@ impl FeatureRecord {
                 self.quality.exposure,
                 self.quality.resolution,
                 self.quality.high_frequency,
+                self.quality.motion,
                 self.edge_permille,
             ]
             .into_iter()
@@ -52,6 +53,7 @@ impl FeatureRecord {
                 exposure: self.quality.exposure,
                 resolution: self.quality.resolution,
                 high_frequency: self.quality.high_frequency,
+                motion: self.quality.motion,
             },
             texture: engine::Texture {
                 interdecile_range: self.interdecile_range,
