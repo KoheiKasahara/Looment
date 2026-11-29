@@ -1,0 +1,60 @@
+name: Dependency audit
+
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  release-audit:
+    name: ${{ github.event_name == 'pull_request' && 'Dependency review' || 'Release dependency audit' }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
+        with:
+          python-version: '3.14.7'
+      - name: Select changed dependency inputs
+        id: scopes
+        run: python -B tools/release/ci_audit.py scopes
+      - name: Fetch pinned cargo-audit and current RustSec database
+        id: rustsec
+        if: steps.scopes.outputs.rust == 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $asset = 'cargo-audit-x86_64-pc-windows-msvc-v0.23.0'
+          Invoke-WebRequest "https://github.com/RustSec/rustsec/releases/download/cargo-audit/v0.23.0/$asset.zip" -OutFile cargo-audit.zip -MaximumRetryCount 2
+          if ((Get-FileHash cargo-audit.zip -Algorithm SHA256).Hash -ne 'aafeb61206730029601a72e669a12231f8674427e6248d02f6cb382cb36d56b4') { throw 'cargo-audit checksum mismatch' }
+          Expand-Archive cargo-audit.zip -DestinationPath .
+          git clone --quiet --depth 1 https://github.com/RustSec/advisory-db.git advisory-db
+      - name: Report RustSec setup failure
+        if: failure() && steps.rustsec.outcome == 'failure'
+        run: Add-Content $env:GITHUB_STEP_SUMMARY 'RustSec audit incomplete. Check the tool download, checksum and advisory database checkout.'
+      - name: Check shipping Rust lockfiles
+        if: "!cancelled() && steps.rustsec.outcome == 'success'"
+        run: |
+          python -B tools/release/ci_audit.py rust --cargo-audit "$env:RUNNER_TEMP/cargo-audit-x86_64-pc-windows-msvc-v0.23.0/cargo-audit.exe" --db "$env:RUNNER_TEMP/advisory-db"
+      - name: Check locked NuGet packages
+        if: "!cancelled() && steps.scopes.outputs.nuget == 'true'"
+        run: python -B tools/release/ci_audit.py nuget
+      - name: Review the minimum .NET Desktop Runtime patch
+        if: "!cancelled() && steps.scopes.outputs.runtime == 'true'"
+        run: python -B tools/release/ci_audit.py runtime
+      - name: Check bundled FFmpeg source commit
+        if: "!cancelled() && steps.scopes.outputs.ffmpeg == 'true'"
+        run: python -B tools/release/ci_audit.py ffmpeg

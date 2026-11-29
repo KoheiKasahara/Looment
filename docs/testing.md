@@ -2,6 +2,66 @@
 
 Looment のテストは、すべて生成した合成素材で行います。私的な写真をテストに使ったり、リポジトリ・Issue・CI に載せたりしないでください。テストは `%LOCALAPPDATA%` に GUID 付きの専用フォルダーを作り、通常版のデータ（[データの保存場所](architecture.md#データの保存場所)）には触れません。
 
+## GitHub Actions
+
+| 実行のきっかけ | 検査 |
+| --- | --- |
+| `main` 向け PR（文書だけの変更も対象） | PR の仮マージコミットで下記の Windows 3 ジョブを並列実行。別の `Dependency review` で配布依存の変更を確認。PR の更新時は古い実行をキャンセル |
+| `main` への push | 反映されたコミットで Windows 3 ジョブ、Rust・WPF 通信部分のカバレッジ、検証済み FFmpeg による MP4 書き出し |
+| 毎週月曜 12:17 JST（03:17 UTC） | 既定ブランチの配布依存を最新のアドバイザリと照合。依存の変更がなくても実行 |
+| Actions → Run workflow | **Looment CI** は選択した ref で main と同じテスト・計測・書き出しを実行。**Dependency audit** は全対象を監査 |
+
+PR の **Checks**、または **Actions → 対象の実行 → Summary** に、各段階の成否・テスト件数・時間を表示します。設定する必須チェック名は **`Windows CI`**（desktop・rust・host の全成功が必要）と **`Dependency review`** です。初回の PR で両方の結果を確認してから GitHub 側で指定してください。ワークフロー全体にパスフィルターはありません。fork を含む PR は `pull_request` で実行し、リポジトリの読み取り権限だけを使用します。[基本 CI](../.github/workflows/ci.yml)・[依存監査](../.github/workflows/audit.yml)
+
+- **Windows / desktop** は Python でリリースツールと全プロトコル例を検査し、空の NuGet ソースと両プロジェクトの lock を使って WPF とテストハーネスを Release ビルドします。`--protocol` は製品の C# のシリアライザ・応答の検証・改行フレームの読み取りをウィンドウを開かずに実行します。
+- **Windows / rust** は 8 クレートそれぞれで `cargo fmt --check`・`cargo test`・`cargo build` を実行します。ホストのテストは C# と同じ全例の要求を Rust 側で検証し、不正要求とサイズ超過の拒否も検査します。通常の Rust テスト結果には、実行条件のある `#[ignore]` の件数も表示します。
+- **Windows / host** は専用 GUID の合成試験用ホストとワーカーをビルドし、`windows_host.py` から標準入出力で通信します。NTFS と実 SQLite を使い、索引・選別・編集・再起動後の状態まで確認します。
+- **Verified FFmpeg / synthetic MP4** は固定した FFmpeg 9.1 と w64devkit から BGM 構成を再ビルドします。既存の配布監査で入力と出力 8 ファイルの SHA-256、x64 PE のインポート表、対応ソースの通知 3 件を確認します。続いてレンダラーで動画・ズーム・BGM の 3 件、通常版と同じ構成の隔離ホストで初回の BGM 付き書き出しを検査します。Windows Server の Media Foundation と H.264/AAC MFT が必要です。[ビルド入力と台帳](encoder.md)
+
+ランナーは GitHub-hosted の `windows-2025` x64 です。Rust 1.100.0 GNU、w64devkit 2.11.0、.NET SDK 10.0.404（Desktop Runtime 10.0.15）、Python 3.14.7 を指定しています。ランナーの作業ドライブの形式に依存しないよう、ネイティブ実行ファイルと一時素材は固定 NTFS 上に作ります。Cargo は manifest ごとの `fetch --locked` 後に `--locked --offline` を使います。キャッシュするのは取得したクレート、索引、ハッシュ照合する GNU ツールチェーンのアーカイブです。ジョブ間でビルド済みアプリやテスト用のカタログは共有しません。[ランナーの構成](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md)・[作業ドライブの変更](https://github.com/actions/runner-images/issues/15315)・[.NET の公式リリース記録](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)・[Cargo の依存取得](https://doc.rust-lang.org/cargo/commands/cargo-fetch.html)
+
+### カバレッジと監査結果
+
+main と手動実行の **Rust function coverage (Windows GNU)** は、配布と同じ GNU ターゲットのデバッグ用テストバイナリを通常実行と GDB で実行し、テストごとの結果が一致することを確認します。分母は選んだ製品コードのうち、そのバイナリのデバッグ情報から識別できる関数の入口です。Rust 1.100.0 の Windows GNU 配布には LLVM の profiler runtime がないため、固定した w64devkit 同梱の GNU nm・addr2line・GDB を使います。[Rust の計測条件](https://doc.rust-lang.org/rustc/instrument-coverage.html)・[cargo-llvm-cov の Windows 対応範囲](https://github.com/taiki-e/cargo-llvm-cov#windows)・[GDB のブレークポイント](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Breakpoints.html)
+
+対象ごとの到達数・分母・割合は実行の Summary で確認できます。関数別の内訳が必要なときだけ、**Looment CI → Run workflow** で `save_coverage` をオンにします。**Artifacts → windows-gnu-coverage** に保存するのは 1 MiB 以下の詳細 JSON 1 件で、保持期間は 1 日です。MP4、FFmpeg、実行ファイル、生の計測ログはランナーの終了とともに破棄します。
+
+| Rust の初回ローカル基準値（2026-11-29） | テスト成功数 | 到達した関数の入口 |
+| --- | ---: | ---: |
+| `frames/src`（フレーム構成） | 16 | 32/41（78.0%） |
+| `selection/src`（合成素材の選別） | 10 | 143/180（79.4%） |
+| `desktop-host/src/protocol.rs`（通信契約） | 2 | 33/47（70.2%） |
+
+**Windows / desktop** では Microsoft の dotnet-coverage 18.12.0 を使い、同じ `--protocol` 実行で WPF 製品 DLL の `Protocol.cs` に到達した行を集計します。初回のローカル値は **81/86 行（94.19%）** でした。生の Cobertura XML は一時フォルダーだけに置きます。[dotnet-coverage の Windows x64 対応](https://learn.microsoft.com/en-us/dotnet/core/additional-tools/dotnet-coverage)・[採用したツール版](https://www.nuget.org/packages/dotnet-coverage/18.12.0)
+
+どちらも基準値を継続して記録し、合格率の下限は設定しません。範囲外には、未リンクの Rust 関数・インライン展開のみの関数、別プロセスのワーカー、SQLite や OS・コーデック内部、FFmpeg、WPF の画面操作があります。これらを通る結合テストの合否は、カバレッジと別に Summary で確認します。
+
+**Dependency review** と **Release dependency audit** の Summary には、検査対象、RustSec DB のリビジョン、指摘や確認が必要なランタイムの版を記録します。PR では変更のある対象で指摘・要確認があると失敗し、外部サービスのエラーや差分取得失敗は監査未完了として区別します。定期実行で指摘が出た場合は配布への影響を確認します。各サービスの対象外や、配布前に行う SBOM・ライセンス・バイナリ監査は[配布前監査](release-audit.md#github-actions-での継続監査)を参照してください。
+
+手動実行と定期実行はワークフローが既定ブランチに入ってから利用できます。公開リポジトリで 60 日間活動がない場合、GitHub は定期実行を無効にします。その場合は Actions で **Dependency audit** を再有効化し、手動実行で最新の結果を確認できます。[GitHub の実行条件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+
+### ローカルで同じ検査を実行する
+
+下記「準備」の GNU 環境変数を設定し、失敗したジョブと同じ入口を実行します。CI サマリーには失敗した段階と件数を残し、ローカル実行ではコンパイラーやテストの詳細も表示します。
+
+導入時の Windows x64 での実測は、WPF のビルドと契約検査が 1 分 23 秒、空の Cargo キャッシュからの Rust 全 8 クレートが 15 分 41 秒、実ホスト・ワーカーが 6 分 35 秒でした。FFmpeg の再ビルドと照合は 9 分 24 秒、検証済み一式を使った MP4 テストは 7 分 14 秒でした。ジョブは一部並列で測定しています。GitHub-hosted runner での所要時間は初回実行の Summary で確認してください。
+
+```powershell
+py -3.14 tools/release/check.py --ci-suite desktop
+py -3.14 tools/release/check.py --ci-suite rust --toolchain 1.100.0-x86_64-pc-windows-gnu --step-timeout 900
+py -3.14 tools/release/check.py --ci-suite host --toolchain 1.100.0-x86_64-pc-windows-gnu --step-timeout 900
+py -3.14 tools/release/check.py --ci-suite media --toolchain 1.100.0-x86_64-pc-windows-gnu --encoder-directory out/encoder --step-timeout 900
+```
+
+Rust の計測は w64devkit 2.11.0 の `bin` を PATH の先頭に置いて `py -3.14 -B tools/ci/coverage.py` で再現できます。WPF の計測も行う場合は、次のとおりテストツールを専用フォルダーに導入します。
+
+```powershell
+dotnet tool install dotnet-coverage --tool-path out/ci-tools --version 18.12.0 --allow-roll-forward
+py -3.14 tools/release/check.py --ci-suite desktop --dotnet-coverage out/ci-tools/dotnet-coverage.exe
+```
+
+Windows 11 の実ウィンドウ、キーボード入力、システムのファイルダイアログ、WPF MediaPlayer での再生、Store の HEIF/HEVC 拡張、配布 ZIP からの初回起動は、対応するコーデックを導入した操作可能な Windows 11 デスクトップで確認します。既存の `check.py` の既定動作と、下記「WPF の受入テスト」「MP4 の書き出し」、[配布 ZIP の受入手順](release.md#リリースごとの確認) を使用してください。
+
 ## 準備
 
 - Windows 11 x64 の、操作できるデスクトップセッション（WPF のテストは実際のウィンドウを開きます）

@@ -1,4 +1,4 @@
-"""Run bounded Windows PR checks with cached tools and generated test data."""
+"""Run local or hosted Windows checks using generated test data."""
 
 from __future__ import annotations
 
@@ -6,11 +6,14 @@ import argparse
 import ctypes
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import re
 import shutil
 import sys
 import tempfile
+import time
 import uuid
+import xml.etree.ElementTree as ET
 
 from collect import REPO, TARGETS, source_manifest
 from inventory import AuditError, run, sha256
@@ -26,32 +29,85 @@ MEDIA_TESTS = (
 )
 
 
+def test_counts(stdout, stderr):
+    # Publish only counts; the underlying tools can also print local paths and fixtures.
+    rust = re.findall(r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored;", stdout, re.M)
+    if rust:
+        passed, failed, ignored = (sum(map(int, column)) for column in zip(*rust))
+        return f"{passed} passed, {failed} failed, {ignored} ignored"
+    if match := re.search(r"^Ran (\d+) tests? in [\d.]+s$", stderr, re.M):
+        return f"{match[1]} tests"
+    if match := re.search(r"^(\d+) fixtures across (\d+) operations passed$", stdout, re.M):
+        return f"{match[1]} fixtures, {match[2]} operations"
+    if match := re.search(r"^protocol_fixtures=(\d+)$", stdout, re.M):
+        return f"{match[1]} fixtures"
+    return ""
+
+
 class Checks:
-    def __init__(self, timeout):
+    def __init__(self, timeout, hosted=False):
         self.timeout = timeout
         self.failures = []
+        self.hosted = hosted
+
+    def summary(self, line):
+        if self.hosted and (path := os.environ.get("GITHUB_STEP_SUMMARY")):
+            with Path(path).open("a", encoding="utf-8") as report:
+                report.write(line + "\n")
 
     def step(self, label, argv, cwd=REPO, environment=None, expected_lines=()):
         print(f"{label} ...", flush=True)
+        started = time.monotonic()
+        counts = ""
         try:
             result = run(argv, cwd, timeout=self.timeout,
                          environment={"PYTHONOPTIMIZE": None, **(environment or {})})
             missing = set(expected_lines).difference(result.stdout.splitlines())
-            if result.returncode == 0 and not missing:
-                print(f"{label}: ok", flush=True)
-                return True
+            counts = test_counts(result.stdout, result.stderr)
+            passed = result.returncode == 0 and not missing
             if missing:
                 print("Missing test results: " + ", ".join(sorted(missing)), file=sys.stderr)
-            print(result.stdout, end="", flush=True)
-            print(result.stderr, end="", file=sys.stderr, flush=True)
+            if not passed:
+                if self.hosted:
+                    # Build messages, protocol exceptions and Python tracebacks can contain paths.
+                    print(f"{Path(argv[0]).name} exit code {result.returncode}", file=sys.stderr)
+                    for name in re.findall(r"^test ([\w:]+) \.\.\. FAILED$", result.stdout, re.M):
+                        print(f"Failed test: {name}", file=sys.stderr)
+                else:
+                    print(result.stdout, end="", flush=True)
+                    print(result.stderr, end="", file=sys.stderr, flush=True)
         except (AuditError, OSError) as error:
-            print(error, file=sys.stderr)
-        print(f"{label}: failed", flush=True)
-        self.failures.append(label)
-        return False
+            print(type(error).__name__ if self.hosted else error, file=sys.stderr)
+            passed = False
+        status = "ok" if passed else "failed"
+        detail = f", {counts}" if counts else ""
+        print(f"{label}: {status}{detail}", flush=True)
+        self.summary(f"- {label} — **{status}**{detail} ({time.monotonic() - started:.1f} s)")
+        if not passed:
+            self.failures.append(label)
+        return passed
 
 
-def check_wpf(checks, jobs):
+def protocol_coverage(report):
+    # Cobertura repeats a source line for nested types/methods. Count each line only once.
+    lines = {}
+    for package in ET.parse(report).findall("packages/package"):
+        if package.get("name") not in ("Looment.Desktop", "Looment.Desktop.dll"):
+            continue
+        for item in package.findall("classes/class"):
+            if PureWindowsPath(item.attrib["filename"]).name != "Protocol.cs":
+                continue
+            for entry in item.findall("lines/line"):
+                number, hits = int(entry.attrib["number"]), int(entry.attrib["hits"])
+                if number < 1 or hits < 0:
+                    raise AuditError("Invalid Protocol.cs line counts")
+                lines[number] = lines.get(number, False) or hits > 0
+    if not lines or not any(lines.values()):
+        raise AuditError("No executed Protocol.cs lines in WPF coverage")
+    return sum(lines.values()), len(lines)
+
+
+def check_wpf(checks, jobs, protocol_only=False, coverage=None):
     project = str(WPF_TESTS)
     if not checks.step("WPF locked restore", ["dotnet", "restore", project, "--locked-mode",
                        "--configfile", str(REPO / "tools/dev/NuGet.offline.config"), "-p:NuGetAudit=false"]):
@@ -61,6 +117,24 @@ def check_wpf(checks, jobs):
                            "--no-restore", "--output", output, f"-maxcpucount:{jobs}"]):
             return
         executable = str(Path(output) / "Looment.Desktop.Tests.exe")
+        if protocol_only:
+            command = [executable, "--protocol"]
+            report = Path(output) / "coverage.xml"
+            if coverage:
+                command = [str(coverage), "collect", "-f", "cobertura", "-o", str(report), *command]
+            if checks.step("WPF JSON Lines fixtures and framing", command,
+                           expected_lines=["protocol_framing=passed"]) and coverage:
+                try:
+                    covered, total = protocol_coverage(report)
+                except (AuditError, ET.ParseError, OSError, KeyError, ValueError):
+                    checks.failures.append("WPF protocol coverage")
+                    message = "WPF protocol coverage failed: missing or invalid Protocol.cs line counts."
+                else:
+                    message = (f"WPF desktop/windows/Protocol.cs: {covered}/{total} instrumented lines "
+                               f"({100 * covered / total:.2f}%) in the JSON Lines fixture/framing test.")
+                print(message)
+                checks.summary(f"\n{message}")
+            return
         checks.step("WPF standard", [executable])
         checks.step("WPF welcome guide", [executable, "--welcome-guide"])
         checks.step("WPF simple mode", [executable, "--simple-mode"])
@@ -130,6 +204,15 @@ def host_acceptance(checks, cargo, flags, encoder=None):
                     shutil.rmtree(directory)
 
 
+def check_media(checks, cargo, flags, encoder):
+    checks.step("streaming MP4 acceptance", [*cargo, "test", *flags, "--release",
+                "--manifest-path", "crates/renderer/Cargo.toml", "streaming_acceptance",
+                "--", "--ignored", "--test-threads=1", "--format=pretty", "--color=never"],
+                environment={"LOOMENT_ENCODER_DIRECTORY": str(encoder)},
+                expected_lines=[f"test tests::streaming_acceptance::{name} ... ok" for name in MEDIA_TESTS])
+    host_acceptance(checks, cargo, flags, encoder)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", action="append", default=[], help="Limit Rust checks to this manifest")
@@ -139,17 +222,30 @@ def main(argv=None):
     parser.add_argument("--toolchain", help="Explicit cached Rust toolchain name")
     parser.add_argument("--jobs", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--step-timeout", type=int, default=180)
+    parser.add_argument("--ci-suite", choices=("desktop", "rust", "host", "media"),
+                        help="Run one noninteractive Windows CI suite")
+    parser.add_argument("--dotnet-coverage", type=Path, help="Collect desktop Protocol.cs line coverage")
     args = parser.parse_args(argv)
     if not 30 <= args.step_timeout <= 900:
         parser.error("--step-timeout must be between 30 and 900 seconds")
-    checks = Checks(args.step_timeout)
-    checks.step("release tool tests", [sys.executable, "-B", "-m", "unittest", "discover",
-                "-s", "tools/release", "-p", "test_*.py"])
-    checks.step("protocol fixtures", [sys.executable, "-B", "desktop/protocol/check.py"])
+    if args.ci_suite and (args.manifest or args.dotnet_project):
+        parser.error("CI suites select their own projects")
+    if args.ci_suite and (args.ci_suite == "media") != bool(args.encoder_directory):
+        parser.error("use --encoder-directory with the media CI suite")
+    if args.dotnet_coverage and args.ci_suite != "desktop":
+        parser.error("--dotnet-coverage requires --ci-suite desktop")
+    checks = Checks(args.step_timeout, hosted=bool(args.ci_suite and os.environ.get("GITHUB_ACTIONS") == "true"))
+    if args.ci_suite in (None, "desktop"):
+        checks.step("release tool tests", [sys.executable, "-B", "-m", "unittest", "discover",
+                    "-s", "tools/release", "-p", "test_*.py"])
+        checks.step("protocol fixtures", [sys.executable, "-B", "desktop/protocol/check.py"])
 
     try:
         projects = [source_manifest(REPO, value, ".csproj") for value in args.dotnet_project]
-        if not args.manifest or WPF in projects or WPF_TESTS in projects:
+        if args.ci_suite == "desktop":
+            check_wpf(checks, args.jobs, protocol_only=True, coverage=args.dotnet_coverage)
+            return int(bool(checks.failures))
+        if not args.ci_suite and (not args.manifest or WPF in projects or WPF_TESTS in projects):
             check_wpf(checks, args.jobs)
         for project in projects:
             if project not in (WPF, WPF_TESTS):
@@ -167,24 +263,34 @@ def main(argv=None):
         flags = ["--locked", "--offline", *target, "--jobs", str(args.jobs)]
         manifests = ([source_manifest(REPO, value, "Cargo.toml") for value in args.manifest]
                      if args.manifest else sorted(REPO.glob("crates/*/Cargo.toml")))
+        if args.ci_suite:
+            if args.ci_suite in ("host", "media"):
+                manifests = [REPO / "crates/catalog/Cargo.toml", HOST / "Cargo.toml"]
+                if args.ci_suite == "media":
+                    manifests.append(REPO / "crates/renderer/Cargo.toml")
+            for manifest in manifests:
+                if not checks.step(f"{manifest.parent.name} locked fetch", [*cargo, "fetch", "--locked",
+                                   "--target", args.target, "--manifest-path", str(manifest)]):
+                    return 1
+        if args.ci_suite in ("host", "media"):
+            if args.ci_suite == "host":
+                host_acceptance(checks, cargo, flags)
+            else:
+                check_media(checks, cargo, flags, args.encoder_directory.resolve(strict=True))
+            return int(bool(checks.failures))
         for manifest in manifests:
             name = manifest.relative_to(REPO).as_posix()
             select = ["--manifest-path", str(manifest)]
             checks.step(f"{name} fmt", [*cargo, "fmt", "--check", *select], manifest.parent)
             for command in ("test", "build"):
-                checks.step(f"{name} {command}", [*cargo, command, *flags, *select], manifest.parent)
-        if HOST / "Cargo.toml" in manifests:
+                test_flags = ["--", "--test-threads=1"] if args.ci_suite == "rust" and command == "test" else []
+                checks.step(f"{name} {command}", [*cargo, command, *flags, *select, *test_flags], manifest.parent)
+        if not args.ci_suite and HOST / "Cargo.toml" in manifests:
             host_acceptance(checks, cargo, flags)
         if args.encoder_directory:
-            encoder = args.encoder_directory.resolve(strict=True)
-            checks.step("streaming MP4 acceptance", [*cargo, "test", *flags, "--release",
-                        "--manifest-path", "crates/renderer/Cargo.toml", "streaming_acceptance",
-                        "--", "--ignored", "--test-threads=1", "--format=pretty", "--color=never"],
-                        environment={"LOOMENT_ENCODER_DIRECTORY": str(encoder)},
-                        expected_lines=[f"test tests::streaming_acceptance::{name} ... ok" for name in MEDIA_TESTS])
-            host_acceptance(checks, cargo, flags, encoder)
+            check_media(checks, cargo, flags, args.encoder_directory.resolve(strict=True))
     except (AuditError, OSError) as error:
-        print(f"Local checks stopped: {error}", file=sys.stderr)
+        print(f"Checks stopped: {type(error).__name__ if checks.hosted else error}", file=sys.stderr)
         return 1
     if checks.failures:
         print("Failed checks: " + ", ".join(checks.failures), file=sys.stderr)

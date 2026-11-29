@@ -25,6 +25,13 @@ internal static partial class Program
         }
         try
         {
+            if (args.SequenceEqual(["--protocol"]))
+            {
+                CheckContract(new Fixtures());
+                CheckFramesAsync().GetAwaiter().GetResult();
+                Console.WriteLine("protocol_framing=passed");
+                return 0;
+            }
             CheckWelcomePreferences();
             CheckPreviewMusicLoop();
             CheckReleaseInfo();

@@ -56,3 +56,22 @@ WPF は `RuntimeFrameworkVersion` を 10.0.15、`RollForward` を `LatestPatch` 
 ## FFmpeg
 
 同梱する FFmpeg の来歴（ソースとツールチェーンの SHA-256、ビルドの設定、再現ビルド）、静的に入るランタイムの通知、対応ソースの扱いは [エンコーダー](encoder.md) にまとめています。リリースのたびに [FFmpeg のセキュリティ情報](https://ffmpeg.org/security.html) を確認し、該当する未修正の重大な問題があれば配布を止めます。
+
+## GitHub Actions での継続監査
+
+**Dependency review** は main 向けの全 PR で、GitHub が生成したマージコミットとその第 1 親（PR のベース）の差分を調べます。Cargo の manifest・lock、WPF の project・lock、エンコーダーの台帳・レシピ・パッケージ手順などの変更に応じて、下表の該当する検査を実行します。監査スクリプトやワークフローの変更時は全対象です。検査対象に差分がない PR にも成功結果を返します。差分取得エラーは未判定として失敗します。
+
+**Release dependency audit** は毎週月曜 12:17 JST と `Dependency audit` の手動実行時に、同じソースをその時点の外部情報と照合します。Actions の実行サマリーに対象と結果が残ります。
+
+| 対象 | 結果の読み方 |
+| --- | --- |
+| Rust のホストとワーカー | RustSec の公式 Windows 版 cargo-audit 0.23.0 を SHA-256 で固定し、毎回 advisory DB を取得。配布対象 2 本の Cargo.lock 全体を `collect.py` と同じ関数で検査し、DB のコミット・指摘 ID・警告を表示します。PR ではそのほかに追加・変更されたクレートの lock も調べます。全ターゲットと dev 依存を含み、yank は照会しません。Windows GNU での出荷グラフに含まれるかは配布前の cargo-deny とリンクマップで確認します。[cargo-audit リリース](https://github.com/RustSec/rustsec/releases/tag/cargo-audit/v0.23.0) |
+| WPF と受入テスト | 両方の packages.lock.json の全フレームワークからプロジェクト参照を除き、直接・推移パッケージの確定した名前と版を OSV の NuGet エコシステムで照合します。現在の外部パッケージは 0 件です。[OSV API](https://google.github.io/osv.dev/post-v1-querybatch/) |
+| 外部の .NET ランタイム | csproj の最低版と LatestPatch を読み、同じ系列の Core と WindowsDesktop の公開版を確認します。それより新しい security リリースがあれば要確認です。Microsoft の security フラグは SDK や ASP.NET なども含むので、CVE の対象製品・OS・修正版を確認します。利用者の PC のインストール状況は計測しません。[Microsoft のメタデータ](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json) |
+| FFmpeg | 配布監査が固定するソースコミットを OSV に問い合わせます。0 件は OSV が対応付けた指摘の件数です。main と手動のメディア検証では、BGM 版 8 ファイルの構成・SHA-256・x64 PE のインポート、対応ソースの SHA-256 と通知 3 件を `ffmpeg-files` で確認します。リリース時には上流の修正、使用するデコーダー・フィルター、静的ランタイムの通知も確認します。SQLite の amalgamation・GNU ランタイム・Windows Media Foundation も、ロックファイルとは別の確認対象です。[FFmpeg Security](https://ffmpeg.org/security.html) |
+
+PR と定期監査で同じ判定を使います。検査対象内の既知の脆弱性、または最低ランタイムの要確認で終了コード 2、監査不能で 1 を返します。RustSec の情報警告はサマリーに残します。PR で `Dependency review` を必須にすると、脆弱性のある版を修正するか、監査サービスが復旧して再実行が成功するまでマージは保留されます。定期監査は PR の必須チェックに指定しません。
+
+GitHub 公式の Dependency Review Action は公開リポジトリで利用できます。Dependency graph の有効化が必要で、対応する manifest に限られるため、ここでは Git と配布時の監査入力から PR を検査します。[Dependency Review Action v5](https://github.com/actions/dependency-review-action/tree/v5.0.0)・[GitHub が認識するファイル](https://docs.github.com/en/code-security/reference/supply-chain-security/dependency-graph-supported-package-ecosystems)
+
+Dependabot は公開リポジトリで使える GitHub Actions の版更新を月次で提案します。フル SHA とタグのコメントを一緒に更新するための設定です。Cargo の複数 lock はリリース手順で同期させます。CodeQL は公開リポジトリで C# と Rust のソースを解析できますが、今回のロックファイル・ランタイム・FFmpeg 監査とは対象が異なるため導入を見送りました。[Dependabot の対応範囲](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories)・[CodeQL の対応言語とビルド方式](https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-for-compiled-languages)
