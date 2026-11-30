@@ -34,6 +34,8 @@ const WORKER_REQUEST_TIME: Duration = Duration::from_secs(300);
 // Upper bound per photo or video for one approved analysis run.
 const ANALYSIS_TIME_PER_ITEM: Duration = Duration::from_secs(3);
 const EXPORT_TIME: Duration = Duration::from_secs(360);
+/// Copying and decoding up to five tracks for the beat preview.
+const BEAT_TIME: Duration = Duration::from_secs(120);
 const JOBS_PAGE_LIMIT: u32 = 100;
 // Old scan jobs were pinned to the single demo source. Old exports already
 // stored their owning project in the immutable render plan.
@@ -202,6 +204,17 @@ struct ExportArg {
     music_options: Option<SoundtrackOptions>,
 }
 #[derive(Deserialize)]
+struct BeatCutsArg {
+    #[serde(flatten)]
+    project: RevisionArgs,
+    music_path: PathBuf,
+    #[serde(default)]
+    extra_music_paths: Vec<PathBuf>,
+    #[serde(default)]
+    music_options: Option<SoundtrackOptions>,
+}
+
+#[derive(Deserialize)]
 struct MusicInspectArg {
     music_path: PathBuf,
 }
@@ -364,6 +377,88 @@ impl Host {
         self.core.as_mut().ok_or_else(|| Fault::new("host_busy"))
     }
 
+    /// The render plan of the project's saved selection at `project`'s
+    /// revision, with the chosen music frozen by its exact bytes. Shared by
+    /// the export and its beat preview so both decode the same soundtrack.
+    fn music_plan(
+        &mut self,
+        project: &RevisionArgs,
+        music_path: Option<&PathBuf>,
+        extra_music_paths: &[PathBuf],
+        music_options: Option<SoundtrackOptions>,
+    ) -> Result<(RenderPlan, Vec<PathBuf>)> {
+        let core = self.core()?;
+        core.require_project(project.project_id)?;
+        let seed = core
+            .catalog
+            .project_transaction(|tx| -> Result<ManifestSeed> {
+                let current = projects::current_project(tx, project.project_id)?;
+                if current.revision != project.expected_revision {
+                    return Err(projects::Error::ProjectChanged {
+                        current: current.revision,
+                    }
+                    .into());
+                }
+                let header = projects::plan_header(tx, current.project, current.revision)?;
+                let settings = &current.settings;
+                let duration = u64::from(header.slot_count) * u64::from(settings.photo_duration_ms)
+                    + u64::from(settings.opening_slide.as_ref().map_or(0, |s| s.duration_ms))
+                    + u64::from(settings.ending_slide.as_ref().map_or(0, |s| s.duration_ms));
+                if duration > u64::from(renderer::MAX_DURATION_MS) {
+                    return Err(Fault::new("export_duration_limit"));
+                }
+                Ok(projects::manifest_seed(
+                    tx,
+                    current.project,
+                    current.revision,
+                )?)
+            })?;
+        if !self.encoder.verified {
+            return Err(Fault::new("encoder_unverified"));
+        }
+        let beat_sync = seed.beat_sync;
+        let mut plan = render_plan(seed);
+        if plan.total_duration_ms() > renderer::MAX_DURATION_MS {
+            return Err(Fault::new("export_duration_limit"));
+        }
+        for slot in &mut plan.slots {
+            if self
+                .core()?
+                .catalog
+                .revision_format(RevisionId(slot.source.revision_id))?
+                == Some(looment_catalog::MediaFormat::Video)
+            {
+                slot.kind = renderer::SlotKind::Video;
+            }
+        }
+        let mut music = Vec::new();
+        if let Some(first) = music_path {
+            if extra_music_paths.len() + 1 > renderer::MAX_SOUNDTRACK_TRACKS {
+                return Err(Fault::new("export_music_track_limit"));
+            }
+            for path in std::iter::once(first).chain(extra_music_paths) {
+                validate_native_path(path).map_err(|_| Fault::new("export_music_path_unsafe"))?;
+            }
+            if !self.encoder.soundtrack {
+                return Err(Fault::new("encoder_soundtrack_required"));
+            }
+            // Freeze the exact bytes now; a retry must use the same music.
+            plan.soundtrack = Some(Soundtrack::inspect(first).map_err(render_fault)?);
+            for path in extra_music_paths {
+                plan.extra_soundtracks
+                    .push(Soundtrack::inspect(path).map_err(render_fault)?);
+            }
+            plan.soundtrack_options = music_options.unwrap_or_default();
+            // Cuts follow the beat only when there is music to follow.
+            plan.beat_sync = beat_sync;
+            music.push(first.clone());
+            music.extend(extra_music_paths.iter().cloned());
+        } else if !extra_music_paths.is_empty() || music_options.is_some() {
+            return Err(Fault::new("export_music_missing"));
+        }
+        Ok((plan, music))
+    }
+
     fn job_transaction<T>(
         &mut self,
         operation: impl FnOnce(&Transaction<'_>, Option<&JobScope>) -> Result<T>,
@@ -486,78 +581,12 @@ impl Host {
             "export_start" => {
                 let arg: ExportArg = request.decode()?;
                 validate_output(&arg.output_path)?;
-                let core = self.core()?;
-                core.require_project(arg.project.project_id)?;
-                let seed = core
-                    .catalog
-                    .project_transaction(|tx| -> Result<ManifestSeed> {
-                        let current = projects::current_project(tx, arg.project.project_id)?;
-                        if current.revision != arg.project.expected_revision {
-                            return Err(projects::Error::ProjectChanged {
-                                current: current.revision,
-                            }
-                            .into());
-                        }
-                        let header = projects::plan_header(tx, current.project, current.revision)?;
-                        let settings = &current.settings;
-                        let duration = u64::from(header.slot_count)
-                            * u64::from(settings.photo_duration_ms)
-                            + u64::from(
-                                settings.opening_slide.as_ref().map_or(0, |s| s.duration_ms),
-                            )
-                            + u64::from(
-                                settings.ending_slide.as_ref().map_or(0, |s| s.duration_ms),
-                            );
-                        if duration > u64::from(renderer::MAX_DURATION_MS) {
-                            return Err(Fault::new("export_duration_limit"));
-                        }
-                        Ok(projects::manifest_seed(
-                            tx,
-                            current.project,
-                            current.revision,
-                        )?)
-                    })?;
-                if !self.encoder.verified {
-                    return Err(Fault::new("encoder_unverified"));
-                }
-                let mut plan = render_plan(seed);
-                if plan.total_duration_ms() > renderer::MAX_DURATION_MS {
-                    return Err(Fault::new("export_duration_limit"));
-                }
-                for slot in &mut plan.slots {
-                    if self
-                        .core()?
-                        .catalog
-                        .revision_format(RevisionId(slot.source.revision_id))?
-                        == Some(looment_catalog::MediaFormat::Video)
-                    {
-                        slot.kind = renderer::SlotKind::Video;
-                    }
-                }
-                let mut music = Vec::new();
-                if let Some(first) = &arg.music_path {
-                    if arg.extra_music_paths.len() + 1 > renderer::MAX_SOUNDTRACK_TRACKS {
-                        return Err(Fault::new("export_music_track_limit"));
-                    }
-                    for path in std::iter::once(first).chain(&arg.extra_music_paths) {
-                        validate_native_path(path)
-                            .map_err(|_| Fault::new("export_music_path_unsafe"))?;
-                    }
-                    if !self.encoder.soundtrack {
-                        return Err(Fault::new("encoder_soundtrack_required"));
-                    }
-                    // Freeze the exact bytes now; a retry must use the same music.
-                    plan.soundtrack = Some(Soundtrack::inspect(first).map_err(render_fault)?);
-                    for path in &arg.extra_music_paths {
-                        plan.extra_soundtracks
-                            .push(Soundtrack::inspect(path).map_err(render_fault)?);
-                    }
-                    plan.soundtrack_options = arg.music_options.unwrap_or_default();
-                    music.push(first.clone());
-                    music.extend(arg.extra_music_paths.iter().cloned());
-                } else if !arg.extra_music_paths.is_empty() || arg.music_options.is_some() {
-                    return Err(Fault::new("export_music_missing"));
-                }
+                let (plan, music) = self.music_plan(
+                    &arg.project,
+                    arg.music_path.as_ref(),
+                    &arg.extra_music_paths,
+                    arg.music_options,
+                )?;
                 self.encoder.admit(&plan)?;
                 self.queue(
                     Work::Export {
@@ -567,6 +596,39 @@ impl Host {
                     },
                     None,
                 )
+            }
+            "beat_cuts" => {
+                let arg: BeatCutsArg = request.decode()?;
+                if self.active.is_some() {
+                    return Err(Fault::new("host_busy"));
+                }
+                let (mut plan, music) = self.music_plan(
+                    &arg.project,
+                    Some(&arg.music_path),
+                    &arg.extra_music_paths,
+                    arg.music_options,
+                )?;
+                plan.beat_sync = true;
+                self.encoder.admit(&plan)?;
+                let encoder = VerifiedEncoder::open(
+                    self.encoder
+                        .directory
+                        .as_deref()
+                        .ok_or_else(|| Fault::new("encoder_unverified"))?,
+                )
+                .map_err(|_| Fault::new("encoder_unverified"))?;
+                let core = self.core()?;
+                let renderer =
+                    Renderer::new(core.workspace.render_path(), encoder).map_err(render_fault)?;
+                let music: Vec<&Path> = music.iter().map(PathBuf::as_path).collect();
+                let cuts = renderer
+                    .beat_cuts(&plan, &music, BEAT_TIME, &renderer::Control::default())
+                    .map_err(render_fault)?;
+                Ok(json!({
+                    "photo_frames": cuts.photo_frames,
+                    "tempo_bpm": cuts.tempo_bpm,
+                    "on_beat": cuts.on_beat
+                }))
             }
             "jobs_page" => {
                 let page = request.decode()?;
@@ -1157,6 +1219,13 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
         },
         soundtrack_options: SoundtrackOptions::default(),
         extra_soundtracks: Vec::new(),
+        quality: match seed.export_quality {
+            projects::ExportQuality::Light => renderer::Quality::Light,
+            projects::ExportQuality::Standard => renderer::Quality::Standard,
+            projects::ExportQuality::High => renderer::Quality::High,
+        },
+        // Set only once a soundtrack is attached to the plan.
+        beat_sync: false,
     }
 }
 

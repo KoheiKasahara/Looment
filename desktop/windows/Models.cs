@@ -50,6 +50,9 @@ internal sealed record ChapterSettings(string Mode = "None", uint DurationMs = 2
 /// The divider shown before a slot, as resolved by the host.
 internal sealed record SlotChapter(string Title, string Subtitle = "", bool Auto = false);
 
+/// Photo lengths (30 fps frames) with the cuts moved onto the BGM's beats.
+internal sealed record BeatCuts(List<uint> PhotoFrames, uint? TempoBpm, uint OnBeat);
+
 internal sealed record ProjectSettings(
     string Name, WireDay? First, WireDay? Last, uint Target, uint? PerMonth, uint? PerDay,
     uint? PerEvent, bool GroupBursts, string Output,
@@ -57,6 +60,7 @@ internal sealed record ProjectSettings(
     bool ShowCaptureDate = false, TitleSlide? OpeningSlide = null, TitleSlide? EndingSlide = null,
     string PhotoFit = "Letterbox", string Motion = "None",
     string SelectionStyle = "Balanced", bool PreferPeople = false,
+    bool BeatSync = false, string ExportQuality = "Standard",
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChapterSettings? Chapters = null)
 {
     internal string PeriodLabel => (First, Last) switch
@@ -234,10 +238,14 @@ internal sealed record ManualProvenance(
     string? Decision, int? Order, bool CaptureOverridden, bool EventOverridden,
     bool BurstSeparated = false, bool CaptionOverridden = false, bool ChapterOverridden = false);
 
+/// Why an automatic choice stood out; absent in plans saved by earlier versions.
+internal sealed record SlotDetail(
+    uint GroupSize, int SimilarScenes, uint SceneChoices, bool AvoidedShake, bool People, bool NewPlace);
+
 internal sealed record SelectionSlot(
     int Slot, AssetKey Selected, AssetKey Source, string Reason, ManualProvenance? Manual, Capture? Capture,
     JsonElement Event, AssetKey? BurstAnchor, Quality Quality, string? Caption = null, string? Format = null,
-    SlotChapter? Chapter = null, int ChaptersBefore = 0)
+    SlotDetail? Detail = null, SlotChapter? Chapter = null, int ChaptersBefore = 0)
 {
     internal bool IsVideo => Format == "video";
     internal bool ChapterOverridden => Manual?.ChapterOverridden == true;
@@ -248,6 +256,8 @@ internal sealed record SelectionSlot(
     public string Number => (Slot + 1).ToString("00", CultureInfo.InvariantCulture);
     public string Label => $"{Number}　{(IsVideo ? "動画 ・ " : "")}{Capture?.ShortLabel ?? Selected.Label}";
     public string Description => $"{Labels.Reason(Reason)} ・ {Capture?.ShortLabel ?? "撮影日時不明"}";
+    /// Short, plain reasons for the choice ("連写 5 枚から1枚" ...), or "" when there is nothing to add.
+    public string Insight => Labels.Insight(Reason, Detail);
 }
 
 internal sealed record BurstMember(int Index, AssetKey Asset, AssetKey Source, bool Selected, Quality Quality);
@@ -421,7 +431,7 @@ internal sealed class PhotoCard(
     bool selected = false, Quality? quality = null, int? selectionSlot = null,
     string? cardTitle = null, string? cardSubtitle = null, string? badgeText = null,
     bool excluded = false, bool hasSelectionState = false, bool? hasManualEdit = null, bool isVideo = false,
-    string? chapterText = null) : INotifyPropertyChanged
+    string? insight = null, string? chapterText = null) : INotifyPropertyChanged
 {
     private BitmapSource? _thumbnail;
     internal AssetKey? Asset { get; } = asset;
@@ -438,6 +448,8 @@ internal sealed class PhotoCard(
     public string CardSubtitle { get; } = cardSubtitle ?? description;
     public string BadgeText { get; } = badgeText ?? "";
     public bool HasBadge => !string.IsNullOrEmpty(BadgeText);
+    public string Insight { get; } = insight ?? "";
+    public bool HasInsight => !string.IsNullOrEmpty(Insight);
     public bool IsSelectedBadge => Selected;
     public bool IsExcludedBadge => Excluded;
     public bool IsUnselectedDim => HasSelectionState && !Selected;

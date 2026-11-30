@@ -40,6 +40,7 @@ pub(crate) struct Metadata {
     pub color: Color,
     pub exif: ExifStatus,
     pub capture: CaptureTime,
+    pub gps_e4: Option<(i32, i32)>,
 }
 
 pub(crate) fn read(
@@ -57,6 +58,7 @@ pub(crate) fn read(
     let mut color = header.color;
     let mut orientation = 1;
     let mut capture = modified.map_or(CaptureTime::Unknown, CaptureTime::FileModified);
+    let mut gps_e4 = None;
     if let Some(raw) = raw {
         if let Some(field) = raw.get_field(Tag::ColorSpace, In::PRIMARY) {
             // HEIF describes its colour in the container (checked when decoding).
@@ -71,6 +73,7 @@ pub(crate) fn read(
             .filter(|value| (1..=8).contains(value))
             .map_or(1, |value| value as u8);
         capture = read_capture(&raw).unwrap_or(capture);
+        gps_e4 = read_gps(&raw);
     }
     if header.jpeg_icc {
         color = Color::TaggedSrgb;
@@ -84,7 +87,43 @@ pub(crate) fn read(
         color,
         exif,
         capture,
+        gps_e4,
     })
+}
+
+/// The camera's GPS position, rounded to 1/10,000 degree (about 11 m).
+/// Missing, void, malformed or 0°N 0°E positions are ignored.
+fn read_gps(raw: &Exif) -> Option<(i32, i32)> {
+    if ascii(raw, Tag::GPSStatus).is_some_and(|status| status.first() == Some(&b'V')) {
+        return None;
+    }
+    let coordinate = |value: Tag, reference: Tag, positive: u8, negative: u8, limit: f64| {
+        let Value::Rational(parts) = &raw.get_field(value, In::PRIMARY)?.value else {
+            return None;
+        };
+        let [degrees, minutes, seconds] = parts.as_slice() else {
+            return None;
+        };
+        if [degrees, minutes, seconds]
+            .iter()
+            .any(|part| part.denom == 0)
+        {
+            return None;
+        }
+        let total = degrees.to_f64() + minutes.to_f64() / 60.0 + seconds.to_f64() / 3600.0;
+        if !total.is_finite() || total > limit {
+            return None;
+        }
+        let sign = match ascii(raw, reference)?.first()? {
+            byte if *byte == positive => 1.0,
+            byte if *byte == negative => -1.0,
+            _ => return None,
+        };
+        Some((sign * total * 10_000.0).round() as i32)
+    };
+    let latitude = coordinate(Tag::GPSLatitude, Tag::GPSLatitudeRef, b'N', b'S', 90.0)?;
+    let longitude = coordinate(Tag::GPSLongitude, Tag::GPSLongitudeRef, b'E', b'W', 180.0)?;
+    ((latitude, longitude) != (0, 0)).then_some((latitude, longitude))
 }
 
 fn ascii(raw: &Exif, tag: Tag) -> Option<&[u8]> {

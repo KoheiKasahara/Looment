@@ -17,6 +17,9 @@ internal sealed record PreviewItem(
 /// A music file for the preview, with its length.
 internal sealed record PreviewTrack(string Path, ulong DurationMs);
 
+/// A change asked for from the preview: "exclude", "pin" or "caption".
+internal sealed record PreviewEditRequest(string Action, PreviewItem Item, string? Caption = null);
+
 /// A quick, approximate playback of the movie before it is exported. Photos
 /// come from the host already fitted exactly as the export fits them; the
 /// zoom, text, slides and transitions are drawn here, so they can differ
@@ -69,11 +72,19 @@ internal sealed class PreviewWindow : Window
     // Photos fetched ahead of the one on screen.
     private const int Ahead = 6;
 
+    private readonly Func<PreviewEditRequest, Task<bool>>? _edit;
+    private readonly int? _startPosition;
+    private bool _editing;
+
     internal PreviewWindow(Window owner, ProjectSettings settings, IReadOnlyList<PreviewItem> items,
         Func<PreviewItem, CancellationToken, Task<BitmapSource?>> load, IReadOnlyList<PreviewTrack> tracks,
         MusicOptions? music, Func<PreviewItem, BitmapSource?>? thumbnail = null,
-        Func<PreviewItem, CancellationToken, Task<BitmapSource?>>? loadThumbnail = null)
+        Func<PreviewItem, CancellationToken, Task<BitmapSource?>>? loadThumbnail = null,
+        IReadOnlyList<uint>? photoFrames = null, string? note = null, int? startPosition = null,
+        Func<PreviewEditRequest, Task<bool>>? edit = null)
     {
+        _edit = edit;
+        _startPosition = startPosition;
         Owner = owner;
         _settings = settings;
         _items = items;
@@ -89,7 +100,7 @@ internal sealed class PreviewWindow : Window
             "Square1080p" => (1080, 1080),
             _ => (1920, 1080)
         };
-        _timeline = new PreviewTimeline(items.Select(item => item.Slide?.DurationMs ?? settings.PhotoDurationMs).ToList(),
+        _timeline = new PreviewTimeline(Durations(items, settings.PhotoDurationMs, photoFrames),
             settings.Transition, settings.TransitionDurationMs,
             items.Count > 0 && items[0].Kind == "opening", items.Count > 0 && items[^1].Kind == "ending");
 
@@ -127,11 +138,24 @@ internal sealed class PreviewWindow : Window
             Margin = new Thickness(16, 0, 16, 12),
             Child = new Viewbox { Stretch = Stretch.Uniform, Child = stage }
         };
+        if (edit is not null)
+        {
+            screen.ContextMenu = new ContextMenu();
+            screen.ContextMenuOpening += (_, args) =>
+            {
+                if (!FillEditMenu(screen.ContextMenu))
+                {
+                    args.Handled = true;
+                }
+            };
+        }
 
         var hint = new TextBlock
         {
-            Text = "書き出す前に、だいたいの仕上がりを確認できます。文字の位置や動きは、実際の動画と少しちがうことがあります。" +
-                   "（「編集内容を動画に反映する」で保存した内容を再生します）",
+            Text = (note is null ? "" : note + "\n") +
+                   "書き出す前に、だいたいの仕上がりを確認できます。文字の位置や動きは、実際の動画と少しちがうことがあります。" +
+                   "（「編集内容を動画に反映する」で保存した内容を再生します）" +
+                   (edit is null ? "" : "\n写真を右クリック（または「この写真を編集」）で、その場で「使わない」「必ず入れる」や文字入れができます。"),
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Brush)FindResource("Muted"),
             FontSize = 12,
@@ -189,6 +213,19 @@ internal sealed class PreviewWindow : Window
         };
         UiHints.SetIcon(nextItem, Glyph("IconArrowRight"));
         nextItem.Click += (_, _) => StepItem(1);
+        var editItem = new Button
+        {
+            Content = "この写真を編集",
+            Style = ghostStyle,
+            MinHeight = 34,
+            Padding = new Thickness(10, 4, 10, 4),
+            Margin = new Thickness(0, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "いま表示している写真を「使わない」「必ず入れる」にしたり、文字を入れたりします",
+            Visibility = edit is null ? Visibility.Collapsed : Visibility.Visible
+        };
+        UiHints.SetIcon(editItem, Glyph("IconEdit"));
+        editItem.Click += (_, _) => OpenEditMenu(editItem);
         _seek = new Slider
         {
             Minimum = 0,
@@ -259,14 +296,17 @@ internal sealed class PreviewWindow : Window
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         foreach ((UIElement element, int column) in new (UIElement, int)[]
         {
-            (_play, 0), (restart, 1), (prevItem, 2), (nextItem, 3), (_seek, 4), (_time, 5), (_speed, 6), (_mute, 7), (close, 8)
+            (_play, 0), (restart, 1), (prevItem, 2), (nextItem, 3), (editItem, 4), (_seek, 5), (_time, 6), (_speed, 7),
+            (_mute, 8), (close, 9)
         })
         {
             Grid.SetColumn(element, column);
@@ -320,7 +360,17 @@ internal sealed class PreviewWindow : Window
         Loaded += (_, _) =>
         {
             FixTimeWidth();
-            DrawAt(0);
+            int start = _startPosition is int position
+                ? Math.Max(0, _items.ToList().FindIndex(item => item.Slide is null && item.Position == position))
+                : 0;
+            if (start > 0)
+            {
+                Seek(_timeline.StartOf(start), keepPlaying: false);
+            }
+            else
+            {
+                DrawAt(0);
+            }
         };
         Closed += (_, _) =>
         {
@@ -356,6 +406,143 @@ internal sealed class PreviewWindow : Window
                 args.Handled = true;
             }
         };
+    }
+
+    /// Each item's length in milliseconds. Photos use the beat-aligned frame
+    /// counts from the host when they match the plan, else the set duration.
+    internal static List<double> Durations(IReadOnlyList<PreviewItem> items, uint photoMs, IReadOnlyList<uint>? photoFrames)
+    {
+        int photos = items.Count(item => item.Slide is null);
+        bool aligned = photoFrames is not null && photoFrames.Count == photos &&
+            photoFrames.All(frames => frames > 0) &&
+            photoFrames.Sum(frames => (long)frames) == (long)photos * (photoMs / 100) * 3;
+        var durations = new List<double>(items.Count);
+        int photo = 0;
+        foreach (PreviewItem item in items)
+        {
+            if (item.Slide is { } slide)
+            {
+                durations.Add(slide.DurationMs);
+                continue;
+            }
+            durations.Add(aligned ? photoFrames![photo] * 100.0 / 3.0 : photoMs);
+            photo++;
+        }
+        return durations;
+    }
+
+    private PreviewItem? CurrentItem()
+    {
+        if (_items.Count == 0)
+        {
+            return null;
+        }
+        double now = Math.Clamp(NowMs, 0, Math.Max(0, _timeline.TotalMs - 0.001));
+        return _items[_timeline.IndexAt(now)];
+    }
+
+    private void OpenEditMenu(FrameworkElement anchor)
+    {
+        var menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Top };
+        if (FillEditMenu(menu))
+        {
+            menu.IsOpen = true;
+        }
+    }
+
+    /// Fill `menu` for the picture on screen; false when there is nothing to edit.
+    private bool FillEditMenu(ContextMenu menu)
+    {
+        menu.Items.Clear();
+        if (_edit is null || _editing || CurrentItem() is not { Slide: null, Selected: not null } item)
+        {
+            return false;
+        }
+        if (Playing)
+        {
+            TogglePlay();
+        }
+        var header = new MenuItem { Header = $"#{item.Position + 1} の{(item.Kind == "video" ? "動画" : "写真")}", IsEnabled = false };
+        var exclude = new MenuItem { Header = "この写真を使わない（ほかの写真と入れ替える）" };
+        exclude.Click += async (_, _) => await RunEditAsync(new PreviewEditRequest("exclude", item));
+        var pin = new MenuItem { Header = "★ 必ず入れる（選び直しても残す）" };
+        pin.Click += async (_, _) => await RunEditAsync(new PreviewEditRequest("pin", item));
+        var caption = new MenuItem { Header = string.IsNullOrEmpty(item.Caption) ? "文字を入れる…" : "文字を直す…" };
+        caption.Click += async (_, _) =>
+        {
+            if (AskCaption(item.Caption) is { } text)
+            {
+                await RunEditAsync(new PreviewEditRequest("caption", item, text.Length == 0 ? null : text));
+            }
+        };
+        menu.Items.Add(header);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(exclude);
+        menu.Items.Add(pin);
+        menu.Items.Add(caption);
+        return true;
+    }
+
+    private async Task RunEditAsync(PreviewEditRequest request)
+    {
+        if (_edit is null || _editing)
+        {
+            return;
+        }
+        _editing = true;
+        Cursor = System.Windows.Input.Cursors.Wait;
+        try
+        {
+            // On success the owner reopens the preview with the new selection.
+            await _edit(request);
+        }
+        finally
+        {
+            _editing = false;
+            Cursor = null;
+        }
+    }
+
+    /// The new caption ("" removes it), or null when cancelled.
+    private string? AskCaption(string? current)
+    {
+        var box = new TextBox { Text = current ?? "", MaxLength = 80, MinWidth = 360, Margin = new Thickness(0, 8, 0, 12) };
+        System.Windows.Automation.AutomationProperties.SetName(box, "写真の文字");
+        var save = new Button { Content = "保存", IsDefault = true, MinWidth = 88, Style = (Style)FindResource("Primary"), Margin = new Thickness(8, 0, 0, 0) };
+        var cancel = new Button { Content = "キャンセル", IsCancel = true, MinWidth = 88, Style = (Style)FindResource("GhostButton") };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(save);
+        var body = new StackPanel { Margin = new Thickness(16) };
+        body.Children.Add(new TextBlock { Text = "写真に入れる文字（80 文字まで。空欄で消します）", TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(box);
+        body.Children.Add(buttons);
+        var dialog = new Window
+        {
+            Owner = this,
+            Title = "写真の文字",
+            Content = body,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false,
+            Background = Background,
+            FontFamily = FontFamily,
+            FontSize = FontSize,
+            Language = Language
+        };
+        dialog.Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("/Looment.Desktop;component/Theme.xaml", UriKind.Relative)
+        });
+        WindowTheme.Apply(dialog);
+        save.Click += (_, _) => dialog.DialogResult = true;
+        dialog.Loaded += (_, _) =>
+        {
+            box.Focus();
+            box.SelectAll();
+        };
+        return dialog.ShowDialog() == true ? box.Text.Trim() : null;
     }
 
     private double NowMs => _offsetMs + _clock.Elapsed.TotalMilliseconds * _playbackRate;
@@ -942,7 +1129,7 @@ internal readonly record struct PreviewState(
 /// export exactly (crates/frames: Timeline), in 100 ms steps.
 internal sealed class PreviewTimeline
 {
-    private readonly List<uint> _durations;
+    private readonly List<double> _durations;
     private readonly List<double> _starts = [];
     private readonly MixKind _kind;
     private readonly List<double> _pre = [];
@@ -966,11 +1153,11 @@ internal sealed class PreviewTimeline
     internal double StartOf(int index) =>
         _starts.Count == 0 ? 0 : _starts[Math.Clamp(index, 0, _starts.Count - 1)];
 
-    internal PreviewTimeline(List<uint> durations, string transition, uint transitionMs, bool hasOpening, bool hasEnding)
+    internal PreviewTimeline(List<double> durations, string transition, uint transitionMs, bool hasOpening, bool hasEnding)
     {
         _durations = durations;
         double start = 0;
-        foreach (uint duration in durations)
+        foreach (double duration in durations)
         {
             _starts.Add(start);
             start += duration;
@@ -987,15 +1174,17 @@ internal sealed class PreviewTimeline
         {
             return;
         }
+        // Whole 100 ms ticks of each length, as the export counts frames / 3.
+        uint Ticks(double ms) => (uint)Math.Floor(ms / 100 + 1e-9);
         uint requested = transitionMs / 100;
         for (int i = 0; i + 1 < durations.Count; i++)
         {
-            uint length = Math.Min(requested, Math.Min(durations[i] / 100 / 2, durations[i + 1] / 100 / 2));
+            uint length = Math.Min(requested, Math.Min(Ticks(durations[i]) / 2, Ticks(durations[i + 1]) / 2));
             _pre.Add(length / 2 * 100);
             _post.Add((length - length / 2) * 100);
         }
-        _fadeIn = hasOpening ? Math.Min(requested, durations[0] / 100 / 3) * 100 : 0;
-        _fadeOut = hasEnding ? Math.Min(requested, durations[^1] / 100 / 3) * 100 : 0;
+        _fadeIn = hasOpening ? Math.Min(requested, Ticks(durations[0]) / 3) * 100 : 0;
+        _fadeOut = hasEnding ? Math.Min(requested, Ticks(durations[^1]) / 3) * 100 : 0;
     }
 
     internal PreviewState At(double ms)

@@ -827,3 +827,71 @@ fn fit_modes_letterbox_fill_and_blur_wide_photos() {
         );
     }
 }
+
+/// A TIFF holding only a GPS IFD with the given references and positions as
+/// (degrees, minutes, seconds × 100).
+fn gps_exif(lat: (u8, [u32; 3]), lon: (u8, [u32; 3])) -> Vec<u8> {
+    fn entry(data: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32) {
+        data.extend(tag.to_le_bytes());
+        data.extend(kind.to_le_bytes());
+        data.extend(count.to_le_bytes());
+        data.extend(value.to_le_bytes());
+    }
+    const GPS_IFD: u32 = 8 + 2 + 12 + 4;
+    const DATA: u32 = GPS_IFD + 2 + 12 * 4 + 4;
+    let mut tiff = vec![b'I', b'I', 42, 0, 8, 0, 0, 0];
+    tiff.extend(1_u16.to_le_bytes());
+    entry(&mut tiff, 0x8825, 4, 1, GPS_IFD);
+    tiff.extend(0_u32.to_le_bytes());
+    tiff.extend(4_u16.to_le_bytes());
+    entry(&mut tiff, 1, 2, 2, u32::from(lat.0));
+    entry(&mut tiff, 2, 5, 3, DATA);
+    entry(&mut tiff, 3, 2, 2, u32::from(lon.0));
+    entry(&mut tiff, 4, 5, 3, DATA + 24);
+    tiff.extend(0_u32.to_le_bytes());
+    for [degrees, minutes, centiseconds] in [lat.1, lon.1] {
+        for (num, denom) in [(degrees, 1), (minutes, 1), (centiseconds, 100)] {
+            tiff.extend(num.to_le_bytes());
+            tiff.extend((denom as u32).to_le_bytes());
+        }
+    }
+    tiff
+}
+
+#[test]
+fn reads_a_coarse_gps_position_for_telling_places_apart() {
+    let files = Scratch::new();
+    let budget = WorkerBudget::default();
+    let tokyo = gps_exif((b'N', [35, 40, 5232]), (b'E', [139, 46, 156]));
+    let source = files.write(
+        "tokyo.jpg",
+        &with_jpeg_exif(rgb_jpeg(&RgbImage::new(16, 16), None), &tokyo),
+    );
+    let analysis = analyze(&source, &budget).unwrap();
+    assert_eq!(analysis.gps_e4, Some((356_812, 1_397_671)));
+
+    let south_west = gps_exif((b'S', [33, 52, 0]), (b'W', [70, 39, 0]));
+    let source = files.write(
+        "south-west.png",
+        &with_png_chunk(small_png(), b"eXIf", &south_west),
+    );
+    let analysis = analyze(&source, &budget).unwrap();
+    assert_eq!(analysis.gps_e4, Some((-338_667, -706_500)));
+
+    // A reference only (no position), as in the shared EXIF helper, is ignored.
+    let source = files.write(
+        "reference-only.png",
+        &with_png_chunk(small_png(), b"eXIf", &exif(1, None, None)),
+    );
+    assert_eq!(analyze(&source, &budget).unwrap().gps_e4, None);
+
+    // An unknown reference letter or 0°N 0°E (no fix) is ignored.
+    for tiff in [
+        gps_exif((b'X', [35, 0, 0]), (b'E', [139, 0, 0])),
+        gps_exif((b'N', [0, 0, 0]), (b'E', [0, 0, 0])),
+    ] {
+        let source = files.write("ignored.png", &with_png_chunk(small_png(), b"eXIf", &tiff));
+        assert_eq!(analyze(&source, &budget).unwrap().gps_e4, None);
+        fs::remove_file(source).unwrap();
+    }
+}

@@ -1567,6 +1567,15 @@ impl Catalog {
             "UPDATE locations SET media_id=?2,pending=0,verified=1,issue=?3 WHERE id=?1",
             params![item.id, media.0, result.issue.map(MediaIssue::code)],
         )?;
+        if let Some((lat_e4, lon_e4)) = result.gps_e4
+            && (-900_000..=900_000).contains(&lat_e4)
+            && (-1_800_000..=1_800_000).contains(&lon_e4)
+        {
+            transaction.execute(
+                "INSERT OR REPLACE INTO revision_places(revision_id,lat_e4,lon_e4) VALUES (?1,?2,?3)",
+                params![revision.0, lat_e4, lon_e4],
+            )?;
+        }
         if let Some(features) = &result.features {
             let encoded = serde_json::to_string(features).map_err(|_| CatalogError::Corrupt)?;
             transaction.execute(
@@ -1731,9 +1740,10 @@ impl Catalog {
 
     pub fn selection_page(&self, after: Option<MediaId>, limit: u32) -> Result<Vec<SelectionRow>> {
         let mut query = self.db.prepare_cached("SELECT m.id,r.id,(s.available=1 AND l.verified=1 AND l.missing=0 AND l.issue IS NULL AND f.revision_id IS NOT NULL),
-            g.byte_length,g.sha256,g.byte_variant,r.capture,f.data FROM media m JOIN locations l ON l.media_id=m.id
+            g.byte_length,g.sha256,g.byte_variant,r.capture,f.data,p.lat_e4,p.lon_e4 FROM media m JOIN locations l ON l.media_id=m.id
             JOIN sources s ON s.id=l.source_id JOIN revisions r ON r.id=m.current_revision JOIN content_groups g ON g.id=r.group_id
-            LEFT JOIN features f ON f.revision_id=r.id AND f.version=?3 WHERE l.media_id>?1 ORDER BY l.media_id LIMIT ?2")?;
+            LEFT JOIN features f ON f.revision_id=r.id AND f.version=?3
+            LEFT JOIN revision_places p ON p.revision_id=r.id WHERE l.media_id>?1 ORDER BY l.media_id LIMIT ?2")?;
         let rows = query.query_map(
             params![after.map_or(0, |id| id.0), limit.min(PAGE), version_key()],
             |r| {
@@ -1746,11 +1756,12 @@ impl Catalog {
                     r.get(5)?,
                     r.get(6)?,
                     r.get(7)?,
+                    r.get::<_, Option<i32>>(8)?.zip(r.get::<_, Option<i32>>(9)?),
                 ))
             },
         )?;
         rows.map(|row| {
-            let (id, revision, available, bytes, digest, variant, capture, features) = row?;
+            let (id, revision, available, bytes, digest, variant, capture, features, place) = row?;
             Ok(SelectionRow {
                 media_id: MediaId(id),
                 revision_id: RevisionId(revision),
@@ -1762,6 +1773,7 @@ impl Catalog {
                 }),
                 capture: read_json(capture)?,
                 features: read_json(features)?,
+                place_e4: place,
             })
         })
         .collect()
@@ -2075,6 +2087,11 @@ fn migrate_catalog(db: &mut Connection) -> Result<()> {
         let tx = db.transaction()?;
         tx.execute_batch(include_str!("catalog_v5.sql"))?;
         tx.commit()?;
+    }
+    if schema(db)?.0 == APPLICATION_ID {
+        // An added table, not a schema version: earlier releases open the
+        // catalog unchanged and simply do not read it.
+        db.execute_batch(include_str!("places.sql"))?;
     }
     Ok(())
 }

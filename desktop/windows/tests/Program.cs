@@ -179,6 +179,27 @@ internal static partial class Program
             { SelectionStyle: "Balanced", PreferPeople: false }, "legacy selection settings use the defaults");
         Check(fixtures.Data("project_settings_selection_style").Deserialize<ProjectView>(Protocol.Json)?.Project.Settings is
             { SelectionStyle: "Variety", PreferPeople: true }, "people and selection style roundtrip");
+        Check(fixtures.Data("project_settings_beat_quality").Deserialize<ProjectView>(Protocol.Json)?.Project.Settings is
+            { BeatSync: true, ExportQuality: "Light" }, "beat sync and export quality roundtrip");
+        Check(fixtures.Data("project_get").Deserialize<ProjectView>(Protocol.Json)?.Project.Settings is
+            { BeatSync: false, ExportQuality: "Standard" }, "earlier settings keep even cuts and standard quality");
+        SelectionSlot explained = fixtures.Data("plan_page_detail").Deserialize<Page<SelectionSlot>>(Protocol.Json)!.Items[0];
+        Check(explained.Insight == "連写・似た写真 5 枚から1枚 ・ 手振れの少ない写真を優先 ・ 撮影場所が変わった場面 ・ この場面の候補 4 件から",
+            "selection reasons are shown in plain words");
+        Check(fixtures.Data("plan_page").Deserialize<Page<SelectionSlot>>(Protocol.Json)!.Items[0].Insight == "",
+            "plans saved before reasons show nothing extra");
+        var opening = new TitleSlide("始まり", DurationMs: 2000);
+        PreviewItem[] previewItems =
+        [
+            new("slide", null, null, null, null, opening, -1),
+            new("photo", new AssetKey(1, 1), new AssetKey(1, 1), null, null, null, 0),
+            new("photo", new AssetKey(2, 1), new AssetKey(2, 1), null, null, null, 1)
+        ];
+        List<double> beatDurations = PreviewWindow.Durations(previewItems, 1000, [29, 31]);
+        Check(beatDurations.Count == 3 && beatDurations[0] == 2000 && Math.Abs(beatDurations[1] - 966.667) < 0.01 &&
+            Math.Abs(beatDurations.Sum() - 4000) < 0.01, "beat-aligned photo lengths in the preview");
+        Check(PreviewWindow.Durations(previewItems, 1000, [29, 30]).SequenceEqual([2000.0, 1000.0, 1000.0]),
+            "beat cuts that do not match the plan are ignored");
         Check(MainWindow.TryOffset("", out int? empty) && empty is null, "unknown offset retained");
         Check(MainWindow.TryOffset("-09:30", out int? negative) && negative == -570, "negative offset");
         Check(!MainWindow.TryOffset("+25:45", out _), "invalid offset rejected");
@@ -195,6 +216,7 @@ internal static partial class Program
             !Labels.Error("host_job_failed").Contains("host_job_failed", StringComparison.Ordinal), "job failures have labels");
         Check(HostProcess.TimeoutFor("export_start") > HostProcess.TimeoutFor("thumbnail"), "music hashing gets a longer timeout");
         Check(HostProcess.TimeoutFor("music_inspect") > HostProcess.TimeoutFor("thumbnail"), "music duration inspect gets a longer timeout");
+        Check(HostProcess.TimeoutFor("beat_cuts") > HostProcess.TimeoutFor("thumbnail"), "beat analysis gets a longer timeout");
         Check(new[] { "encoder_soundtrack_required", "export_music_unavailable", "export_music_changed",
             "export_music_path_unsafe", "export_music_unsupported", "export_duration_limit" }.All(code => !Labels.Error(code).Contains(code, StringComparison.Ordinal)),
             "music and duration failures have labels");
@@ -249,6 +271,11 @@ internal static partial class Program
             case "music_inspect":
                 MusicInfo musicInfo = Protocol.Decode<MusicInfo>(raw, id);
                 Check(musicInfo.Format == "mp3" && musicInfo.DurationMs == 92500, "music inspect response");
+                break;
+            case "beat_cuts":
+                BeatCuts cuts = Protocol.Decode<BeatCuts>(raw, id);
+                Check(cuts.PhotoFrames.Sum(frames => (long)frames) == 180 && cuts.TempoBpm == 120 && cuts.OnBeat == 5,
+                    "beat cuts response");
                 break;
             case "jobs_page": Protocol.Decode<JobPage>(raw, id); break;
             case "local_sources_get": Protocol.Decode<LocalSourcesState>(raw, id); break;

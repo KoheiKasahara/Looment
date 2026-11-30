@@ -53,11 +53,25 @@ impl Timeline {
         has_opening: bool,
         has_ending: bool,
     ) -> Option<Self> {
-        if segments.is_empty()
-            || segments
-                .iter()
-                .any(|&len| len == 0 || !len.is_multiple_of(FRAMES_PER_TICK))
+        if segments
+            .iter()
+            .any(|&len| !len.is_multiple_of(FRAMES_PER_TICK))
         {
+            return None;
+        }
+        Self::with_frame_lengths(segments, transition, has_opening, has_ending)
+    }
+
+    /// As `new`, but segments may be any whole number of frames, as when cuts
+    /// are moved onto beats. Transitions still last whole 100 ms ticks; the
+    /// odd frames are held.
+    pub fn with_frame_lengths(
+        segments: &[u32],
+        transition: Option<(TransitionKind, u32)>,
+        has_opening: bool,
+        has_ending: bool,
+    ) -> Option<Self> {
+        if segments.is_empty() || segments.contains(&0) {
             return None;
         }
         let total: u64 = segments.iter().map(|&len| u64::from(len)).sum();
@@ -266,6 +280,19 @@ mod tests {
     fn rejects_partial_ticks() {
         assert!(Timeline::new(&[31], None, false, false).is_none());
         assert!(Timeline::new(&[], None, false, false).is_none());
+    }
+
+    #[test]
+    fn beat_aligned_lengths_keep_every_frame() {
+        // 1 s photos whose cuts moved by a frame or two.
+        let lengths = [29, 32, 28, 31];
+        for transition in [None, Some((TransitionKind::Crossfade, 500))] {
+            let timeline = Timeline::with_frame_lengths(&lengths, transition, true, false).unwrap();
+            assert_eq!(timeline.len(), 120);
+            let last = timeline.last_use(4);
+            assert_eq!(last[3], 119);
+        }
+        assert!(Timeline::with_frame_lengths(&[30, 0], None, false, false).is_none());
     }
 
     #[test]

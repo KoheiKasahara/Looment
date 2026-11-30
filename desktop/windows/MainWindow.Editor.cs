@@ -56,6 +56,20 @@ public partial class MainWindow
         _ => 0
     };
 
+    private static string QualityCodeFromIndex(int index) => index switch
+    {
+        0 => "Light",
+        2 => "High",
+        _ => "Standard"
+    };
+
+    private static int QualityIndexFromCode(string code) => code switch
+    {
+        "Light" => 0,
+        "High" => 2,
+        _ => 1
+    };
+
     private static string PhotoFitHintFor(int index) => index switch
     {
         1 => "写真をぼかして広げたものを背景にします。写真は切れず、すき間も目立ちません。",
@@ -92,6 +106,8 @@ public partial class MainWindow
             ShowCaptureDateCheck.IsChecked = settings.ShowCaptureDate;
             PhotoFitCombo.SelectedIndex = PhotoFitIndexFromCode(settings.PhotoFit);
             KenBurnsCheck.IsChecked = settings.Motion == "KenBurns";
+            BeatSyncCheck.IsChecked = settings.BeatSync;
+            ExportQualityCombo.SelectedIndex = QualityIndexFromCode(settings.ExportQuality);
 
             OpeningSlideCheck.IsChecked = settings.OpeningSlide is not null;
             OpeningTitleBox.Text = settings.OpeningSlide?.Title ?? settings.Name;
@@ -149,6 +165,14 @@ public partial class MainWindow
         if (settings.Motion == "KenBurns")
         {
             parts.Add("ゆっくりズームON");
+        }
+        if (settings.BeatSync)
+        {
+            parts.Add("ビートに合わせて切替");
+        }
+        if (settings.ExportQuality != "Standard")
+        {
+            parts.Add($"画質：{Labels.ExportQuality(settings.ExportQuality)}");
         }
         if (parts.Count > 0)
         {
@@ -242,6 +266,11 @@ public partial class MainWindow
             return true;
         }
         if ((KenBurnsCheck.IsChecked == true ? "KenBurns" : "None") != s.Motion)
+        {
+            return true;
+        }
+        if ((BeatSyncCheck.IsChecked == true) != s.BeatSync ||
+            QualityCodeFromIndex(ExportQualityCombo.SelectedIndex) != s.ExportQuality)
         {
             return true;
         }
@@ -739,7 +768,9 @@ public partial class MainWindow
             OpeningSlide = opening,
             EndingSlide = ending,
             PhotoFit = PhotoFitCodeFromIndex(PhotoFitCombo.SelectedIndex),
-            Motion = KenBurnsCheck.IsChecked == true ? "KenBurns" : "None"
+            Motion = KenBurnsCheck.IsChecked == true ? "KenBurns" : "None",
+            BeatSync = BeatSyncCheck.IsChecked == true,
+            ExportQuality = QualityCodeFromIndex(ExportQualityCombo.SelectedIndex)
         };
         bool hadPlan = _view.Plan is not null;
         bool saved = false;

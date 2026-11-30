@@ -99,6 +99,9 @@ pub(crate) struct Analysis {
     pub issue: Option<MediaIssue>,
     pub features: Option<FeatureRow>,
     pub thumbnail_bytes: u64,
+    /// Coarse GPS position (1/10,000 degree). Older workers omit it.
+    #[serde(default)]
+    pub gps_e4: Option<(i32, i32)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1038,6 +1041,7 @@ fn skipped(digest: [u8; 32], source_mtime: i64, issue: MediaIssue) -> Analysis {
         issue: Some(issue),
         features: None,
         thumbnail_bytes: 0,
+        gps_e4: None,
     }
 }
 
@@ -1054,6 +1058,7 @@ fn analyze_snapshot(digest: [u8; 32], source_mtime: i64, work: &Path) -> Result<
                 issue: Some(skip_reason(reason)),
                 features: None,
                 thumbnail_bytes: 0,
+                gps_e4: None,
             });
         }
     };
@@ -1087,6 +1092,7 @@ fn finish_analysis(
         Format::Video => MediaFormat::Video,
     });
     let thumbnail_bytes = analysis.thumbnail_png().len() as u64;
+    let gps_e4 = analysis.gps_e4;
     let selection = match Features::from_analysis(&analysis, false) {
         Ok(selection) if thumbnail_bytes != 0 && thumbnail_bytes <= MAX_THUMBNAIL => selection,
         _ => {
@@ -1098,6 +1104,7 @@ fn finish_analysis(
                 issue: Some(MediaIssue::ThumbnailFailed),
                 features: None,
                 thumbnail_bytes: 0,
+                gps_e4,
             });
         }
     };
@@ -1114,6 +1121,7 @@ fn finish_analysis(
         format,
         issue: None,
         thumbnail_bytes,
+        gps_e4,
         features: Some(FeatureRow {
             normalization_version: NORMALIZATION_VERSION.into(),
             image_hash_version: HASH_VERSION.into(),

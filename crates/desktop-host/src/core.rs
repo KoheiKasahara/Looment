@@ -1241,6 +1241,7 @@ pub(crate) fn selection_item(row: SelectionRow) -> CatalogItem {
         folder: 0,
         sequence: None,
         people_score: 0,
+        place_e4: row.place_e4,
         key: AssetKey {
             media_id: row.media_id.0,
             revision_id: row.revision_id.0,

@@ -129,6 +129,8 @@ cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --manifest-path cra
 | `crates/renderer` の実書き出しテスト | `LOOMENT_ENCODER_DIRECTORY` を設定して `-- --ignored --test-threads=1` | 下の「MP4 の書き出し」を参照 |
 | `crates/selection` の評価プログラム | `run --release --example evaluate` | 合成画像での連写の判定方法の比較（[写真の自動選別](selection.md#評価用のプログラム)） |
 
+通常のテストには、似た構図のまとめ・撮影場所での場面分け・選んだ理由（`selection`）、EXIF の GPS の読み取りと丸め（`images`）、合成したクリック音でのテンポ（90・125・150 BPM）とビート位置・切り替え位置の調整・フレーム単位のタイムライン（`frames`）、画質ごとの出力フィルターとビットレート・ビート同期の計画の検証（`renderer`）も含まれます。WPF のテストハーネス（引数なし）は、`beat_cuts` の応答、選んだ理由の表示文、ビートに合わせたプレビューの長さを確かめます。ビートに合わせた計画や軽量・高画質で実際に MP4 を書き出す `#[ignore]` のテストはまだありません。[リリースごとの確認](release.md#リリースごとの確認) で配布 ZIP を使って確かめます。
+
 ## MP4 の書き出し
 
 `crates/renderer` の `#[ignore]` のテストは、実際に FFmpeg で MP4 を作り、ffprobe と全編デコードで検査します。`LOOMENT_ENCODER_DIRECTORY` に登録済みの一式を指定します。BGM・ズーム・動画素材のテストには BGM 構成が必要です。

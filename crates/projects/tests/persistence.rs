@@ -103,6 +103,7 @@ fn item(media_id: i64, revision_id: i64, capture: Option<LocalCapture>) -> Catal
         folder: 0,
         sequence: None,
         people_score: 0,
+        place_e4: None,
         key: AssetKey {
             media_id,
             revision_id,

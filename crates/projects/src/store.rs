@@ -654,6 +654,8 @@ pub fn manifest_seed(
         photo_fit: settings.photo_fit,
         motion: settings.motion,
         chapters: settings.chapters,
+        beat_sync: settings.beat_sync,
+        export_quality: settings.export_quality,
         assets,
     })
 }

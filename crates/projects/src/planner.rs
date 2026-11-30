@@ -78,6 +78,10 @@ pub struct CatalogItem {
     pub sequence: Option<(u32, u64)>,
     #[serde(default)]
     pub people_score: u16,
+    /// Coarse GPS position (1/10,000 degree). Omitted when unknown, so the
+    /// catalog digest of earlier snapshots is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place_e4: Option<(i32, i32)>,
 }
 
 enum Readiness {
@@ -115,6 +119,9 @@ impl CatalogItem {
             folder: self.folder,
             sequence: self.sequence,
             people_score: self.people_score,
+            place: self
+                .place_e4
+                .and_then(|(lat, lon)| engine::GeoPoint::new(lat, lon)),
         })
     }
 }
@@ -536,6 +543,7 @@ fn presented(
             chapter_mark: chapter_marks.get(&selected).cloned(),
             chapter: None,
             chapters_before: 0,
+            detail: Some(slot.detail.into()),
         });
     }
     assign_chapters(&mut slots, chapter_mode);

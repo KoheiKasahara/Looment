@@ -11,6 +11,12 @@ public partial class MainWindow
         {
             return;
         }
+        await OpenPreviewCoreAsync(null, null);
+    }
+
+    /// Opens the preview, at `startSlot` when given, with `note` above it.
+    private async Task OpenPreviewCoreAsync(int? startSlot, string? note)
+    {
         if (_view is not { Plan: { SlotCount: > 0 } plan, Project.Settings: { } settings })
         {
             ShowStatus("プレビューするには、先に「写真を選ぶ」で写真を選んでください。", warning: true);
@@ -72,12 +78,80 @@ public partial class MainWindow
             tracks.AddRange(_extraMusic.Select(track => new PreviewTrack(track.Path, track.Info.DurationMs)));
         }
         MusicOptions? options = CurrentMusicOptions(out _);
-        var window = new PreviewWindow(this, settings, items,
+        List<uint>? photoFrames = null;
+        if (settings.BeatSync && tracks.Count > 0 && _encoder?.Soundtrack == true && plan.BlockingNotices == 0)
+        {
+            BeatCuts? cuts = null;
+            long revision = _view.Project.Revision;
+            ShowStatus("BGM のビートを調べています…");
+            // On failure RunAsync explains why; the preview still opens with even cuts.
+            await RunAsync(async () =>
+            {
+                cuts = await CallAsync<BeatCuts>("beat_cuts", new
+                {
+                    project_id = plan.Project, expected_revision = revision,
+                    music_path = _music,
+                    extra_music_paths = _extraMusic.Select(track => track.Path).ToArray(),
+                    music_options = options
+                });
+            }, clearStatus: false);
+            if (cuts is { PhotoFrames.Count: > 0 } found && found.PhotoFrames.Count == slots.Count)
+            {
+                StatusBar.Visibility = Visibility.Collapsed;
+                photoFrames = found.PhotoFrames;
+                string beat = found.OnBeat > 0
+                    ? $"BGM のビート（約 {found.TempoBpm} BPM）に合わせて、{found.OnBeat} か所で切り替えます。"
+                    : "この曲ではビートをはっきり検出できなかったため、一定の間隔で切り替えます。";
+                note = note is null ? beat : $"{note}\n{beat}";
+            }
+        }
+        PreviewWindow? window = null;
+        window = new PreviewWindow(this, settings, items,
             (item, token) => LoadPreviewFrameAsync(item, settings, token), tracks, options,
             item => item.Source is { } key ? _thumbnailCache.GetValueOrDefault(key) : null,
             (item, token) => item.Source is { } key ? TryThumbnailAsync(key, token, foreground: true)
-                : Task.FromResult<BitmapSource?>(null));
+                : Task.FromResult<BitmapSource?>(null),
+            photoFrames, note, startSlot,
+            request => EditFromPreviewAsync(window!, request));
         window.Show();
+    }
+
+    /// Applies a change asked for in the preview (re-selecting as the list
+    /// view does), then reopens the preview on the same position with the
+    /// new selection. Returns false when nothing was saved.
+    private async Task<bool> EditFromPreviewAsync(PreviewWindow window, PreviewEditRequest request)
+    {
+        if (request.Item.Selected is not { } key || _view?.Project is not { } project)
+        {
+            return false;
+        }
+        (object[] edits, string done) = request.Action switch
+        {
+            "exclude" => ((object[])[Edits.Media(key, "Decision", "Exclude")],
+                $"#{request.Item.Position + 1} の写真を「使わない」にして、選び直しました。"),
+            "pin" => ([Edits.Media(key, "Decision", "Pin")],
+                $"#{request.Item.Position + 1} の写真を「必ず入れる」にしました。"),
+            "caption" => ([Edits.Caption(key, request.Caption)],
+                request.Caption is null
+                    ? $"#{request.Item.Position + 1} の写真の文字を消しました。"
+                    : $"#{request.Item.Position + 1} の写真に文字「{request.Caption}」を入れました。"),
+            _ => ([], "")
+        };
+        if (edits.Length == 0)
+        {
+            return false;
+        }
+        string? decision = request.Action switch { "exclude" => "Exclude", "pin" => "Pin", _ => null };
+        long revision = project.Revision;
+        await RunAsync(() => ApplyCoreAsync(edits, key, request.Item.Position,
+            onSaved: decision is null ? null : () => _sessionEdits[key] = decision));
+        if (_view?.Project.Revision is not long saved || saved == revision)
+        {
+            return false;
+        }
+        window.Close();
+        await OpenPreviewCoreAsync(request.Item.Position, done);
+        return true;
     }
 
     /// The photo fitted exactly as the export will fit it. Video clips and

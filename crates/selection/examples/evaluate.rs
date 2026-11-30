@@ -156,6 +156,7 @@ impl Scratch {
             folder: 0,
             sequence: None,
             people_score: 0,
+            place: None,
         }
     }
 }
@@ -609,6 +610,7 @@ fn fake(id: i64, hash: u64, millis: u32) -> Candidate {
         folder: 0,
         sequence: None,
         people_score: 0,
+        place: None,
         capture: Capture::Trusted(CivilTime::new(day(1), millis, None).unwrap()),
         content: ExactContent {
             byte_length: 1,
