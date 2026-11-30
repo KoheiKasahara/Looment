@@ -6,6 +6,7 @@
 //! same plan always produces the same frames.
 
 pub mod audio;
+pub mod beats;
 mod motion;
 mod overlay;
 mod timeline;

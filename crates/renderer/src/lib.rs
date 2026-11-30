@@ -130,6 +130,36 @@ impl PhotoFit {
     }
 }
 
+/// Size and bit rate of the encoded video. Frames are always composed at the
+/// preset's 1080p size; `Light` scales them down to 720p for small files and
+/// `High` spends twice the bits of `Standard` on the same frames.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Quality {
+    Light,
+    #[default]
+    Standard,
+    High,
+}
+
+impl Quality {
+    /// The encoded picture size for frames composed at `preset`.
+    pub fn output_dimensions(self, preset: Preset) -> (u32, u32) {
+        let (width, height) = preset.dimensions();
+        match self {
+            Self::Light => (width * 2 / 3, height * 2 / 3),
+            Self::Standard | Self::High => (width, height),
+        }
+    }
+
+    pub(crate) fn video_bitrate(self) -> &'static str {
+        match self {
+            Self::Light => "3M",
+            Self::Standard => "6M",
+            Self::High => "12M",
+        }
+    }
+}
+
 /// Slow zoom and pan over still photos.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Motion {
@@ -246,13 +276,22 @@ pub struct RenderPlan {
     /// Tracks played after `soundtrack`, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_soundtracks: Vec<Soundtrack>,
+    /// Encoded size and bit rate; absent (Standard) keeps earlier manifests.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub quality: Quality,
+    /// Move the cuts between photos onto nearby beats of the soundtrack.
+    /// Requires a soundtrack; absent keeps earlier manifests unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub beat_sync: bool,
 }
 
 impl RenderPlan {
     /// Moving photos and video clips are composed frame by frame and piped to
     /// the extended encoder suite instead of using an image sequence.
     pub fn needs_streaming(&self) -> bool {
-        self.motion != Motion::None || self.slots.iter().any(|slot| slot.kind == SlotKind::Video)
+        self.motion != Motion::None
+            || self.beat_sync
+            || self.slots.iter().any(|slot| slot.kind == SlotKind::Video)
     }
 
     pub fn total_duration_ms(&self) -> u32 {
@@ -292,6 +331,7 @@ impl RenderPlan {
             || (self.soundtrack.is_none()
                 && (!self.extra_soundtracks.is_empty()
                     || self.soundtrack_options != SoundtrackOptions::default()))
+            || (self.beat_sync && self.soundtrack.is_none())
             || self.extra_soundtracks.len() + 1 > looment_frames::audio::MAX_TRACKS
             || !self.soundtrack_options.frames().valid()
             || self.slots.iter().enumerate().any(|(index, slot)| {
@@ -674,12 +714,27 @@ impl Renderer {
                 control.set(Phase::Soundtrack, 0, 1);
                 reused_soundtrack = stage.soundtrack(track, soundtrack, &self.encoder)?;
             }
+            if manifest.plan.beat_sync {
+                // The verified PCM is the same for every attempt of this
+                // plan, so the cuts are too.
+                runner.check()?;
+                let beats = staging::pcm_beats(&attempt)?;
+                let first = usize::from(manifest.plan.opening_slide.is_some());
+                let aligned = looment_frames::beats::align(
+                    photo_frames,
+                    manifest.plan.slots.len(),
+                    opening_frames(&manifest.plan),
+                    &beats.frames,
+                );
+                lengths[first..first + manifest.plan.slots.len()].copy_from_slice(&aligned.lengths);
+            }
             stream::render(
                 &stream::Job {
                     encoder: &self.encoder,
                     runner: &runner,
                     attempt: &attempt,
                     preset: manifest.plan.preset,
+                    quality: manifest.plan.quality,
                     fit: manifest.plan.photo_fit,
                     transition: manifest.plan.transition,
                     transition_duration_ms: manifest.plan.transition_duration_ms,
@@ -757,6 +812,7 @@ impl Renderer {
                 &runner,
                 &attempt,
                 manifest.plan.preset,
+                manifest.plan.quality,
                 &input_framerate,
                 manifest.frame_count,
                 with_soundtrack,
@@ -790,7 +846,10 @@ impl Renderer {
         self.encoder.validate(
             &runner,
             &attempt,
-            manifest.plan.preset,
+            manifest
+                .plan
+                .quality
+                .output_dimensions(manifest.plan.preset),
             total_duration_ms,
             with_soundtrack,
             control,
@@ -825,6 +884,100 @@ impl Renderer {
             reused_frames,
             reused_soundtrack,
             recovered_publication: false,
+        })
+    }
+}
+
+/// Where the cuts between photos fall when a plan moves them onto beats.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BeatCuts {
+    /// Each photo's length in 30 fps frames, in plan order.
+    pub photo_frames: Vec<u32>,
+    pub tempo_bpm: Option<u32>,
+    /// Cuts placed on a beat.
+    pub on_beat: u32,
+}
+
+fn opening_frames(plan: &RenderPlan) -> u32 {
+    plan.opening_slide
+        .as_ref()
+        .map_or(0, |slide| (slide.duration_ms / DURATION_STEP_MS) * 3)
+}
+
+impl Renderer {
+    /// Decode the plan's music exactly as an export would and report where
+    /// beat sync puts the cuts, so a preview can show the same timing. The
+    /// music is copied and verified first; nothing is kept afterwards.
+    pub fn beat_cuts(
+        &self,
+        plan: &RenderPlan,
+        soundtrack: &[&Path],
+        timeout: Duration,
+        control: &Control,
+    ) -> Result<BeatCuts, Error> {
+        plan.validate()?;
+        let track = plan.soundtrack.as_ref().ok_or(Error::InvalidManifest)?;
+        if !self.encoder.supports_soundtrack() {
+            return Err(Error::SoundtrackEncoder);
+        }
+        let tracks: Vec<&Soundtrack> = std::iter::once(track)
+            .chain(plan.extra_soundtracks.iter())
+            .collect();
+        if soundtrack.len() != tracks.len() {
+            return Err(Error::SoundtrackUnavailable);
+        }
+        let runner = Runner {
+            cancel: &control.cancelled,
+            deadline: Instant::now().checked_add(timeout).ok_or(Error::TimedOut)?,
+        };
+        let work = Directory::open(&self.work_root, false)?;
+        let _renderer_lock = work.lock()?;
+        let check = check_local_dumps;
+        #[cfg(test)]
+        let check = self.dump_policy.unwrap_or(check);
+        check(Image::Ffmpeg).map_err(|_| Error::DumpPolicy)?;
+        let scratch = tempfile::Builder::new()
+            .prefix("beats-")
+            .tempdir_in(work.path())?;
+        let attempt = Directory::open(scratch.path(), false)?;
+        let mut inputs = Vec::with_capacity(tracks.len());
+        for (index, (track, path)) in tracks.iter().zip(soundtrack).enumerate() {
+            let name = staging::soundtrack_input(index);
+            staging::snapshot_music(
+                &runner,
+                &attempt,
+                [work.path(), self.encoder.directory()],
+                track,
+                path,
+                &name,
+            )?;
+            inputs.push((track.format, name));
+        }
+        control.set(Phase::Soundtrack, 0, 1);
+        self.encoder
+            .prepare_soundtrack(
+                &runner,
+                &attempt,
+                &inputs,
+                plan.soundtrack_options.frames(),
+                plan.total_duration_ms(),
+            )
+            .map_err(|error| match error {
+                Error::EncoderExit { .. } => Error::SoundtrackUnsupported,
+                other => other,
+            })?;
+        let beats = staging::pcm_beats(&attempt)?;
+        let aligned = looment_frames::beats::align(
+            (plan.photo_duration_ms / DURATION_STEP_MS) * 3,
+            plan.slots.len(),
+            opening_frames(plan),
+            &beats.frames,
+        );
+        control.set(Phase::Completed, 1, 1);
+        Ok(BeatCuts {
+            photo_frames: aligned.lengths,
+            tempo_bpm: beats.tempo_bpm,
+            on_beat: aligned.on_beat,
         })
     }
 }

@@ -1615,6 +1615,19 @@
                                                               Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
                                                     <TextBlock x:Name="KenBurnsHint" Style="{StaticResource Caption}" FontSize="12" Margin="24,2,0,0"
                                                                Text="止まった写真に動きがついて、ムービーらしくなります。書き出しには拡張版の動画作成ツールが必要です。"/>
+                                                    <CheckBox x:Name="BeatSyncCheck" Content="BGM のビートに合わせて写真を切り替える" Margin="0,10,0,0"
+                                                              Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
+                                                    <TextBlock x:Name="BeatSyncHint" Style="{StaticResource Caption}" FontSize="12" Margin="24,2,0,0" TextWrapping="Wrap"
+                                                               Text="BGM を付けて書き出すときに使います。曲のビートを PC の中で調べ、写真の切り替えを近くのビート（最大 1 秒）に合わせます。動画全体の長さは変わりません。プレビューにも反映されます。"/>
+                                                    <Label Content="書き出しの画質" Target="{Binding ElementName=ExportQualityCombo}" Margin="0,10,0,0"/>
+                                                    <ComboBox x:Name="ExportQualityCombo" AutomationProperties.Name="書き出しの画質"
+                                                              SelectedIndex="1" SelectionChanged="VideoEditorFieldChanged">
+                                                        <ComboBoxItem Content="軽量（720p・SNS や送信向け、ファイルが小さい）"/>
+                                                        <ComboBoxItem Content="標準（1080p）"/>
+                                                        <ComboBoxItem Content="高画質（1080p・保存向け、ファイルは標準の約 2 倍）"/>
+                                                    </ComboBox>
+                                                    <TextBlock x:Name="ExportQualityHint" Style="{StaticResource Caption}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"
+                                                               Text="1 分あたりの目安：軽量 約 25 MB ・ 標準 約 45 MB ・ 高画質 約 90 MB（BGM を含む）。"/>
                                                     <Grid Margin="0,10,0,0">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="Auto"/>

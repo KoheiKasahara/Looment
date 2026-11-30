@@ -202,7 +202,7 @@ internal static class Labels
         "export_music_track_limit" => "BGM に使える曲は5曲までです。",
         "export_music_missing" => "BGM の設定がありますが、1曲目が選ばれていません。音楽ファイルを選び直してください。",
         "encoder_extended_required" =>
-            "「ゆっくりズーム」や動画素材を使うには、拡張版の動画作成ツール（FFmpeg）が必要です。拡張機能に対応したパッケージを使うか、ズームをオフにしてください。",
+            "「ゆっくりズーム」「BGM のビートに合わせた切り替え」や動画素材を使うには、拡張版の動画作成ツール（FFmpeg）が必要です。拡張機能に対応したパッケージを使うか、これらの設定をオフにしてください。",
         "export_video_failed" => "動画素材を読み込めませんでした。動画ファイルが壊れていないか、対応形式（MP4・MOV）か確認してください。",
         _ => $"操作を完了できませんでした（エラーコード: {code}）。"
     };
@@ -222,6 +222,13 @@ internal static class Labels
         "BlurredBackground" => "ぼかした背景",
         "Fill" => "画面いっぱい",
         _ => "黒い帯"
+    };
+
+    internal static string ExportQuality(string value) => value switch
+    {
+        "Light" => "軽量（720p）",
+        "High" => "高画質（1080p）",
+        _ => "標準（1080p）"
     };
 
     internal static string Output(string value) => value switch

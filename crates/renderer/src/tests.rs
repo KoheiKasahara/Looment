@@ -64,6 +64,8 @@ fn plan(job_id: u64, preset: Preset, assets: &[Vec<u8>]) -> RenderPlan {
         motion: Motion::None,
         soundtrack_options: SoundtrackOptions::default(),
         extra_soundtracks: Vec::new(),
+        quality: Quality::Standard,
+        beat_sync: false,
     }
 }
 
@@ -867,4 +869,48 @@ fn renders_variable_duration_slides_captions_and_transitions() {
         assert!(output.exists());
     }
     scratch.assert_unchanged();
+}
+
+#[test]
+fn quality_presets_keep_standard_output_and_scale_light_to_720p() {
+    assert_eq!(
+        encoder::video_filter(Preset::Landscape1080p, Quality::Standard),
+        "scale=out_color_matrix=bt709,format=nv12,fps=30"
+    );
+    assert_eq!(
+        encoder::video_filter(Preset::Portrait1080p, Quality::High),
+        "scale=out_color_matrix=bt709,format=nv12,fps=30"
+    );
+    assert_eq!(
+        encoder::video_filter(Preset::Portrait1080p, Quality::Light),
+        "scale=w=720:h=1280:flags=lanczos:out_color_matrix=bt709,format=nv12,fps=30"
+    );
+    assert_eq!(
+        Quality::Light.output_dimensions(Preset::Landscape1080p),
+        (1280, 720)
+    );
+    assert_eq!(
+        Quality::Light.output_dimensions(Preset::Square1080p),
+        (720, 720)
+    );
+    assert_eq!(Quality::High.video_bitrate(), "12M");
+    // Earlier manifests (Standard, no beat sync) serialize exactly as before.
+    let standard = serde_json::to_value(plan(7, Preset::Square1080p, &[vec![1]])).unwrap();
+    assert!(standard.get("quality").is_none() && standard.get("beat_sync").is_none());
+}
+
+#[test]
+fn beat_sync_needs_music_and_streams_frame_exact_cuts() {
+    let mut spec = plan(8, Preset::Landscape1080p, &[vec![1], vec![2]]);
+    spec.beat_sync = true;
+    assert!(matches!(spec.validate(), Err(Error::InvalidManifest)));
+    spec.soundtrack = Some(Soundtrack {
+        byte_length: 10,
+        sha256: [3; 32],
+        format: SoundtrackFormat::Wav,
+    });
+    assert!(spec.validate().is_ok());
+    assert!(spec.needs_streaming());
+    let encoded = serde_json::to_value(&spec).unwrap();
+    assert_eq!(encoded["beat_sync"], true);
 }

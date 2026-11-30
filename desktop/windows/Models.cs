@@ -40,13 +40,17 @@ internal sealed record TitleSlide(
 
 internal sealed record MusicInfo(string Format, ulong DurationMs);
 
+/// Photo lengths (30 fps frames) with the cuts moved onto the BGM's beats.
+internal sealed record BeatCuts(List<uint> PhotoFrames, uint? TempoBpm, uint OnBeat);
+
 internal sealed record ProjectSettings(
     string Name, WireDay? First, WireDay? Last, uint Target, uint? PerMonth, uint? PerDay,
     uint? PerEvent, bool GroupBursts, string Output,
     uint PhotoDurationMs = 1000, string Transition = "None", uint TransitionDurationMs = 500,
     bool ShowCaptureDate = false, TitleSlide? OpeningSlide = null, TitleSlide? EndingSlide = null,
     string PhotoFit = "Letterbox", string Motion = "None",
-    string SelectionStyle = "Balanced", bool PreferPeople = false)
+    string SelectionStyle = "Balanced", bool PreferPeople = false,
+    bool BeatSync = false, string ExportQuality = "Standard")
 {
     internal string PeriodLabel => (First, Last) switch
     {
