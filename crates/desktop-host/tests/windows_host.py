@@ -298,6 +298,25 @@ def run(args, output_dir):
         assert before == photo_stats(source)
         selected = host.call("reselect", project_id=project, expected_revision=undone["project"]["revision"])
         rev = selected["project"]["revision"]
+        # A divider before the second photo is saved with the plan, shown by plan_page and undone.
+        plan = all_pages(host, "plan_page", project_id=project, selection_revision=rev)
+        target = plan[1]["selected"]
+        host.call("apply_edits", error="project_edit_invalid", project_id=project, expected_revision=rev,
+                  edits=[{"Media": {"base": target, "change": {"Chapter": {"Title": {"title": " "}}}}}])
+        chaptered = host.call("apply_edits", project_id=project, expected_revision=rev, reselect=True, edits=[
+            {"Media": {"base": target, "change": {"Chapter": {"Title": {"title": "2日目", "subtitle": "合成"}}}}}])
+        assert chaptered["plan"]["chapter_count"] >= 1, chaptered["plan"]
+        chapter_plan = all_pages(host, "plan_page", project_id=project,
+                                 selection_revision=chaptered["project"]["revision"])
+        marked = next(slot for slot in chapter_plan if slot["selected"] == target)
+        assert marked["chapter"] == {"title": "2日目", "subtitle": "合成"}, marked
+        assert marked["manual"]["chapter_overridden"]
+        last = chapter_plan[-1]
+        assert last.get("chapters_before", 0) + ("chapter" in last) == chaptered["plan"]["chapter_count"]
+        selected = host.call("undo", project_id=project, expected_revision=chaptered["project"]["revision"],
+                             reselect=True)
+        rev = selected["project"]["revision"]
+        assert "chapter_count" not in selected["plan"]
         slots = selected["plan"]["slot_count"]
         if args.encoder:
             assert host.call("encoder_configure", directory=str(output_dir))["state"] == "unavailable"

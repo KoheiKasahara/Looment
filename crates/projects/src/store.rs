@@ -4,7 +4,7 @@ use serde::de::DeserializeOwned;
 use crate::{
     AssetKey, BurstMember, Error, MANIFEST_SEED_VERSION, ManifestAsset, ManifestSeed, PAGE_LIMIT,
     PagedNotice, PlanHeader, PlanNotice, ProjectId, ProjectSettings, ProjectState, Revision,
-    RevisionKind, SavedSlot, VIDEO_FPS, duration_ms_to_frames,
+    RevisionKind, SavedSlot, VIDEO_FPS, duration_ms_to_frames, resolve_chapters,
 };
 
 const SCHEMA_VERSION: i64 = 4;
@@ -578,6 +578,7 @@ pub fn manifest_seed(
         return Err(Error::EmptyPlan);
     }
     let mut assets = Vec::new();
+    let mut marks = Vec::new();
     while (assets.len() as u64) < u64::from(plan.slot_count) {
         let after = assets.last().map(|asset: &ManifestAsset| asset.slot);
         let slots = saved_slots(tx, project, current, after, PAGE_LIMIT)?;
@@ -597,9 +598,26 @@ pub fn manifest_seed(
                 manual: slot.manual,
                 capture: slot.capture,
                 caption: slot.caption,
+                chapter: None,
             });
+            marks.push(slot.chapter_mark);
         }
     }
+    // Resolve against the current settings so the export always matches them.
+    let items: Vec<_> = assets
+        .iter()
+        .zip(&marks)
+        .map(|(asset, mark)| (asset.capture.map(|c| c.day), mark.as_ref()))
+        .collect();
+    let chapters = resolve_chapters(settings.chapters.mode, &items);
+    for (asset, chapter) in assets.iter_mut().zip(chapters) {
+        asset.chapter = chapter;
+    }
+    let chapter_frames = assets
+        .iter()
+        .filter(|asset| asset.chapter.is_some())
+        .count() as u64
+        * duration_ms_to_frames(settings.chapters.duration_ms);
     let frames_per_asset = u16::try_from(duration_ms_to_frames(settings.photo_duration_ms))
         .map_err(|_| Error::CorruptData)?;
     let opening_frames = settings
@@ -610,8 +628,10 @@ pub fn manifest_seed(
         .ending_slide
         .as_ref()
         .map_or(0, |slide| duration_ms_to_frames(slide.duration_ms));
-    let frame_count =
-        opening_frames + u64::from(plan.slot_count) * u64::from(frames_per_asset) + ending_frames;
+    let frame_count = opening_frames
+        + u64::from(plan.slot_count) * u64::from(frames_per_asset)
+        + chapter_frames
+        + ending_frames;
     Ok(ManifestSeed {
         schema_version: MANIFEST_SEED_VERSION,
         project,
@@ -633,6 +653,7 @@ pub fn manifest_seed(
         ending_slide: settings.ending_slide,
         photo_fit: settings.photo_fit,
         motion: settings.motion,
+        chapters: settings.chapters,
         assets,
     })
 }

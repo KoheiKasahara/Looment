@@ -1,9 +1,11 @@
 //! Project revisions and selection plans on the caller's protected SQLite writer.
+mod chapters;
 mod edits;
 mod model;
 mod planner;
 mod store;
 
+pub use chapters::*;
 pub use edits::{apply_edits, edits_at, redo, undo};
 pub use model::*;
 pub use planner::{CatalogItem, CatalogSnapshot, FeatureRecord, regenerate};

@@ -340,3 +340,69 @@ fn repeats_joined_music_from_the_trimmed_start_in_the_published_audio() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires the verified Windows extended FFmpeg suite"]
+fn shows_a_chapter_slide_before_a_moving_photo() {
+    let scratch = Scratch::new(0);
+    let renderer = verified_renderer(&scratch);
+    // A white vertical bar covers the middle half of a black square.
+    image::RgbImage::from_fn(SIDE as u32, SIDE as u32, |x, _| {
+        image::Rgb([if (40..120).contains(&x) { 255 } else { 0 }; 3])
+    })
+    .save(scratch.source.join("bar.png"))
+    .unwrap();
+    let bytes = fs::read(scratch.source.join("bar.png")).unwrap();
+    let mut spec = plan(201, Preset::Square1080p, std::slice::from_ref(&bytes));
+    spec.motion = Motion::KenBurns;
+    spec.slots[0].chapter = Some(TitleSlide {
+        title: "2日目".into(),
+        subtitle: String::new(),
+        duration_ms: 1000,
+        theme: SlideTheme::Dark,
+    });
+    let result = renderer
+        .render(
+            spec,
+            &scratch.output.join("chapter.mp4"),
+            &scratch.protected(),
+            Duration::from_secs(120),
+            &Control::default(),
+            |_| {
+                Some(SourceLocation {
+                    approved_root: scratch.source.clone(),
+                    relative_file: "bar.png".into(),
+                    identity: None,
+                })
+            },
+        )
+        .unwrap();
+    assert_eq!((result.frame_count, result.duration_seconds), (60, 2));
+    let rgb = media_tool(
+        &renderer.encoder,
+        "ffmpeg.exe",
+        &scratch.output,
+        &[
+            "-v",
+            "error",
+            "-nostdin",
+            "-i",
+            "chapter.mp4",
+            "-map",
+            "0:v:0",
+            "-vf",
+            "scale=160:160,format=rgb24",
+            "-c:v",
+            "rawvideo",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ],
+        RGB_FRAME * 60,
+    );
+    assert_eq!(rgb.len(), RGB_FRAME * 60);
+    // Top row, inside the bar: dark on the chapter slide, white on the photo.
+    let pixel = |frame: usize| rgb[frame * RGB_FRAME + 4 * SIDE * 3 + SIDE / 2 * 3];
+    assert!(pixel(10) < 100, "chapter frame was {}", pixel(10));
+    assert!(pixel(45) > 180, "photo frame was {}", pixel(45));
+}

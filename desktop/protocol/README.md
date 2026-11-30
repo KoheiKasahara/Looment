@@ -34,7 +34,7 @@ WPF は、期待するモードのホストであることを確かめてから�
 | --- | --- | --- |
 | 接続 | `hello` | モードの確認 |
 | プロジェクト | `projects_page`、`project_get`、`project_create`、`project_duplicate`、`project_delete` | 一覧・取得・作成・複製（設定だけをコピー）・削除 |
-| 設定 | `project_settings` | 期間・枚数・上限（`per_month`・`per_day`・`per_event` は `null` で自動）・選出方針・人物優先・出力・表示秒数・切替・撮影日の表示・前後のスライド・写真の収め方・動き。`reselect:true` で選別し直すところまで 1 回で保存する |
+| 設定 | `project_settings` | 期間・枚数・上限（`per_month`・`per_day`・`per_event` は `null` で自動）・選出方針・人物優先・出力・表示秒数・切替・撮影日の表示・前後のスライド・写真の収め方・動き・章タイトル（`chapters`）。`reselect:true` で選別し直すところまで 1 回で保存する |
 | 写真フォルダー | `local_sources_get`、`local_source_prepare`、`local_source_confirm`、`local_source_remove` | 登録できるかの確認、フォルダーの登録・再指定（確認 ID による 2 段階）、一覧から外す |
 | 走査と解析 | `scan_start`、`local_source_analysis_prepare`、`local_source_analysis_confirm` | 写真一覧の読み取り、件数を確認したうえでの解析の開始 |
 | 人物優先 | `people_prepare` | 人物優先を指定したとき、選別前に保存済みの縮小画像から顔の指標を準備する。1 回最大 32 件。`after:null` で開始し、`next_after` がある間は続ける。`available:false` の場合も、ほかの条件で選別を続ける |
@@ -67,6 +67,7 @@ WPF は、期待するモードのホストであることを確かめてから�
 
 - 更新の要求には `project_id` と `expected_revision` が必要です。選別し直す前の応答では `plan:null` になる場合があります。
 - `apply_edits`・`undo`・`redo` に `reselect:true` を付けると、同じトランザクションで選別し直し、新しい `plan` を返します。選別し直せない場合は、編集も保存しません。WPF はこの形で編集します。
+- 写真の前の区切りスライドは `apply_edits` の `{"Chapter":{"Title":{"title":"…","subtitle":"…"}}}`（文字を指定）、`{"Chapter":"Hidden"}`（入れない）、`{"Chapter":null}`（自動に戻す）です。`plan_page` の各枠は、その前に入る区切り（`chapter`。自動のものは `auto:true`）と、それより前の区切りの数（`chapters_before`）を返します。区切りの総数は `Plan` の `chapter_count` です。
 - 連写の分離は `apply_edits` の `{"SplitBurst":{"anchor":AssetKey,"member":AssetKey}}` です。期待する版は、連写の一覧を読んだ選別結果の版にします。指定する写真はその連写に属し、連写は 2 枚以上である必要があります。選別し直すと、その写真は独立した写真として扱われ、撮影日時・イベント・各上限は保たれます。採用枠に入った場合は `manual.burst_separated:true` になります。Undo/Redo は通常の履歴を使います。
 
 ## 書き出しとジョブ

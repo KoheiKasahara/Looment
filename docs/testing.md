@@ -16,7 +16,7 @@ PR の **Checks** から各ジョブに移動できます。**Actions → 対象
 - **Windows / desktop** は Python でリリースツールと全プロトコル例を検査し、空の NuGet ソースと両プロジェクトの lock を使って WPF とテストハーネスを Release ビルドします。`--protocol` は製品の C# のシリアライザ・応答の検証・改行フレームの読み取りをウィンドウを開かずに実行します。
 - **Windows / rust** は 8 クレートそれぞれで `cargo fmt --check`・`cargo test`・`cargo build` を実行します。ホストのテストは C# と同じ全例の要求を Rust 側で検証し、不正要求とサイズ超過の拒否も検査します。通常の Rust テスト結果には、実行条件のある `#[ignore]` の件数も表示します。
 - **Windows / host** は専用 GUID の合成試験用ホストとワーカーをビルドし、`windows_host.py` から標準入出力で通信します。NTFS と実 SQLite を使い、索引・選別・編集・再起動後の状態まで確認します。
-- **Verified FFmpeg / synthetic MP4** は固定した FFmpeg 9.1 と w64devkit から BGM 構成を再ビルドします。既存の配布監査で入力と出力 8 ファイルの SHA-256、x64 PE のインポート表、対応ソースの通知 3 件を確認します。続いてレンダラーで動画・ズーム・BGM の 3 件、通常版と同じ構成の隔離ホストで初回の BGM 付き書き出しを検査します。Windows Server の Media Foundation と H.264/AAC MFT が必要です。[ビルド入力と台帳](encoder.md)
+- **Verified FFmpeg / synthetic MP4** は固定した FFmpeg 9.1 と w64devkit から BGM 構成を再ビルドします。既存の配布監査で入力と出力 8 ファイルの SHA-256、x64 PE のインポート表、対応ソースの通知 3 件を確認します。続いてレンダラーで動画・ズーム・BGM・区切りスライドの 4 件、通常版と同じ構成の隔離ホストで初回の BGM 付き書き出しを検査します。Windows Server の Media Foundation と H.264/AAC MFT が必要です。[ビルド入力と台帳](encoder.md)
 
 ランナーは GitHub-hosted の `windows-2025` x64 です。Rust 1.100.0 GNU、w64devkit 2.11.0、.NET SDK 10.0.404（Desktop Runtime 10.0.15）、Python 3.14.7 を指定しています。ランナーの作業ドライブの形式に依存しないよう、ネイティブ実行ファイルと一時素材は固定 NTFS 上に作ります。Cargo は manifest ごとの `fetch --locked` 後に `--locked --offline` を使います。キャッシュするのは取得したクレート、索引、ハッシュ照合する GNU ツールチェーンのアーカイブです。ジョブ間でビルド済みアプリやテスト用のカタログは共有しません。[ランナーの構成](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md)・[作業ドライブの変更](https://github.com/actions/runner-images/issues/15315)・[.NET の公式リリース記録](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)・[Cargo の依存取得](https://doc.rust-lang.org/cargo/commands/cargo-fetch.html)
 
@@ -101,7 +101,7 @@ py -3.14 tools/release/check.py --toolchain 1.100.0-x86_64-pc-windows-gnu --enco
 3. `crates/*` の各クレートで `cargo fmt --check`、`cargo test`、`cargo build`
 4. 新しい GUID を埋め込んだ合成試験用のホスト（`synthetic-test`）とワーカーを一時フォルダーに入れ、`crates/desktop-host/tests/windows_host.py` で索引・選別・編集・再起動を確かめる
 5. `--encoder-directory` を付けた場合は、さらに次の 2 つを実行する
-   - レンダラーの `streaming_acceptance`（動画素材の中央の切り出しと音声の除外、写真のズームとパン、つないだ曲の開始位置とくり返し）
+   - レンダラーの `streaming_acceptance`（動画素材の中央の切り出しと音声の除外、写真のズームとパン、つないだ曲の開始位置とくり返し、動く写真の前の区切りスライド）
    - 新しい GUID の個人用テストホストの隣に `encoder\` を置き、`windows_personal_local.py` で手動設定なしの BGM 入り MP4 の書き出しと、複数フォルダーの登録・除外・再登録を確かめる
 
 | オプション | 内容 |
@@ -143,10 +143,10 @@ cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --release --manifes
 
 | テスト | 内容 |
 | --- | --- |
-| `streaming_acceptance` の 3 件 | 音声付きの合成動画から中央 1 秒を切り出し、色の順序と元の音声の除外を確かめる。縞模様の写真のズームとパンによる変化を確かめる。周波数の違う 3 曲をつなぎ、開始位置 4 秒からのくり返しと曲の切り替わりを、書き出した音声の周波数で確かめる |
+| `streaming_acceptance` の 4 件 | 音声付きの合成動画から中央 1 秒を切り出し、色の順序と元の音声の除外を確かめる。縞模様の写真のズームとパンによる変化を確かめる。周波数の違う 3 曲をつなぎ、開始位置 4 秒からのくり返しと曲の切り替わりを、書き出した音声の周波数で確かめる。ズームする写真の前に区切りスライドを入れ、最初の 1 秒がスライド、続く 1 秒が写真になることを画素で確かめる |
 | `release_acceptance_120_slots_survives_unexpected_encoder_exit` | 120 枠の書き出し中に FFmpeg を強制終了し、完成ファイルが公開されないこと、再試行で元のファイルを読まずに派生画像から作り直せること、Windows の WPF `MediaPlayer` で再生できることを確かめる。空き容量 3 GiB 以上が必要 |
 | `release_acceptance_simulated_destination_full_does_not_publish` | 出力の転送中に容量不足（`ERROR_DISK_FULL`）を注入し、何も公開されないことと、注入を外した再試行で書き出せることを確かめる |
-| そのほか | 縦横の出力と素材の証拠の照合、120 枚を超える写真、取り消し後の作業ファイルの再利用、BGM の書き出しと PCM の再利用、読めない曲の拒否、表示秒数・キャプション・タイトルスライド・切替、ダンプ保存先の検査、同じ内容で別のファイル ID の差し替えの拒否 |
+| そのほか | 縦横の出力と素材の証拠の照合、120 枚を超える写真、取り消し後の作業ファイルの再利用、BGM の書き出しと PCM の再利用、読めない曲の拒否、表示秒数・キャプション・タイトルスライド・区切りスライド・切替、ダンプ保存先の検査、同じ内容で別のファイル ID の差し替えの拒否 |
 
 ## WPF の受入テスト
 

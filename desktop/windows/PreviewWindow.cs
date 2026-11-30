@@ -91,7 +91,7 @@ internal sealed class PreviewWindow : Window
         };
         _timeline = new PreviewTimeline(items.Select(item => item.Slide?.DurationMs ?? settings.PhotoDurationMs).ToList(),
             settings.Transition, settings.TransitionDurationMs,
-            items.Count > 0 && items[0].Slide is not null, items.Count > 0 && items[^1].Slide is not null);
+            items.Count > 0 && items[0].Kind == "opening", items.Count > 0 && items[^1].Kind == "ending");
 
         Title = "プレビュー（仕上がりの確認）";
         Icon = owner.Icon;
@@ -574,7 +574,12 @@ internal sealed class PreviewWindow : Window
             ? "　｜　Space: 再生/停止 ・ ←/→: コマ送り ・ M: ミュート ・ Esc: 閉じる"
             : "　｜　Space: 再生/停止 ・ ←/→: コマ送り ・ Esc: 閉じる";
         _where.Text = (_waiting ? "写真を読み込み中…（そろい次第続きを再生します）　｜　" : "") + (item.Slide is not null
-            ? $"いま：{(current == 0 ? "オープニング" : "エンディング")}の文字スライド"
+            ? item.Kind switch
+            {
+                "opening" => "いま：オープニングの文字スライド",
+                "ending" => "いま：エンディングの文字スライド",
+                _ => $"いま：{item.Position + 1} 枚目の前の区切り「{item.Slide.Title}」"
+            }
             : $"いま：{item.Position + 1} 枚目 / 全 {_photoCount} 枚" + (item.Kind == "video" ? "（動画素材：書き出すと実際の動画が流れます）" : ""))
             + shortcut;
     }

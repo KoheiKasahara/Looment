@@ -535,7 +535,7 @@ public partial class MainWindow
             return;
         }
         if (_view?.Plan is not { SlotCount: > 0, BlockingNotices: 0 } plan ||
-            _view.Project.Settings.TotalDurationMs(plan.SlotCount) > BgmPlanner.MaxExportDurationMs ||
+            _view.Project.Settings.TotalDurationMs(plan.SlotCount, plan.ChapterCount) > BgmPlanner.MaxExportDurationMs ||
             !_canExport || _encoder?.State != "verified")
         {
             return;
@@ -621,7 +621,7 @@ public partial class MainWindow
             : "BGM なし（無音）";
         if (_view is { Project.Settings: { } settings, Plan: { } plan })
         {
-            string total = DurationFormatting.Span(settings.TotalDurationMs(plan.SlotCount));
+            string total = DurationFormatting.Span(settings.TotalDurationMs(plan.SlotCount, plan.ChapterCount));
             string edit = $"長さ：{total}（写真 {plan.SlotCount}枚 × {DurationFormatting.Seconds(settings.PhotoDurationMs)}・切替：{Labels.Transition(settings.Transition)}）";
             music = $"{edit}\n{music}";
         }

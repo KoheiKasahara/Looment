@@ -1074,16 +1074,18 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
         media_id: key.media_id,
         revision_id: key.revision_id,
     };
+    let theme = |theme: projects::SlideTheme| match theme {
+        projects::SlideTheme::Dark => renderer::SlideTheme::Dark,
+        projects::SlideTheme::Warm => renderer::SlideTheme::Warm,
+        projects::SlideTheme::Forest => renderer::SlideTheme::Forest,
+    };
     let convert_slide = |slide: projects::TitleSlide| renderer::TitleSlide {
         title: slide.title,
         subtitle: slide.subtitle,
         duration_ms: slide.duration_ms,
-        theme: match slide.theme {
-            projects::SlideTheme::Dark => renderer::SlideTheme::Dark,
-            projects::SlideTheme::Warm => renderer::SlideTheme::Warm,
-            projects::SlideTheme::Forest => renderer::SlideTheme::Forest,
-        },
+        theme: theme(slide.theme),
     };
+    let chapters = seed.chapters;
     let show_date = seed.show_capture_date;
     RenderPlan {
         job_id: 0,
@@ -1124,6 +1126,12 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
                     caption: asset.caption,
                     capture_label,
                     kind: renderer::SlotKind::Photo,
+                    chapter: asset.chapter.map(|chapter| renderer::TitleSlide {
+                        title: chapter.title,
+                        subtitle: chapter.subtitle,
+                        duration_ms: chapters.duration_ms,
+                        theme: theme(chapters.theme),
+                    }),
                 }
             })
             .collect(),

@@ -104,6 +104,8 @@ public partial class MainWindow
             EndingSubtitleBox.Text = settings.EndingSlide?.Subtitle ?? "";
             EndingDurationBox.Text = FormatSecondsInput(settings.EndingSlide?.DurationMs ?? 3000);
             EndingThemeCombo.SelectedIndex = ThemeIndexFromCode(settings.EndingSlide?.Theme ?? "Dark");
+
+            FillChapterEditor(settings);
         }
         finally
         {
@@ -127,6 +129,10 @@ public partial class MainWindow
         if (settings.EndingSlide is { } ending)
         {
             parts.Add($"末尾「{ending.Title}」({DurationFormatting.Seconds(ending.DurationMs)})");
+        }
+        if (ChapterSummary(settings, _view?.Plan) is { Length: > 0 } chapters)
+        {
+            parts.Add(chapters);
         }
         if (settings.Transition != "None")
         {
@@ -187,6 +193,7 @@ public partial class MainWindow
 
         SizeSlidePreview(OpeningPreviewCard);
         SizeSlidePreview(EndingPreviewCard);
+        UpdateChapterEditorUi();
 
         UpdateEditorDurationSummary();
         UpdateVideoEditorDirtyUi();
@@ -268,7 +275,7 @@ public partial class MainWindow
                 return true;
             }
         }
-        return false;
+        return HasUnsavedChapterEdits(s);
     }
 
     private void UpdateVideoEditorDirtyUi()
@@ -368,13 +375,30 @@ public partial class MainWindow
                 return;
             }
         }
-        ulong totalMs = (ulong)openingMs + (ulong)Math.Max(0, slots) * photoMs + endingMs;
+        if (!DurationFormatting.TryParseSecondsToMs(ChapterDurationBox.Text, 1000, 10_000, out uint chapterMs))
+        {
+            EditorTotalDurationText.Text = "区切りの表示秒数は 1.0〜10.0 秒で入力してください";
+            EditorTotalDurationText.Foreground = (Brush)FindResource("WarningInk");
+            return;
+        }
+        // The number of dividers is known only for the saved mode; a new mode is counted after saving.
+        bool chapterModeSaved = ChapterModeCodeFromIndex(ChapterModeCombo.SelectedIndex) == _view?.Project.Settings.ChapterMode;
+        int chapters = chapterModeSaved ? _view?.Plan?.ChapterCount ?? 0 : 0;
+        ulong totalMs = (ulong)openingMs + (ulong)Math.Max(0, slots) * photoMs + (ulong)chapters * chapterMs + endingMs;
         string summary = $"合計：{DurationFormatting.Span(totalMs)}（写真 {slots} 枚 × {DurationFormatting.Seconds(photoMs)}";
         if (openingMs > 0 || endingMs > 0)
         {
             summary += $" ＋ スライド {DurationFormatting.Seconds(openingMs + endingMs)}";
         }
+        if (chapters > 0)
+        {
+            summary += $" ＋ 区切り {chapters} 枚 × {DurationFormatting.Seconds(chapterMs)}";
+        }
         summary += "）";
+        if (!chapterModeSaved && ChapterModeCombo.SelectedIndex > 0)
+        {
+            summary += " ※ 区切りの枚数は反映後に計算します";
+        }
         if (totalMs > BgmPlanner.MaxExportDurationMs)
         {
             EditorTotalDurationText.Text = summary + " ※ 上限10分超過";
@@ -699,8 +723,15 @@ public partial class MainWindow
             ending = new TitleSlide(title, subtitle, dur, ThemeCodeFromIndex(EndingThemeCombo.SelectedIndex));
         }
 
+        ChapterSettings? chapters = ReadChapterSettings(out bool chaptersValid);
+        if (!chaptersValid)
+        {
+            return false;
+        }
+
         ProjectSettings updated = project.Settings with
         {
+            Chapters = chapters,
             PhotoDurationMs = photoMs,
             Transition = transition,
             TransitionDurationMs = transitionMs,
@@ -730,7 +761,7 @@ public partial class MainWindow
                 await LoadSlotsAsync(null, resetPager: true);
             }
             saved = true;
-            ShowStatus("動画の編集内容（写真の見せ方・表示秒数・切替・タイトルスライド）を反映しました！");
+            ShowStatus("動画の編集内容（写真の見せ方・表示秒数・切替・タイトル・区切りスライド）を反映しました！");
         });
         return saved;
     }

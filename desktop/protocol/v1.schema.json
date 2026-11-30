@@ -489,6 +489,46 @@
       "required": ["title"],
       "additionalProperties": false
     },
+    "ChapterSettings": {
+      "type": "object",
+      "properties": {
+        "mode": {"enum":["None","Date","DayNumber","Month"]},
+        "duration_ms": {"type":"integer","minimum":1000,"maximum":10000},
+        "theme": {"$ref":"#/$defs/SlideTheme"}
+      },
+      "additionalProperties": false
+    },
+    "ChapterMark": {
+      "oneOf": [
+        {"const":"Hidden"},
+        {
+          "type": "object",
+          "properties": {
+            "Title": {
+              "type": "object",
+              "properties": {
+                "title": {"type":"string","minLength":1,"maxLength":80},
+                "subtitle": {"type":"string","maxLength":120}
+              },
+              "required": ["title"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["Title"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SlotChapter": {
+      "type": "object",
+      "properties": {
+        "title": {"type":"string","minLength":1,"maxLength":80},
+        "subtitle": {"type":"string","maxLength":120},
+        "auto": {"type":"boolean"}
+      },
+      "required": ["title"],
+      "additionalProperties": false
+    },
     "MusicInfo": {
       "type": "object",
       "properties": {
@@ -519,7 +559,8 @@
         "opening_slide": {"anyOf":[{"$ref":"#/$defs/TitleSlide"},{"type":"null"}]},
         "ending_slide": {"anyOf":[{"$ref":"#/$defs/TitleSlide"},{"type":"null"}]},
         "photo_fit": {"$ref":"#/$defs/PhotoFit"},
-        "motion": {"$ref":"#/$defs/Motion"}
+        "motion": {"$ref":"#/$defs/Motion"},
+        "chapters": {"$ref":"#/$defs/ChapterSettings"}
       },
       "required": ["name","first","last","target","per_month","per_day","per_event","group_bursts","output"],
       "additionalProperties": false
@@ -579,7 +620,8 @@
         "comparisons": {"type":"integer","minimum":0},
         "max_comparisons_per_item": {"type":"integer","minimum":0},
         "omitted_anchors": {"type":"integer","minimum":0},
-        "capped_items": {"type":"integer","minimum":0}
+        "capped_items": {"type":"integer","minimum":0},
+        "chapter_count": {"type":"integer","minimum":0}
       },
       "required": [
         "project",
@@ -629,7 +671,8 @@
         "capture_overridden": {"type":"boolean"},
         "event_overridden": {"type":"boolean"},
         "burst_separated": {"type":"boolean"},
-        "caption_overridden": {"type":"boolean"}
+        "caption_overridden": {"type":"boolean"},
+        "chapter_overridden": {"type":"boolean"}
       },
       "required": ["decision","order","capture_overridden","event_overridden"],
       "additionalProperties": false
@@ -664,6 +707,9 @@
         "burst_anchor": {"anyOf":[{"$ref":"#/$defs/AssetKey"},{"type":"null"}]},
         "quality": {"$ref":"#/$defs/Quality"},
         "caption": {"anyOf":[{"type":"string","minLength":1,"maxLength":80},{"type":"null"}]},
+        "chapter_mark": {"$ref":"#/$defs/ChapterMark"},
+        "chapter": {"$ref":"#/$defs/SlotChapter"},
+        "chapters_before": {"type":"integer","minimum":0},
         "format": {"enum":["video"]}
       },
       "required": ["slot","selected","source","content","reason","manual","capture","event","burst_anchor","quality"],
@@ -771,6 +817,12 @@
           "type": "object",
           "properties": {"Caption":{"anyOf":[{"type":"string","minLength":1,"maxLength":80},{"type":"null"}]}},
           "required": ["Caption"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"Chapter":{"anyOf":[{"$ref":"#/$defs/ChapterMark"},{"type":"null"}]}},
+          "required": ["Chapter"],
           "additionalProperties": false
         },
         {"const":"Clear"}

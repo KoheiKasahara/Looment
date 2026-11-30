@@ -26,6 +26,7 @@ MEDIA_TESTS = (
     "cuts_the_middle_of_an_imported_video_and_discards_its_audio",
     "zooms_and_pans_a_patterned_photo_in_the_published_movie",
     "repeats_joined_music_from_the_trimmed_start_in_the_published_audio",
+    "shows_a_chapter_slide_before_a_moving_photo",
 )
 
 

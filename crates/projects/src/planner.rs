@@ -5,11 +5,12 @@ use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::chapters::assign_chapters;
 use crate::edits::active_edits;
 use crate::store::{append_version, mutate, save_burst_members, save_plan};
 use crate::{
-    ActiveEdits, ActiveMediaEdit, AssetKey, BurstMember, ContentEvidence, Decision, Error,
-    FEATURE_CONFIGURATION_VERSION, LocalCapture, ManualProvenance, NoticeKind, PlanHeader,
+    ActiveEdits, ActiveMediaEdit, AssetKey, BurstMember, ChapterMode, ContentEvidence, Decision,
+    Error, FEATURE_CONFIGURATION_VERSION, LocalCapture, ManualProvenance, NoticeKind, PlanHeader,
     PlanNotice, ProjectId, Quality, Revision, RevisionKind, SavedEvent, SavedSlot, Versions,
 };
 
@@ -177,7 +178,7 @@ pub fn regenerate(
         let mut input = prepare(snapshot, &active);
         let plan = engine::plan(&input.candidates, &input.adjustments, &engine_settings)
             .map_err(|_| Error::CorruptData)?;
-        let (slots, notices) = presented(&plan, &mut input, &active)?;
+        let (slots, notices) = presented(&plan, &mut input, &active, settings.chapters.mode)?;
         let counts = status_counts(snapshot, &active, engine_settings.period);
         let hash_gate = settings.hash_gate();
         let settings_payload = serde_json::to_vec(&(settings, hash_gate))?;
@@ -209,6 +210,7 @@ pub fn regenerate(
             max_comparisons_per_item: plan.grouping.max_comparisons_per_item,
             omitted_anchors: plan.grouping.omitted_anchors,
             capped_items: count(plan.grouping.capped_items)?,
+            chapter_count: count(slots.iter().filter(|slot| slot.chapter.is_some()).count())?,
         };
         append_version(
             tx,
@@ -492,6 +494,7 @@ fn presented(
     plan: &engine::Plan,
     input: &mut Prepared,
     active: &ActiveEdits,
+    chapter_mode: ChapterMode,
 ) -> Result<(Vec<SavedSlot>, Vec<PlanNotice>), Error> {
     let logical = |key: engine::ItemKey| {
         let source = AssetKey::from(key);
@@ -506,6 +509,11 @@ fn presented(
         .media
         .iter()
         .filter_map(|edit| Some((edit.base, edit.caption.clone()?)))
+        .collect();
+    let chapter_marks: BTreeMap<_, _> = active
+        .media
+        .iter()
+        .filter_map(|edit| Some((edit.base, edit.chapter.clone()?)))
         .collect();
     let mut slots = Vec::with_capacity(plan.slots.len());
     for (ordinal, slot) in plan.slots.iter().enumerate() {
@@ -525,8 +533,12 @@ fn presented(
             burst_anchor: slot.burst_anchor.map(logical),
             quality: slot.quality.into(),
             caption: captions.get(&selected).cloned(),
+            chapter_mark: chapter_marks.get(&selected).cloned(),
+            chapter: None,
+            chapters_before: 0,
         });
     }
+    assign_chapters(&mut slots, chapter_mode);
     let mut notices = std::mem::take(&mut input.notices);
     notices.extend(plan.review.iter().map(|review| PlanNotice {
         target: logical(review.target),

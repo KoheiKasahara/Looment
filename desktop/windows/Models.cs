@@ -40,13 +40,24 @@ internal sealed record TitleSlide(
 
 internal sealed record MusicInfo(string Format, ulong DurationMs);
 
+/// Divider slides between photos. `Mode` places them automatically by date;
+/// dividers added on individual photos work in every mode.
+internal sealed record ChapterSettings(string Mode = "None", uint DurationMs = 2000, string Theme = "Dark")
+{
+    internal const uint DefaultDurationMs = 2000;
+}
+
+/// The divider shown before a slot, as resolved by the host.
+internal sealed record SlotChapter(string Title, string Subtitle = "", bool Auto = false);
+
 internal sealed record ProjectSettings(
     string Name, WireDay? First, WireDay? Last, uint Target, uint? PerMonth, uint? PerDay,
     uint? PerEvent, bool GroupBursts, string Output,
     uint PhotoDurationMs = 1000, string Transition = "None", uint TransitionDurationMs = 500,
     bool ShowCaptureDate = false, TitleSlide? OpeningSlide = null, TitleSlide? EndingSlide = null,
     string PhotoFit = "Letterbox", string Motion = "None",
-    string SelectionStyle = "Balanced", bool PreferPeople = false)
+    string SelectionStyle = "Balanced", bool PreferPeople = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChapterSettings? Chapters = null)
 {
     internal string PeriodLabel => (First, Last) switch
     {
@@ -57,8 +68,11 @@ internal sealed record ProjectSettings(
     };
     internal uint OpeningMs => OpeningSlide?.DurationMs ?? 0;
     internal uint EndingMs => EndingSlide?.DurationMs ?? 0;
-    internal ulong TotalDurationMs(int photoCount) =>
-        OpeningMs + (ulong)Math.Max(0, photoCount) * PhotoDurationMs + EndingMs;
+    internal uint ChapterMs => Chapters?.DurationMs ?? ChapterSettings.DefaultDurationMs;
+    internal string ChapterMode => Chapters?.Mode ?? "None";
+    internal ulong TotalDurationMs(int photoCount, int chapterCount = 0) =>
+        OpeningMs + (ulong)Math.Max(0, photoCount) * PhotoDurationMs
+        + (ulong)Math.Max(0, chapterCount) * ChapterMs + EndingMs;
 }
 
 internal sealed record ProjectInfo(long Project, long Revision, string Kind, ProjectSettings Settings,
@@ -167,7 +181,7 @@ internal static class BgmPlanner
 
 internal sealed record PlanInfo(long Project, long Revision, string Output, int SlotCount, int NoticeCount,
     int BlockingNotices, int UnresolvedDates, int Unavailable, int PendingFeatures, int Unfilled,
-    ulong Comparisons, uint MaxComparisonsPerItem, ulong OmittedAnchors, int CappedItems);
+    ulong Comparisons, uint MaxComparisonsPerItem, ulong OmittedAnchors, int CappedItems, int ChapterCount = 0);
 
 internal sealed record ProjectView(ProjectInfo Project, PlanInfo? Plan);
 internal sealed record PeoplePreparation(int Processed, long? NextAfter, bool Available);
@@ -218,13 +232,19 @@ internal sealed record Quality(int Sharpness, int Exposure, int Resolution, int 
 
 internal sealed record ManualProvenance(
     string? Decision, int? Order, bool CaptureOverridden, bool EventOverridden,
-    bool BurstSeparated = false, bool CaptionOverridden = false);
+    bool BurstSeparated = false, bool CaptionOverridden = false, bool ChapterOverridden = false);
 
 internal sealed record SelectionSlot(
     int Slot, AssetKey Selected, AssetKey Source, string Reason, ManualProvenance? Manual, Capture? Capture,
-    JsonElement Event, AssetKey? BurstAnchor, Quality Quality, string? Caption = null, string? Format = null)
+    JsonElement Event, AssetKey? BurstAnchor, Quality Quality, string? Caption = null, string? Format = null,
+    SlotChapter? Chapter = null, int ChaptersBefore = 0)
 {
     internal bool IsVideo => Format == "video";
+    internal bool ChapterOverridden => Manual?.ChapterOverridden == true;
+    /// The user removed the automatic divider before this photo.
+    internal bool ChapterHidden => ChapterOverridden && Chapter is null;
+    /// Dividers that play before this photo starts, including its own.
+    internal int ChaptersThrough => ChaptersBefore + (Chapter is null ? 0 : 1);
     public string Number => (Slot + 1).ToString("00", CultureInfo.InvariantCulture);
     public string Label => $"{Number}　{(IsVideo ? "動画 ・ " : "")}{Capture?.ShortLabel ?? Selected.Label}";
     public string Description => $"{Labels.Reason(Reason)} ・ {Capture?.ShortLabel ?? "撮影日時不明"}";
@@ -400,7 +420,8 @@ internal sealed class PhotoCard(
     AssetKey? asset, AssetKey? thumbnailKey, string label, string description,
     bool selected = false, Quality? quality = null, int? selectionSlot = null,
     string? cardTitle = null, string? cardSubtitle = null, string? badgeText = null,
-    bool excluded = false, bool hasSelectionState = false, bool? hasManualEdit = null, bool isVideo = false) : INotifyPropertyChanged
+    bool excluded = false, bool hasSelectionState = false, bool? hasManualEdit = null, bool isVideo = false,
+    string? chapterText = null) : INotifyPropertyChanged
 {
     private BitmapSource? _thumbnail;
     internal AssetKey? Asset { get; } = asset;
@@ -421,6 +442,9 @@ internal sealed class PhotoCard(
     public bool IsExcludedBadge => Excluded;
     public bool IsUnselectedDim => HasSelectionState && !Selected;
     public bool IsVideo { get; } = isVideo;
+    /// A divider shown before this photo in the play order.
+    public string ChapterText { get; } = chapterText ?? "";
+    public bool HasChapter => !string.IsNullOrEmpty(ChapterText);
     public BitmapSource? Thumbnail
     {
         get => _thumbnail;
@@ -458,4 +482,17 @@ internal static class Edits
 
     internal static object Caption(AssetKey asset, string? caption) =>
         Media(asset, "Caption", string.IsNullOrWhiteSpace(caption) ? null : caption.Trim());
+
+    /// A divider with this text before the photo, replacing any automatic one.
+    internal static object Chapter(AssetKey asset, string title, string subtitle) =>
+        Media(asset, "Chapter", new Dictionary<string, object>
+        {
+            ["Title"] = new { title = title.Trim(), subtitle = subtitle.Trim() }
+        });
+
+    /// No divider before the photo, even where the automatic rule would add one.
+    internal static object HideChapter(AssetKey asset) => Media(asset, "Chapter", "Hidden");
+
+    /// Follow the automatic rule again.
+    internal static object AutoChapter(AssetKey asset) => Media(asset, "Chapter", null);
 }

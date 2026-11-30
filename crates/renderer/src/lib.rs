@@ -180,6 +180,9 @@ pub struct Slot {
     pub capture_label: Option<String>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub kind: SlotKind,
+    /// A divider slide shown just before this slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chapter: Option<TitleSlide>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -259,7 +262,15 @@ impl RenderPlan {
         let opening = self.opening_slide.as_ref().map_or(0, |s| s.duration_ms);
         let ending = self.ending_slide.as_ref().map_or(0, |s| s.duration_ms);
         let photos = (self.slots.len() as u32).saturating_mul(self.photo_duration_ms);
-        opening.saturating_add(photos).saturating_add(ending)
+        let chapters = self
+            .slots
+            .iter()
+            .filter_map(|slot| slot.chapter.as_ref())
+            .fold(0_u32, |sum, slide| sum.saturating_add(slide.duration_ms));
+        opening
+            .saturating_add(photos)
+            .saturating_add(chapters)
+            .saturating_add(ending)
     }
 
     pub fn total_frames(&self) -> u32 {
@@ -271,6 +282,7 @@ impl RenderPlan {
             && self.transition == Transition::None
             && self.opening_slide.is_none()
             && self.ending_slide.is_none()
+            && self.slots.iter().all(|slot| slot.chapter.is_none())
     }
 
     fn validate(&self) -> Result<(), Error> {
@@ -308,6 +320,7 @@ impl RenderPlan {
                     || slot.capture_label.as_ref().is_some_and(|text| {
                         text.trim().is_empty() || text.contains('\0') || text.chars().count() > 40
                     })
+                    || slot.chapter.as_ref().is_some_and(|slide| !slide.valid())
             })
             || [
                 &self.versions.normalization,
@@ -641,6 +654,10 @@ impl Renderer {
             for slot in &manifest.plan.slots {
                 runner.check()?;
                 control.set(Phase::Stage, slot.position, slots);
+                if let Some(chapter) = &slot.chapter {
+                    sources.push(stream::Source::Slide(chapter.clone()));
+                    lengths.push((chapter.duration_ms / DURATION_STEP_MS) * 3);
+                }
                 let stem = format!("seg-{:06}", slot.position + 1);
                 let text = stream::Text {
                     caption: slot.caption.clone(),
@@ -717,6 +734,17 @@ impl Renderer {
                 for slot in &manifest.plan.slots {
                     runner.check()?;
                     control.set(Phase::Stage, slot.position, slots);
+                    if let Some(chapter) = &slot.chapter {
+                        let pixels = text::render_title_slide(chapter, manifest.dimensions)?;
+                        let path = attempt
+                            .path()
+                            .join(format!("seg-{:06}-chapter.ppm", slot.position + 1));
+                        write_ppm_file(&path, &pixels, manifest.dimensions)?;
+                        segments.push(TimelineSegment {
+                            base_ppm: path,
+                            duration_frames: (chapter.duration_ms / DURATION_STEP_MS) * 3,
+                        });
+                    }
                     let stem = format!("seg-{:06}", slot.position + 1);
                     let reused = stage.process(slot, &stem, &mut locate)?;
                     reused_frames += usize::from(reused);
