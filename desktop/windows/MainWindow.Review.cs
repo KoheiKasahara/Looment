@@ -285,12 +285,16 @@ public partial class MainWindow
                 ? $"{Labels.Reason(slot.Reason)} ・ {slot.Quality.Label}"
                 : $"文字「{slot.Caption}」 ・ {Labels.Reason(slot.Reason)}";
             string pinPrefix = slot.Manual?.Decision == "Pin" ? "★ " : "";
+            string insight = slot.Insight;
             return new PhotoCard(slot.Selected, slot.Source,
-                slot.Label, $"{slot.Description}\n{slot.Quality.Label}", selected: true, slot.Quality,
+                slot.Label, string.IsNullOrEmpty(insight)
+                    ? $"{slot.Description}\n{slot.Quality.Label}"
+                    : $"{slot.Description}\n選んだ理由：{insight}\n{slot.Quality.Label}",
+                selected: true, slot.Quality,
                 cardTitle: slot.Capture?.ShortLabel ?? slot.Selected.Label,
                 cardSubtitle: subtitle,
                 badgeText: $"{pinPrefix}#{slot.Slot + 1} ({DurationFormatting.Clock(startMs)})",
-                isVideo: slot.IsVideo);
+                isVideo: slot.IsVideo, insight: insight);
         }).ToList();
         TimelineList.ItemsSource = slotCards;
         TimelineList.SelectedIndex = _slots.Count > 0 ? 0 : -1;
@@ -340,10 +344,10 @@ public partial class MainWindow
             BurstList.SelectedIndex = 0;
         }
         BurstSummary.Text = members.Count == 0
-            ? "連写の候補がまだありません。「自動で選び直す」を押すと確認できます。"
+            ? "連写・似た写真の候補がまだありません。「自動で選び直す」を押すと確認できます。"
             : members.Count == 1 && after is null && page.NextAfter is null
-                ? "この写真と同じ連写の候補はほかにありません。"
-                : "同じ場面で撮られた連写写真です。気に入ったものを選んで「この写真に入れ替える」を押せます。";
+                ? "この写真と同じ連写・似た写真の候補はほかにありません。"
+                : "同じ場面で撮られた連写や、撮り直した似た写真です。気に入ったものを選んで「この写真に入れ替える」を押せます。";
     }
 
     private async Task LoadNoticesAsync(long? after)

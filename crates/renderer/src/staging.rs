@@ -243,43 +243,20 @@ impl Stage<'_> {
         (bytes.len() as u64 == length && hash == saved.pcm_sha256).then_some(bytes)
     }
 
-    /// Copy the music file into the attempt and keep the copy only if the
-    /// same stream matches the frozen length and SHA-256.
     fn snapshot_soundtrack(
         &self,
         track: &Soundtrack,
         path: &Path,
         copy: &str,
     ) -> Result<(), Error> {
-        let local = |error| match error {
-            Error::Io(_) => Error::SoundtrackUnavailable,
-            Error::UnsafePath => Error::SoundtrackUnsafePath,
-            other => other,
-        };
-        let name = path.file_name().ok_or(Error::SoundtrackUnsafePath)?;
-        let parent = Directory::open(path.parent().ok_or(Error::SoundtrackUnsafePath)?, true)
-            .map_err(local)?;
-        // Never feed the encoder its own binaries or another job's files.
-        if parent.path().starts_with(self.work_root) || parent.path().starts_with(self.encoder_root)
-        {
-            return Err(Error::SoundtrackUnsafePath);
-        }
-        let mut input = parent.read(name).map_err(local)?;
-        if input.metadata()?.len() != track.byte_length {
-            return Err(Error::SoundtrackChanged);
-        }
-        let mut copy = File::create_new(self.attempt.path().join(copy))?;
-        let digest = transfer(&mut input, &mut copy, track.byte_length, || {
-            self.runner.check()
-        })
-        .map_err(|error| match error {
-            Error::InvalidManifest => Error::SoundtrackChanged,
-            other => other,
-        })?;
-        if digest != track.sha256 {
-            return Err(Error::SoundtrackChanged);
-        }
-        Ok(())
+        snapshot_music(
+            self.runner,
+            self.attempt,
+            [self.work_root, self.encoder_root],
+            track,
+            path,
+            copy,
+        )
     }
 
     fn write_ppm(
@@ -435,7 +412,63 @@ pub(crate) fn open_approved_source(
 
 /// Attempt file name of the `index`th music track (the first keeps its
 /// original name).
-fn soundtrack_input(index: usize) -> String {
+/// Copy the music file into `attempt` and keep the copy only if the same
+/// stream matches the frozen length and SHA-256. Files inside `forbidden`
+/// (the work area and the encoder suite) are never read.
+pub(crate) fn snapshot_music(
+    runner: &Runner<'_>,
+    attempt: &Directory,
+    forbidden: [&Path; 2],
+    track: &Soundtrack,
+    path: &Path,
+    copy: &str,
+) -> Result<(), Error> {
+    let local = |error| match error {
+        Error::Io(_) => Error::SoundtrackUnavailable,
+        Error::UnsafePath => Error::SoundtrackUnsafePath,
+        other => other,
+    };
+    let name = path.file_name().ok_or(Error::SoundtrackUnsafePath)?;
+    let parent =
+        Directory::open(path.parent().ok_or(Error::SoundtrackUnsafePath)?, true).map_err(local)?;
+    // Never feed the encoder its own binaries or another job's files.
+    if forbidden.iter().any(|root| parent.path().starts_with(root)) {
+        return Err(Error::SoundtrackUnsafePath);
+    }
+    let mut input = parent.read(name).map_err(local)?;
+    if input.metadata()?.len() != track.byte_length {
+        return Err(Error::SoundtrackChanged);
+    }
+    let mut copy = File::create_new(attempt.path().join(copy))?;
+    let digest =
+        transfer(&mut input, &mut copy, track.byte_length, || runner.check()).map_err(|error| {
+            match error {
+                Error::InvalidManifest => Error::SoundtrackChanged,
+                other => other,
+            }
+        })?;
+    if digest != track.sha256 {
+        return Err(Error::SoundtrackChanged);
+    }
+    Ok(())
+}
+
+/// Beats of the prepared `audio.pcm` in `attempt`, read in pieces.
+pub(crate) fn pcm_beats(attempt: &Directory) -> Result<looment_frames::beats::Beats, Error> {
+    let mut pcm = attempt.read(OsStr::new("audio.pcm"))?;
+    let mut envelope = looment_frames::beats::OnsetEnvelope::new();
+    let mut buffer = vec![0_u8; 1 << 20];
+    loop {
+        let read = pcm.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        envelope.push(&buffer[..read]);
+    }
+    Ok(envelope.finish())
+}
+
+pub(crate) fn soundtrack_input(index: usize) -> String {
     if index == 0 {
         "soundtrack.bin".into()
     } else {

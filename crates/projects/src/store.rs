@@ -633,6 +633,8 @@ pub fn manifest_seed(
         ending_slide: settings.ending_slide,
         photo_fit: settings.photo_fit,
         motion: settings.motion,
+        beat_sync: settings.beat_sync,
+        export_quality: settings.export_quality,
         assets,
     })
 }

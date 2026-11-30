@@ -156,7 +156,7 @@ fn seed_real_index() -> Result<(), Box<dyn std::error::Error>> {
                 location.execute([id])?;
                 if choose.is_some() {
                     adopted.push(selection_item(SelectionRow { media_id: MediaId(id), revision_id: RevisionId(id),
-                        available: true, exact_content: Some(evidence), capture: Some(capture), features: Some(features) }));
+                        available: true, exact_content: Some(evidence), capture: Some(capture), features: Some(features), place_e4: None }));
                 }
             }
         }

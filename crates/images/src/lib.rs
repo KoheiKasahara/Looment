@@ -199,6 +199,10 @@ pub struct Analysis<'a> {
     pub sha256: [u8; 32],
     pub dhash: [u8; 8],
     pub phash: [u8; 8],
+    /// The recorded GPS position in 1/10,000 degree (latitude, longitude).
+    /// Kept only in the catalog to tell places apart; never written to
+    /// thumbnails or exported videos.
+    pub gps_e4: Option<(i32, i32)>,
     thumbnail: Vec<u8>,
     thumbnail_luma: image::GrayImage,
     reservation: Reservation<'a>,
@@ -264,6 +268,7 @@ pub fn analyze<'a>(path: &Path, budget: &'a WorkerBudget) -> Result<Analysis<'a>
         sha256,
         dhash,
         phash,
+        gps_e4: metadata.gps_e4,
         thumbnail: normalize::encode(thumbnail)?,
         thumbnail_luma,
         reservation,
@@ -322,6 +327,7 @@ pub fn analyze_video<'a>(
         sha256,
         dhash,
         phash,
+        gps_e4: None,
         thumbnail: normalize::encode(thumbnail)?,
         thumbnail_luma,
         reservation,
