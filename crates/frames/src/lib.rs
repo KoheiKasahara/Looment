@@ -1,9 +1,10 @@
 //! Platform-independent frame math for the streaming renderer: the per-frame
 //! timeline (cuts, transitions and fades), slow zoom-and-pan over still
-//! photos, and fixed text overlays applied on top of moving pictures.
+//! photos, fixed text overlays applied on top of moving pictures, the
+//! soundtrack filters, and beat tracking that moves cuts onto the music.
 //!
-//! Everything here works on packed RGB8 buffers and is deterministic, so the
-//! same plan always produces the same frames.
+//! Everything here works on packed RGB8 buffers or s16le PCM and is
+//! deterministic, so the same plan always produces the same frames.
 
 pub mod audio;
 pub mod beats;

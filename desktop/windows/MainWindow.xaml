@@ -1226,17 +1226,17 @@
                                             </Grid.RowDefinitions>
                                             <ComboBox x:Name="BurstSlotPicker" DisplayMemberPath="Label" MinHeight="34" Margin="0,0,0,6"
                                                       AutomationProperties.Name="入れ替える採用枠" SelectionChanged="BurstSlotChanged"/>
-                                            <TextBlock x:Name="BurstSummary" Grid.Row="1" Text="連写から別のベストショットに入れ替えられます。"
+                                            <TextBlock x:Name="BurstSummary" Grid.Row="1" Text="連写や撮り直した似た写真から、別のベストショットに入れ替えられます。"
                                                        Style="{StaticResource Caption}" Margin="2,0,0,6"/>
                                             <ListBox x:Name="BurstList" Grid.Row="2" ItemTemplate="{StaticResource PhotoTemplate}"
-                                                     AutomationProperties.Name="同じ連写の写真" SelectionChanged="ReviewPhotoSelected"
+                                                     AutomationProperties.Name="同じ連写・似た写真" SelectionChanged="ReviewPhotoSelected"
                                                      KeyDown="BurstListKey"/>
                                             <WrapPanel Grid.Row="3" Margin="0,8,0,0">
                                                 <Button x:Name="SwapButton" Content="この写真に入れ替える" Style="{StaticResource Primary}" Click="SwapBurst"
                                                         local:UiHints.Icon="{StaticResource IconSwap}"/>
                                                 <Button x:Name="SplitBurstButton" Content="別の場面として分ける" Style="{StaticResource GhostButton}"
                                                         local:UiHints.Icon="{StaticResource IconSplit}"
-                                                        Click="SplitBurst" ToolTip="似ているけれど別の場面だった場合、連写のまとまりから切り離します"/>
+                                                        Click="SplitBurst" ToolTip="似ているけれど別の場面だった場合、連写・似た写真のまとまりから切り離します"/>
                                                 <Button x:Name="NextBurstButton" Content="次へ →" Style="{StaticResource GhostButton}" Click="NextBurst"/>
                                             </WrapPanel>
                                         </Grid>
