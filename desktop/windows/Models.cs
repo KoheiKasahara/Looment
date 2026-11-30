@@ -40,13 +40,17 @@ internal sealed record TitleSlide(
 
 internal sealed record MusicInfo(string Format, ulong DurationMs);
 
+/// Photo lengths (30 fps frames) with the cuts moved onto the BGM's beats.
+internal sealed record BeatCuts(List<uint> PhotoFrames, uint? TempoBpm, uint OnBeat);
+
 internal sealed record ProjectSettings(
     string Name, WireDay? First, WireDay? Last, uint Target, uint? PerMonth, uint? PerDay,
     uint? PerEvent, bool GroupBursts, string Output,
     uint PhotoDurationMs = 1000, string Transition = "None", uint TransitionDurationMs = 500,
     bool ShowCaptureDate = false, TitleSlide? OpeningSlide = null, TitleSlide? EndingSlide = null,
     string PhotoFit = "Letterbox", string Motion = "None",
-    string SelectionStyle = "Balanced", bool PreferPeople = false)
+    string SelectionStyle = "Balanced", bool PreferPeople = false,
+    bool BeatSync = false, string ExportQuality = "Standard")
 {
     internal string PeriodLabel => (First, Last) switch
     {
@@ -220,14 +224,21 @@ internal sealed record ManualProvenance(
     string? Decision, int? Order, bool CaptureOverridden, bool EventOverridden,
     bool BurstSeparated = false, bool CaptionOverridden = false);
 
+/// Why an automatic choice stood out; absent in plans saved by earlier versions.
+internal sealed record SlotDetail(
+    uint GroupSize, int SimilarScenes, uint SceneChoices, bool AvoidedShake, bool People, bool NewPlace);
+
 internal sealed record SelectionSlot(
     int Slot, AssetKey Selected, AssetKey Source, string Reason, ManualProvenance? Manual, Capture? Capture,
-    JsonElement Event, AssetKey? BurstAnchor, Quality Quality, string? Caption = null, string? Format = null)
+    JsonElement Event, AssetKey? BurstAnchor, Quality Quality, string? Caption = null, string? Format = null,
+    SlotDetail? Detail = null)
 {
     internal bool IsVideo => Format == "video";
     public string Number => (Slot + 1).ToString("00", CultureInfo.InvariantCulture);
     public string Label => $"{Number}　{(IsVideo ? "動画 ・ " : "")}{Capture?.ShortLabel ?? Selected.Label}";
     public string Description => $"{Labels.Reason(Reason)} ・ {Capture?.ShortLabel ?? "撮影日時不明"}";
+    /// Short, plain reasons for the choice ("連写 5 枚から1枚" ...), or "" when there is nothing to add.
+    public string Insight => Labels.Insight(Reason, Detail);
 }
 
 internal sealed record BurstMember(int Index, AssetKey Asset, AssetKey Source, bool Selected, Quality Quality);
@@ -400,7 +411,8 @@ internal sealed class PhotoCard(
     AssetKey? asset, AssetKey? thumbnailKey, string label, string description,
     bool selected = false, Quality? quality = null, int? selectionSlot = null,
     string? cardTitle = null, string? cardSubtitle = null, string? badgeText = null,
-    bool excluded = false, bool hasSelectionState = false, bool? hasManualEdit = null, bool isVideo = false) : INotifyPropertyChanged
+    bool excluded = false, bool hasSelectionState = false, bool? hasManualEdit = null, bool isVideo = false,
+    string? insight = null) : INotifyPropertyChanged
 {
     private BitmapSource? _thumbnail;
     internal AssetKey? Asset { get; } = asset;
@@ -417,6 +429,8 @@ internal sealed class PhotoCard(
     public string CardSubtitle { get; } = cardSubtitle ?? description;
     public string BadgeText { get; } = badgeText ?? "";
     public bool HasBadge => !string.IsNullOrEmpty(BadgeText);
+    public string Insight { get; } = insight ?? "";
+    public bool HasInsight => !string.IsNullOrEmpty(Insight);
     public bool IsSelectedBadge => Selected;
     public bool IsExcludedBadge => Excluded;
     public bool IsUnselectedDim => HasSelectionState && !Selected;

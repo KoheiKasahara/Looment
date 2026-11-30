@@ -10,7 +10,7 @@ use std::{
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Control, Error, Phase, Preset, probe,
+    Control, Error, Phase, Preset, Quality, probe,
     soundtrack::{SAMPLE_RATE, SoundtrackFormat, fade_out_samples, samples_for_duration_ms},
     winfs::Directory,
     winjob::Runner,
@@ -217,6 +217,7 @@ impl VerifiedEncoder {
         runner: &Runner<'_>,
         work: &Directory,
         preset: Preset,
+        quality: Quality,
         input_framerate: &str,
         frames: u32,
         soundtrack: bool,
@@ -240,7 +241,7 @@ impl VerifiedEncoder {
             "-i",
             "%06d.ppm",
         ];
-        let args = self.output_args(inputs, preset, frames, soundtrack)?;
+        let args = self.output_args(inputs, preset, quality, frames, soundtrack)?;
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let mut last_frame = 0;
         runner.run(&self.ffmpeg, work.path(), &args, Phase::Encode, 0, || {
@@ -260,6 +261,7 @@ impl VerifiedEncoder {
         runner: &Runner<'_>,
         work: &Directory,
         preset: Preset,
+        quality: Quality,
         frames: u32,
         soundtrack: bool,
         feed: impl FnOnce(&mut File) -> Result<(), Error> + Send,
@@ -289,7 +291,7 @@ impl VerifiedEncoder {
             "-i",
             "pipe:0",
         ];
-        let args = self.output_args(inputs, preset, frames, soundtrack)?;
+        let args = self.output_args(inputs, preset, quality, frames, soundtrack)?;
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         runner.run_with_input(&self.ffmpeg, work.path(), &args, Phase::Encode, || {}, feed)
     }
@@ -298,6 +300,7 @@ impl VerifiedEncoder {
         &self,
         inputs: &[&str],
         preset: Preset,
+        quality: Quality,
         frames: u32,
         soundtrack: bool,
     ) -> Result<Vec<String>, Error> {
@@ -306,6 +309,7 @@ impl VerifiedEncoder {
         }
         let (width, height) = preset.dimensions();
         let aspect = format!("{width}:{height}");
+        let filter = video_filter(preset, quality);
         let frames_arg = frames.to_string();
         let sample_rate = SAMPLE_RATE.to_string();
         let streams: &[&str] = if soundtrack {
@@ -354,13 +358,13 @@ impl VerifiedEncoder {
         };
         let video: &[&str] = &[
             "-vf",
-            "scale=out_color_matrix=bt709,format=nv12,fps=30",
+            &filter,
             "-c:v",
             "h264_mf",
             "-hw_encoding",
             "0",
             "-b:v",
-            "6M",
+            quality.video_bitrate(),
             "-frames:v",
             &frames_arg,
             "-aspect",
@@ -493,7 +497,7 @@ impl VerifiedEncoder {
         &self,
         runner: &Runner<'_>,
         work: &Directory,
-        preset: Preset,
+        dimensions: (u32, u32),
         duration_ms: u32,
         soundtrack: bool,
         control: &Control,
@@ -535,7 +539,7 @@ impl VerifiedEncoder {
             limit,
             || {},
         )?;
-        probe::verify(&bytes, preset, duration_ms, soundtrack)?;
+        probe::verify(&bytes, dimensions, duration_ms, soundtrack)?;
 
         control.set(Phase::Decode, 0, 0);
         let streams: &[&str] = if soundtrack {
@@ -579,6 +583,17 @@ impl VerifiedEncoder {
     pub(crate) fn directory(&self) -> &Path {
         self.directory.path()
     }
+}
+
+/// The output filter: BT.709 4:2:0 at 30 fps, scaled down (Lanczos) for the
+/// light quality. Standard and High keep the earlier filter exactly.
+pub(crate) fn video_filter(preset: Preset, quality: Quality) -> String {
+    let base = "out_color_matrix=bt709,format=nv12,fps=30";
+    if quality.output_dimensions(preset) == preset.dimensions() {
+        return format!("scale={base}");
+    }
+    let (width, height) = quality.output_dimensions(preset);
+    format!("scale=w={width}:h={height}:flags=lanczos:{base}")
 }
 
 fn progress_frame(work: &Directory) -> Option<u32> {

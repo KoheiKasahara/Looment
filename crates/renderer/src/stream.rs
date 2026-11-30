@@ -17,7 +17,7 @@ use image::RgbImage;
 use looment_frames::{Frame, KenBurns, Layer, Overlay, Timeline, TransitionKind};
 
 use crate::{
-    Control, Error, Phase, PhotoFit, Preset, TitleSlide, Transition, VerifiedEncoder,
+    Control, Error, Phase, PhotoFit, Preset, Quality, TitleSlide, Transition, VerifiedEncoder,
     compose::read_ppm_rgb, text, winfs::Directory, winjob::Runner,
 };
 
@@ -45,6 +45,7 @@ pub(crate) struct Job<'a> {
     pub runner: &'a Runner<'a>,
     pub attempt: &'a Directory,
     pub preset: Preset,
+    pub quality: Quality,
     pub fit: PhotoFit,
     pub transition: Transition,
     pub transition_duration_ms: u32,
@@ -79,8 +80,9 @@ pub(crate) fn render(job: &Job<'_>, sources: Vec<Source>, lengths: &[u32]) -> Re
         Transition::SlideLeft => Some(TransitionKind::SlideLeft),
     }
     .map(|kind| (kind, job.transition_duration_ms));
-    let timeline = Timeline::new(lengths, transition, job.has_opening, job.has_ending)
-        .ok_or(Error::InvalidManifest)?;
+    let timeline =
+        Timeline::with_frame_lengths(lengths, transition, job.has_opening, job.has_ending)
+            .ok_or(Error::InvalidManifest)?;
     if sources.len() != lengths.len() {
         return Err(Error::InvalidManifest);
     }
@@ -90,6 +92,7 @@ pub(crate) fn render(job: &Job<'_>, sources: Vec<Source>, lengths: &[u32]) -> Re
         job.runner,
         job.attempt,
         job.preset,
+        job.quality,
         total,
         job.soundtrack,
         |stdin| {

@@ -5,20 +5,24 @@ mod allocate;
 mod exact;
 mod features;
 mod group;
+mod place;
 mod spread;
 mod time;
 
 pub use allocate::{
-    Adjustment, ManualDecision, MediaAdjustment, Plan, Review, ReviewReason, Slot, SlotReason, plan,
+    Adjustment, ManualDecision, MediaAdjustment, Plan, Review, ReviewReason, Slot, SlotDetail,
+    SlotReason, plan,
 };
 pub use exact::{ExactCandidate, ExactGroup, ExactReport, IoStage, ReadStats, find_exact};
 pub use features::{FEATURE_VERSION, Features, GrayTile, Metrics, Texture, hamming};
 pub use group::{
-    Burst, EventKey, GroupNote, GroupReason, Grouping, GroupingStats, Similarity, group,
+    Burst, EventKey, GroupNote, GroupReason, Grouping, GroupingStats, SimilarScenes, Similarity,
+    group,
 };
+pub use place::GeoPoint;
 pub use time::{Capture, CivilTime, Day, Period};
 
-pub const SELECTION_VERSION: &str = "looment-selection-v5";
+pub const SELECTION_VERSION: &str = "looment-selection-v6";
 pub const IMAGE_NORMALIZATION_VERSION: &str = looment_images::NORMALIZATION_VERSION;
 pub const IMAGE_HASH_VERSION: &str = looment_images::HASH_VERSION;
 
@@ -54,6 +58,8 @@ pub struct Candidate {
     pub sequence: Option<(u32, u64)>,
     /// Local detection hint. Zero also covers unavailable or unexamined thumbnails.
     pub people_score: u16,
+    /// Where the picture was taken, when the camera recorded it.
+    pub place: Option<GeoPoint>,
 }
 
 /// Added for pictures without heavy camera shake. Larger than every other
@@ -103,6 +109,11 @@ pub struct Settings {
     pub max_anchors: u16,
     pub style: SelectionStyle,
     pub prefer_people: bool,
+    /// Fold similar compositions shot minutes apart in one scene, as well as
+    /// bursts. `None` keeps every burst as its own candidate.
+    pub similar_scenes: Option<SimilarScenes>,
+    /// Start a new scene when the camera moved to another place.
+    pub split_by_place: bool,
 }
 
 impl Settings {
@@ -120,6 +131,8 @@ impl Settings {
             max_anchors: 32,
             style: SelectionStyle::Balanced,
             prefer_people: false,
+            similar_scenes: None,
+            split_by_place: false,
         }
     }
 }

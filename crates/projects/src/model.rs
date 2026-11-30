@@ -7,6 +7,7 @@ pub const MANIFEST_SEED_VERSION: u32 = 1;
 pub const FEATURE_CONFIGURATION_VERSION: u32 = 1;
 pub const PAGE_LIMIT: u32 = 500;
 const ANCHOR_LIMIT: u16 = 32;
+const SIMILAR_SCENE_DISTANCE: u8 = 6;
 
 pub const VIDEO_FPS: u16 = 30;
 pub const DEFAULT_PHOTO_DURATION_MS: u32 = 1000;
@@ -230,6 +231,16 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
+/// Picture quality and size of the exported MP4. The frames are composed in
+/// 1080p; `Light` scales them to 720p for small files, `High` spends more bits.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum ExportQuality {
+    Light,
+    #[default]
+    Standard,
+    High,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub enum SelectionStyle {
     #[default]
@@ -276,6 +287,11 @@ pub struct ProjectSettings {
     pub photo_fit: PhotoFit,
     #[serde(default, skip_serializing_if = "is_default")]
     pub motion: Motion,
+    /// Move the cuts between photos onto nearby beats of the BGM.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub beat_sync: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub export_quality: ExportQuality,
 }
 
 impl ProjectSettings {
@@ -300,6 +316,8 @@ impl ProjectSettings {
             ending_slide: None,
             photo_fit: PhotoFit::Letterbox,
             motion: Motion::None,
+            beat_sync: false,
+            export_quality: ExportQuality::Standard,
         }
     }
 
@@ -351,6 +369,13 @@ impl ProjectSettings {
                     }
                 }),
             max_anchors: ANCHOR_LIMIT,
+            // "Pick the best of bursts and similar pictures" also folds the
+            // same view shot again a few minutes later.
+            similar_scenes: self.group_bursts.then_some(engine::SimilarScenes {
+                max_dhash: SIMILAR_SCENE_DISTANCE,
+                max_phash: SIMILAR_SCENE_DISTANCE,
+            }),
+            split_by_place: true,
         })
     }
 
@@ -556,6 +581,39 @@ pub struct SavedSlot {
     pub quality: Quality,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
+    /// Why the picture stood out. Absent in plans saved before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<SlotDetail>,
+}
+
+/// Description of an automatic choice, shown next to it in the app.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SlotDetail {
+    /// Pictures this choice stands for (its burst and similar compositions).
+    pub group_size: u32,
+    /// Bursts of similar compositions folded into the group (1 = none).
+    pub similar_scenes: u16,
+    /// Candidates in the same scene after folding; 0 when undated.
+    pub scene_choices: u32,
+    /// A higher-scoring but shaken picture of the group was passed over.
+    pub avoided_shake: bool,
+    /// Picked with the people preference and shows people prominently.
+    pub people: bool,
+    /// The scene began where the camera moved to another place.
+    pub new_place: bool,
+}
+
+impl From<engine::SlotDetail> for SlotDetail {
+    fn from(detail: engine::SlotDetail) -> Self {
+        Self {
+            group_size: detail.group_size,
+            similar_scenes: detail.similar_scenes,
+            scene_choices: detail.scene_choices,
+            avoided_shake: detail.avoided_shake,
+            people: detail.people,
+            new_place: detail.new_place,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -678,5 +736,9 @@ pub struct ManifestSeed {
     pub photo_fit: PhotoFit,
     #[serde(default, skip_serializing_if = "is_default")]
     pub motion: Motion,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub beat_sync: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub export_quality: ExportQuality,
     pub assets: Vec<ManifestAsset>,
 }

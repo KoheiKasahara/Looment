@@ -97,7 +97,30 @@ pub struct Slot {
     pub burst_anchor: Option<ItemKey>,
     pub reason: SlotReason,
     pub quality: Metrics,
+    pub detail: SlotDetail,
 }
+
+/// Why this picture stood out, for showing next to the choice. Only
+/// describes the plan; nothing here changes what is chosen.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SlotDetail {
+    /// Pictures this choice stands for: its burst and similar compositions
+    /// (1 when it was alone).
+    pub group_size: u32,
+    /// Bursts of similar compositions folded into its group (1 = none).
+    pub similar_scenes: u16,
+    /// Candidates (after folding) in the same scene; 0 when undated.
+    pub scene_choices: u32,
+    /// A sharper-scoring picture of the group was passed over for camera shake.
+    pub avoided_shake: bool,
+    /// Chosen with the people preference and shows people prominently.
+    pub people: bool,
+    /// Its scene began where the camera moved to another place.
+    pub new_place: bool,
+}
+
+/// People scores at or above this count as "shows people" in the detail.
+const PEOPLE_DETAIL: u16 = 300;
 
 #[derive(Debug)]
 pub struct Plan {
@@ -259,6 +282,7 @@ pub fn plan(
 
     let mut slots = allocation.slots;
     apply_order(&mut slots, &edits.valid, &by_key, &mut review);
+    describe(&mut slots, &grouping.bursts, &by_key, settings);
     review.sort_unstable();
     unresolved_dates.sort_unstable();
     unavailable.sort_unstable();
@@ -323,6 +347,7 @@ struct Prepared<'a> {
     capture: Option<CivilTime>,
     event: Option<i64>,
     separate_burst: bool,
+    manual: bool,
 }
 
 impl<'a> Prepared<'a> {
@@ -334,6 +359,7 @@ impl<'a> Prepared<'a> {
                 .or(candidate.capture.time()),
             event: edit.and_then(|edit| edit.event),
             separate_burst: edit.is_some_and(|edit| edit.separate_burst),
+            manual: edit.is_some_and(|edit| edit.reason().is_some()),
         }
     }
 
@@ -346,6 +372,7 @@ impl<'a> Prepared<'a> {
             burst_anchor: None,
             reason,
             quality: self.candidate.features.quality,
+            detail: SlotDetail::default(),
         }
     }
 
@@ -355,6 +382,7 @@ impl<'a> Prepared<'a> {
             time: self.capture?,
             event: self.event,
             separate_burst: self.separate_burst,
+            manual: self.manual,
         })
     }
 
@@ -749,5 +777,55 @@ fn apply_order(
     }
     for (index, slot) in ordered.into_iter().enumerate() {
         slots[index] = slot.expect("all slots retained");
+    }
+}
+
+fn describe(
+    slots: &mut [Slot],
+    bursts: &[crate::Burst],
+    candidates: &BTreeMap<ItemKey, &Candidate>,
+    settings: &Settings,
+) {
+    let by_anchor: BTreeMap<_, _> = bursts.iter().map(|burst| (burst.anchor, burst)).collect();
+    let mut scene_choices: BTreeMap<EventKey, u32> = BTreeMap::new();
+    for burst in bursts {
+        *scene_choices.entry(burst.event).or_default() += 1;
+    }
+    for slot in slots {
+        let burst = slot.burst_anchor.and_then(|anchor| by_anchor.get(&anchor));
+        let own = slot.quality;
+        let avoided_shake = burst.is_some_and(|burst| {
+            let sharpest = burst
+                .members
+                .iter()
+                .filter_map(|key| candidates.get(key))
+                .map(|member| member.features.quality.sharpness)
+                .max()
+                .unwrap_or_default();
+            !own.shaken(sharpest)
+                && burst
+                    .members
+                    .iter()
+                    .filter(|&&key| key != slot.key)
+                    .filter_map(|key| candidates.get(key))
+                    .any(|member| {
+                        let quality = member.features.quality;
+                        quality.shaken(sharpest) && quality.weighted() > own.weighted()
+                    })
+        });
+        slot.detail = SlotDetail {
+            group_size: burst.map_or(1, |burst| burst.members.len() as u32),
+            similar_scenes: burst.map_or(1, |burst| burst.scenes),
+            scene_choices: slot
+                .event
+                .and_then(|event| scene_choices.get(&event).copied())
+                .unwrap_or(0),
+            avoided_shake,
+            people: settings.prefer_people
+                && candidates
+                    .get(&slot.key)
+                    .is_some_and(|candidate| candidate.people_score >= PEOPLE_DETAIL),
+            new_place: burst.is_some_and(|burst| burst.moved),
+        };
     }
 }

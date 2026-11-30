@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::{
-    Error, FPS, Preset,
+    Error, FPS,
     soundtrack::{CHANNELS, SAMPLE_RATE, samples_for_duration_ms},
 };
 
@@ -82,7 +82,7 @@ fn stream_tags_allowed(tags: &BTreeMap<String, String>) -> bool {
 
 pub(crate) fn verify(
     bytes: &[u8],
-    preset: Preset,
+    dimensions: (u32, u32),
     duration_ms: u32,
     soundtrack: bool,
 ) -> Result<(), Error> {
@@ -115,7 +115,7 @@ pub(crate) fn verify(
         || stream.codec_name != "h264"
         || stream.codec_tag_string != "avc1"
         || stream.pix_fmt != "yuv420p"
-        || (stream.width, stream.height) != preset.dimensions()
+        || (stream.width, stream.height) != dimensions
         || stream.sample_aspect_ratio != "1:1"
         || !rate_is_fps(&stream.r_frame_rate)
         || !rate_is_fps(&stream.avg_frame_rate)

@@ -416,6 +416,8 @@ pub struct SelectionRow {
     pub exact_content: Option<ExactContent>,
     pub capture: Option<TrustedCapture>,
     pub features: Option<FeatureRow>,
+    /// Coarse GPS position (1/10,000 degree) recorded by the camera.
+    pub place_e4: Option<(i32, i32)>,
 }
 
 /// Local ordering hints for undated media. Identifiers only have meaning within a snapshot.

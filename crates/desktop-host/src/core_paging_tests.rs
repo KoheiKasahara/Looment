@@ -36,6 +36,7 @@ fn candidate(id: i64) -> CatalogItem {
         folder: 0,
         sequence: None,
         people_score: 0,
+        place_e4: None,
         key: AssetKey {
             media_id: id,
             revision_id: id,

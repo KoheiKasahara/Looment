@@ -7,6 +7,32 @@ const EVENT_GAP: u32 = 30 * 60 * 1000;
 const EVENT_SPAN: u32 = 4 * 60 * 60 * 1000;
 const BURST_GAP: u32 = 10 * 1000;
 const BURST_SPAN: u32 = 120 * 1000;
+/// A new scene starts after moving at least this far between two located
+/// pictures taken at least `PLACE_MIN_GAP` apart. Shots from a moving car or
+/// train, seconds apart, stay together.
+const PLACE_SPLIT_M: f64 = 1_000.0;
+const PLACE_MIN_GAP: u32 = 3 * 60 * 1000;
+/// Similar compositions are folded only within this time of each other, and
+/// only against the most recent scenes of the event.
+const SIMILAR_SPAN: u32 = 20 * 60 * 1000;
+const SIMILAR_LIMIT: usize = 32;
+
+/// Thresholds for folding similar compositions taken minutes apart (beyond
+/// the seconds of a burst) into one choice.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SimilarScenes {
+    pub max_dhash: u8,
+    pub max_phash: u8,
+}
+
+impl SimilarScenes {
+    fn matches(self, left: &Features, right: &Features) -> bool {
+        left.texture.usable()
+            && right.texture.usable()
+            && hamming(left.dhash, right.dhash) <= self.max_dhash
+            && hamming(left.phash, right.phash) <= self.max_phash
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Similarity {
@@ -88,6 +114,10 @@ pub struct Burst {
     pub event: EventKey,
     pub members: Vec<ItemKey>,
     pub representative: ItemKey,
+    /// Bursts of similar compositions folded into this one (1 = none).
+    pub scenes: u16,
+    /// Its scene began after the camera moved to another place.
+    pub moved: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -126,6 +156,8 @@ pub(crate) struct TimedCandidate<'a> {
     pub time: CivilTime,
     pub event: Option<i64>,
     pub separate_burst: bool,
+    /// Chosen by hand; never folded into a similar scene with another picture.
+    pub manual: bool,
 }
 
 pub(crate) fn validate(
@@ -163,6 +195,7 @@ pub fn group(candidates: &[Candidate], settings: &Settings) -> Result<Grouping, 
                     time,
                     event: None,
                     separate_burst: false,
+                    manual: false,
                 })
         })
         .collect();
@@ -189,9 +222,15 @@ pub(crate) fn group_entries(mut entries: Vec<TimedCandidate<'_>>, settings: &Set
     });
     let mut result = Grouping::default();
     let mut first = 0;
+    let mut moved = false;
     while first < entries.len() {
         let anchor = &entries[first];
         let mut end = first + 1;
+        let mut last_place = anchor
+            .candidate
+            .place
+            .map(|place| (place, anchor.time.millis()));
+        let mut moves_on = false;
         while let Some(next) = entries.get(end) {
             let same_partition = next.time.day() == anchor.time.day()
                 && next.time.offset_minutes() == anchor.time.offset_minutes()
@@ -203,12 +242,25 @@ pub(crate) fn group_entries(mut entries: Vec<TimedCandidate<'_>>, settings: &Set
             {
                 break;
             }
+            if anchor.event.is_none()
+                && settings.split_by_place
+                && let (Some((place, at)), Some(here)) = (last_place, next.candidate.place)
+                && next.time.millis() - at >= PLACE_MIN_GAP
+                && place.distance_m(here) >= PLACE_SPLIT_M
+            {
+                moves_on = true;
+                break;
+            }
+            if let Some(here) = next.candidate.place {
+                last_place = Some((here, next.time.millis()));
+            }
             end += 1;
         }
         let event = anchor
             .event
             .map_or(EventKey::Inferred(anchor.candidate.key), EventKey::Manual);
-        group_event(&entries[first..end], event, settings, &mut result);
+        group_event(&entries[first..end], event, moved, settings, &mut result);
+        moved = moves_on;
         first = end;
     }
     result
@@ -223,6 +275,7 @@ struct State {
 fn group_event(
     entries: &[TimedCandidate<'_>],
     event: EventKey,
+    moved: bool,
     settings: &Settings,
     result: &mut Grouping,
 ) {
@@ -295,31 +348,114 @@ fn group_event(
             }
         }
     }
-    result.bursts.extend(states.into_iter().map(|state| {
-        // Judge shake against the clearest shot of the same burst.
+    for scene in fold_scenes(entries, &states, settings) {
+        let mut members: Vec<usize> = scene
+            .iter()
+            .flat_map(|&state| states[state].members.iter().copied())
+            .collect();
+        members.sort_unstable();
+        // Judge shake against the clearest shot of the same burst or scene.
+        let sharpest = members
+            .iter()
+            .map(|&i| entries[i].candidate.features.quality.sharpness)
+            .max()
+            .unwrap_or_default();
+        let representative = members
+            .iter()
+            .map(|&i| &entries[i])
+            .min_by_key(|entry| rank(entry, settings.prefer_people, sharpest))
+            .expect("a burst has members");
+        result.bursts.push(Burst {
+            anchor: entries[states[scene[0]].anchor].candidate.key,
+            event,
+            members: members.iter().map(|&i| entries[i].candidate.key).collect(),
+            representative: representative.candidate.key,
+            scenes: u16::try_from(scene.len()).unwrap_or(u16::MAX),
+            moved,
+        });
+    }
+}
+
+struct Scene {
+    states: Vec<usize>,
+    /// The first burst's best picture; later bursts are compared with it, so
+    /// a slowly changing view cannot chain unrelated pictures together.
+    reference: usize,
+    latest: u32,
+    foldable: bool,
+}
+
+/// Group bursts (as state indices, in time order) whose best pictures show
+/// the same composition. Bursts holding a manual choice or a picture split
+/// from its burst stay alone, and an ambiguous match folds nothing.
+fn fold_scenes(
+    entries: &[TimedCandidate<'_>],
+    states: &[State],
+    settings: &Settings,
+) -> Vec<Vec<usize>> {
+    let Some(similar) = settings.similar_scenes else {
+        return (0..states.len()).map(|state| vec![state]).collect();
+    };
+    let mut scenes: Vec<Scene> = Vec::new();
+    for (index, state) in states.iter().enumerate() {
         let sharpest = state
             .members
             .iter()
             .map(|&i| entries[i].candidate.features.quality.sharpness)
             .max()
             .unwrap_or_default();
-        let representative = state
+        let best = state
             .members
             .iter()
-            .map(|&i| &entries[i])
-            .min_by_key(|entry| rank(entry, settings.prefer_people, sharpest))
+            .copied()
+            .min_by_key(|&i| rank(&entries[i], settings.prefer_people, sharpest))
             .expect("a burst has members");
-        Burst {
-            anchor: entries[state.anchor].candidate.key,
-            event,
-            members: state
-                .members
+        let start = entries[state.anchor].time.millis();
+        let latest = state
+            .members
+            .iter()
+            .map(|&i| entries[i].time.millis())
+            .max()
+            .unwrap_or(start);
+        let foldable = state
+            .members
+            .iter()
+            .all(|&i| !entries[i].separate_burst && !entries[i].manual);
+        let mut matched = None;
+        let mut ambiguous = false;
+        if foldable {
+            for (scene_index, scene) in scenes
                 .iter()
-                .map(|&i| entries[i].candidate.key)
-                .collect(),
-            representative: representative.candidate.key,
+                .enumerate()
+                .rev()
+                .filter(|(_, scene)| scene.foldable)
+                .take(SIMILAR_LIMIT)
+            {
+                if start.saturating_sub(scene.latest) <= SIMILAR_SPAN
+                    && similar.matches(
+                        &entries[best].candidate.features,
+                        &entries[scene.reference].candidate.features,
+                    )
+                {
+                    ambiguous |= matched.replace(scene_index).is_some();
+                }
+            }
         }
-    }));
+        match matched {
+            Some(scene_index) if !ambiguous => {
+                let scene = &mut scenes[scene_index];
+                scene.states.push(index);
+                scene.latest = scene.latest.max(latest);
+            }
+            _ => scenes.push(Scene {
+                states: vec![index],
+                reference: best,
+                latest,
+                foldable,
+            }),
+        }
+    }
+    scenes.into_iter().map(|scene| scene.states).collect()
 }
 
 fn rank(

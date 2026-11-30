@@ -34,20 +34,20 @@ WPF は、期待するモードのホストであることを確かめてから�
 | --- | --- | --- |
 | 接続 | `hello` | モードの確認 |
 | プロジェクト | `projects_page`、`project_get`、`project_create`、`project_duplicate`、`project_delete` | 一覧・取得・作成・複製（設定だけをコピー）・削除 |
-| 設定 | `project_settings` | 期間・枚数・上限（`per_month`・`per_day`・`per_event` は `null` で自動）・選出方針・人物優先・出力・表示秒数・切替・撮影日の表示・前後のスライド・写真の収め方・動き。`reselect:true` で選別し直すところまで 1 回で保存する |
+| 設定 | `project_settings` | 期間・枚数・上限（`per_month`・`per_day`・`per_event` は `null` で自動）・選出方針・人物優先・出力・表示秒数・切替・撮影日の表示・前後のスライド・写真の収め方・動き・ビートに合わせた切り替え・書き出しの画質。`reselect:true` で選別し直すところまで 1 回で保存する |
 | 写真フォルダー | `local_sources_get`、`local_source_prepare`、`local_source_confirm`、`local_source_remove` | 登録できるかの確認、フォルダーの登録・再指定（確認 ID による 2 段階）、一覧から外す |
 | 走査と解析 | `scan_start`、`local_source_analysis_prepare`、`local_source_analysis_confirm` | 写真一覧の読み取り、件数を確認したうえでの解析の開始 |
 | 人物優先 | `people_prepare` | 人物優先を指定したとき、選別前に保存済みの縮小画像から顔の指標を準備する。1 回最大 32 件。`after:null` で開始し、`next_after` がある間は続ける。`available:false` の場合も、ほかの条件で選別を続ける |
 | 一覧 | `sources_page`、`source_entries_page`、`catalog_page` | フォルダーの状態、フォルダー内の項目（形式と読み取り状態）、解析済みの素材 |
 | 画像 | `thumbnail`、`preview_frame` | 承認済みの素材のサムネイル（PNG、512 KiB まで）。プレビューの `view` が `photo` の場合は元の縦横比で長辺最大 1600 px、`movie` は指定レイアウトで長辺最大 1280 px、省略時は従来の長辺最大 960 px。JPEG の Base64 は 100 万文字以内 |
-| 選別結果 | `reselect`、`plan_page`、`notices_page`、`project_candidates_page`、`burst_members_page` | 選別し直す。採用順・確認が必要な項目・候補（すべて・採用・不採用）・同じ連写の写真を、版を指定して読む |
+| 選別結果 | `reselect`、`plan_page`、`notices_page`、`project_candidates_page`、`burst_members_page` | 選別し直す。採用順（選んだ理由を含む）・確認が必要な項目・候補（すべて・採用・不採用）・同じ連写や似た構図の写真を、版を指定して読む |
 | 編集 | `apply_edits`、`undo`、`redo` | 手動編集（キャプション、連写の分離を含む）と履歴。`reselect:true` で選別し直すところまで 1 回で保存する |
-| エンコーダー | `encoder_get`、`encoder_configure` | FFmpeg 一式の状態（`soundtrack:true` は BGM を付けられる一式、`extended:true` はズームと動画素材も書き出せる一式）。通常版は同梱の `encoder\` を使い、`encoder_configure` は現在の状態を返すだけ |
-| 音楽 | `music_inspect` | 選んだ音楽ファイル（MP3・M4A・FLAC・WAV）の形式と再生時間（ミリ秒）。パスやタグは返さない |
+| エンコーダー | `encoder_get`、`encoder_configure` | FFmpeg 一式の状態（`soundtrack:true` は BGM を付けられる一式、`extended:true` はズーム・ビートに合わせた切り替え・動画素材も書き出せる一式）。通常版は同梱の `encoder\` を使い、`encoder_configure` は現在の状態を返すだけ |
+| 音楽 | `music_inspect`、`beat_cuts` | 選んだ音楽ファイル（MP3・M4A・FLAC・WAV）の形式と再生時間（ミリ秒）。パスやタグは返さない。`beat_cuts` はプレビュー用に、書き出しと同じ方法で曲を調べ、ビートに合わせた各写真の長さを返す |
 | ジョブ | `export_start`、`job_get`、`job_cancel`、`job_retry`、`jobs_page` | 書き出しの開始、走査・解析・書き出しの状態の取得・取り消し・再試行、保存されたジョブの一覧 |
 | 合成試験 | `demo_create` | 合成試験用のホストで、合成写真とプロジェクトを作る |
 
-`settings.selection_style` は `Balanced`（標準）、`Variety`（いろいろな場面を残す）、`PhotoCount`（よく撮った場面を多めに残す）のいずれかです。`settings.prefer_people` はどの方針とも組み合わせられる真偽値です。これらの項目を省略した既存の設定は `Balanced`・`false` として読みます。人物優先で初めて選び直すときは、`project_settings` で設定を保存し、応答のプロジェクト版で `people_prepare` のページを読み終えてから `reselect` を呼びます。
+`settings.selection_style` は `Balanced`（標準）、`Variety`（いろいろな場面を残す）、`PhotoCount`（よく撮った場面を多めに残す）のいずれかです。`settings.prefer_people` はどの方針とも組み合わせられる真偽値です。これらの項目を省略した既存の設定は `Balanced`・`false` として読みます。`settings.beat_sync`（真偽値）は BGM のビートに合わせて写真を切り替えるか、`settings.export_quality` は `Light`（720p）・`Standard`（1080p）・`High`（1080p・高ビットレート）のどれで書き出すかです。省略した既存の設定は `false`・`Standard` として読みます。人物優先で初めて選び直すときは、`project_settings` で設定を保存し、応答のプロジェクト版で `people_prepare` のページを読み終えてから `reselect` を呼びます。
 
 ## ページと上限
 
@@ -61,6 +61,8 @@ WPF は、期待するモードのホストであることを確かめてから�
 
 `project_candidates_page` は、範囲内の現在のカタログを `media_id` の順に返します。各行の `selected` と 0 始まりの `slot` は、指定した選別結果の全枠と、素材 ID・版の組で照合した値です。同じファイルの別の版や、書き出しに使う完全一致のコピーは、元の採用枠を引き継ぎません。`filter` は `all`・`selected`・`not_selected` で、フィルターや選別結果を変えたら `after:null` から読み直します。
 
+`plan_page` の各枠の任意の項目 `detail` は[選んだ理由](../../docs/selection.md#選んだ理由)です。`group_size`（まとめた枚数）、`similar_scenes`（まとめた似た構図の連写の数、1 はなし）、`scene_choices`（同じ場面の候補数、日時不明は 0）、`avoided_shake`、`people`、`new_place` を返します。以前の版で保存した選別結果では省略されます。
+
 任意の項目 `manual_decision` は、その素材 ID・版に保存された `Pin`・`Include`・`Exclude` または null を返します。`has_manual_edit` は、その行に「自動に戻す」で取り消せる個別の編集があることを表します。
 
 ## 編集
@@ -72,6 +74,7 @@ WPF は、期待するモードのホストであることを確かめてから�
 ## 書き出しとジョブ
 
 - `export_start` は、現在の版に保存された選別結果に対する明示的な操作です。確認が必要な項目が残っている場合は `selection_plan_needs_review` を返します。
+- `beat_cuts` は `export_start` と同じ `project_id`・`expected_revision`・`music_path`・`extra_music_paths`・`music_options` を受け取り、`photo_frames`（採用順の各写真の長さ、30 fps のフレーム数）、`tempo_bpm`（ビートがない曲では null）、`on_beat`（ビートに合わせた切り替えの数）を返します。曲をコピーして PCM にするため、WPF はこの操作に長めの時間切れを使います。ジョブの実行中は `host_busy` を返します。
 - `music_path` は Windows 標準のダイアログで選んだローカルの音楽ファイルで、省略するか null なら無音です。`extra_music_paths`（最大 4 曲）を続けて流し、`music_options`（`start_ms`・`volume_percent`（10〜200）・`loop_music`）で開始位置・音量・くり返しを指定します。ホストは要求の時点で曲をハッシュするため、WPF はこの操作に長めの時間切れを使います。BGM を付けられない一式では `encoder_soundtrack_required` を返します。
 - ジョブのキーは `kind`（`scan` または `export`）と `job_id` です。解析のジョブは `kind:"scan"`・`action:"image_analysis"` で、`job_retry` では再試行できず、新しい確認が必要です。
 - 進捗の母数が決まっていない場合は `total:null` です。`job_retry` は、実際に使うジョブのキーを返します。

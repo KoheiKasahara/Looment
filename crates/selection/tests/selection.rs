@@ -39,6 +39,7 @@ fn photo(id: i64, date: Day, seconds: u32, hash: u64) -> Candidate {
         folder: 0,
         sequence: None,
         people_score: 0,
+        place: None,
     }
 }
 
@@ -666,7 +667,16 @@ fn additional_burst_members_do_not_increase_the_event_share() {
         photos.push(photo(100 + i, date, 21, 0));
     }
     let with_burst = plan(&photos, &[], &settings).unwrap();
-    assert_eq!(original.slots, with_burst.slots);
+    let keys = |p: &Plan| {
+        p.slots
+            .iter()
+            .map(|s| (s.key, s.reason))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&original), keys(&with_burst));
+    // Only the description of the first choice changes: it now stands for the burst.
+    assert_eq!(with_burst.slots[0].detail.group_size, 81);
+    assert_eq!(original.slots[0].detail.group_size, 1);
     assert_eq!(
         with_burst.bursts.iter().map(|b| b.members.len()).max(),
         Some(81)
@@ -788,4 +798,159 @@ fn soft_streaked_undated_photo_is_ranked_after_steady_ones() {
     photos[1].features.quality = quality(200, 200, 100);
     let selection = plan(&photos, &[], &config(date, 1)).unwrap();
     assert_eq!(selection.slots[0].key, photos[1].key);
+}
+
+fn folding(last: Day, target: u32) -> Settings {
+    Settings {
+        similarity: Similarity::Hashes {
+            max_dhash: 4,
+            max_phash: 4,
+        },
+        similar_scenes: Some(SimilarScenes {
+            max_dhash: 6,
+            max_phash: 6,
+        }),
+        per_event: u32::MAX,
+        per_day: u32::MAX,
+        ..config(last, target)
+    }
+}
+
+#[test]
+fn similar_compositions_minutes_apart_fold_into_one_choice() {
+    let date = day(4, 5);
+    // The same view at 10:00 and 10:05 (beyond a burst), then something else.
+    let mut photos = [
+        photo(1, date, 36_000, 0),
+        photo(2, date, 36_300, 0b11),
+        photo(3, date, 36_600, u64::MAX),
+    ];
+    photos[1].features.quality.sharpness = 800;
+    let folded = plan(&photos, &[], &folding(date, 3)).unwrap();
+    assert_eq!(
+        folded.slots.iter().map(|s| s.key).collect::<Vec<_>>(),
+        [photos[1].key, photos[2].key]
+    );
+    assert_eq!(folded.slots[0].detail.group_size, 2);
+    assert_eq!(folded.slots[0].detail.similar_scenes, 2);
+    assert_eq!(folded.slots[0].detail.scene_choices, 2);
+    assert_eq!(folded.unfilled, 1);
+
+    // Without folding each view is its own candidate.
+    let separate = Settings {
+        similar_scenes: None,
+        ..folding(date, 3)
+    };
+    assert_eq!(plan(&photos, &[], &separate).unwrap().slots.len(), 3);
+
+    // A hand-picked picture is never folded away with its look-alike.
+    let include = adjust(&photos[0], ManualDecision::Include, None);
+    let kept = plan(&photos, &[include], &folding(date, 3)).unwrap();
+    assert_eq!(kept.slots.len(), 3);
+    assert!(kept.review.is_empty());
+
+    // Look-alikes more than twenty minutes apart stay separate.
+    photos[1].capture = Capture::Trusted(when(date, 36_000 + 21 * 60, None));
+    photos[2].capture = Capture::Trusted(when(date, 36_000 + 22 * 60, None));
+    assert_eq!(
+        plan(&photos, &[], &folding(date, 3)).unwrap().slots.len(),
+        3
+    );
+}
+
+fn at(mut candidate: Candidate, lat_e4: i32, lon_e4: i32) -> Candidate {
+    candidate.place = GeoPoint::new(lat_e4, lon_e4);
+    candidate
+}
+
+#[test]
+fn moving_to_another_place_starts_a_new_scene() {
+    let date = day(5, 3);
+    // A temple in the morning, then a garden 3 km away twenty minutes later.
+    let trip = || {
+        [
+            at(photo(1, date, 36_000, 0), 350_000, 1_357_000),
+            at(photo(2, date, 36_600, 1), 350_005, 1_357_004),
+            at(photo(3, date, 37_800, 2), 350_270, 1_357_000),
+            at(photo(4, date, 38_400, 3), 350_272, 1_357_003),
+        ]
+    };
+    let photos = trip();
+    let by_place = Settings {
+        split_by_place: true,
+        ..config(date, 4)
+    };
+    let split = group(&photos, &by_place).unwrap();
+    let events: Vec<_> = split.bursts.iter().map(|b| (b.event, b.moved)).collect();
+    assert_eq!(events[0].0, events[1].0);
+    assert_ne!(events[1].0, events[2].0);
+    assert_eq!(events[2].0, events[3].0);
+    assert_eq!(
+        events.iter().map(|(_, moved)| *moved).collect::<Vec<_>>(),
+        [false, false, true, true]
+    );
+    let chosen = plan(&photos, &[], &by_place).unwrap();
+    assert!(chosen.slots[2].detail.new_place);
+    assert!(!chosen.slots[0].detail.new_place);
+
+    // Without the setting the morning is one scene.
+    let together = group(&photos, &config(date, 4)).unwrap();
+    assert!(
+        together
+            .bursts
+            .iter()
+            .all(|b| b.event == together.bursts[0].event)
+    );
+
+    // Pictures from a train, a minute apart and 2 km from each other, stay together.
+    let train: Vec<_> = (0..6)
+        .map(|i| {
+            let picture = photo(10 + i, date, 50_000 + i as u32 * 60, i as u64);
+            at(picture, 350_000 + i as i32 * 180, 1_360_000)
+        })
+        .collect();
+    let ride = group(&train, &by_place).unwrap();
+    assert!(
+        ride.bursts
+            .iter()
+            .all(|b| b.event == ride.bursts[0].event && !b.moved)
+    );
+
+    // Pictures without a location never split a scene.
+    let mut unknown = trip();
+    unknown[2].place = None;
+    unknown[3].place = None;
+    let unlocated = group(&unknown, &by_place).unwrap();
+    assert!(
+        unlocated
+            .bursts
+            .iter()
+            .all(|b| b.event == unlocated.bursts[0].event)
+    );
+}
+
+#[test]
+fn details_explain_shake_and_people_without_changing_the_choice() {
+    let date = day(6, 1);
+    let mut photos = [
+        photo(1, date, 100, 0),
+        photo(2, date, 101, 0),
+        photo(3, date, 4_000, u64::MAX),
+    ];
+    // The first frame scores higher on paper but is smeared by camera shake.
+    photos[0].features.quality = quality(240, 1000, 700);
+    photos[1].features.quality = quality(600, 500, 0);
+    photos[2].people_score = 800;
+    let settings = Settings {
+        prefer_people: true,
+        ..folding(date, 2)
+    };
+    let chosen = plan(&photos, &[], &settings).unwrap();
+    assert_eq!(chosen.slots[0].key, photos[1].key);
+    assert!(chosen.slots[0].detail.avoided_shake);
+    assert_eq!(chosen.slots[0].detail.group_size, 2);
+    assert!(!chosen.slots[0].detail.people);
+    assert_eq!(chosen.slots[1].key, photos[2].key);
+    assert!(chosen.slots[1].detail.people);
+    assert!(!chosen.slots[1].detail.avoided_shake);
 }
