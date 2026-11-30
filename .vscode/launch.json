@@ -1,0 +1,19 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Looment (WPF Debug)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "Build Looment (WPF Debug)",
+            "program": "${workspaceFolder}/out/vscode-debug/app/Looment.Desktop.exe",
+            "cwd": "${workspaceFolder}/out/vscode-debug/app",
+            "env": {
+                "DOTNET_EnableDiagnostics": "1",
+                "DOTNET_EnableDiagnostics_Debugger": "1",
+                "DOTNET_DbgEnableMiniDump": "0",
+                "COMPlus_DbgEnableMiniDump": "0"
+            }
+        }
+    ]
+}
