@@ -85,6 +85,14 @@ pwsh -NoProfile -File tools/dev/Launch.ps1
 - 開発用のビルドも、配布版と同じ `%LOCALAPPDATA%` のデータを使います。
 - 配布用の ZIP は `tools/release/Package.ps1` で作成します。手順は [公開リリース手順](docs/release.md) を参照してください。
 
+### VS Code でのデバッグ
+
+1. Microsoft の C# 拡張機能を入れ、PowerShell 7 (`pwsh`) と .NET 10 SDK (`dotnet`) が PATH にあることを確認します。
+2. `out/local-demo` に開発用ビルドがまだなければ、上の手順で `tools/dev/Build.ps1` を実行します。
+3. VS Code でリポジトリのルートを開き、F5 を押します。構成を聞かれたら **Looment (WPF Debug)** を選びます。
+
+F5 で現在の C# コードを Debug ビルドします。Rust のホストとワーカー、FFmpeg は最新の開発用ビルドから `out/vscode-debug` にコピーします。Rust 側を変更したら `tools/dev/Build.ps1` を再実行してください。デバッグ起動でも、普段と同じ `%LOCALAPPDATA%` のデータを使います。
+
 ### リポジトリ構成
 
 ```text

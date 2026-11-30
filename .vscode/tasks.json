@@ -1,0 +1,16 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build Looment (WPF Debug)",
+            "type": "process",
+            "command": "pwsh.exe",
+            "args": [
+                "-NoProfile",
+                "-File",
+                "${workspaceFolder}/tools/dev/Build-DesktopDebug.ps1"
+            ],
+            "problemMatcher": "$msCompile"
+        }
+    ]
+}
