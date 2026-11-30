@@ -99,6 +99,7 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -117,6 +118,10 @@
                         </Grid>
                         <TextBlock Grid.Row="1" Text="{Binding CardSubtitle}" Style="{StaticResource Caption}"
                                    TextWrapping="NoWrap" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Grid.Row="2" Text="{Binding Insight}" FontSize="11" Foreground="{StaticResource Moss}"
+                                   TextWrapping="NoWrap" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Insight}" AutomationProperties.Name="選んだ理由"
+                                   Visibility="{Binding HasInsight, Converter={StaticResource BoolToVis}}"/>
                     </Grid>
                 </Grid>
                 <DataTemplate.Triggers>

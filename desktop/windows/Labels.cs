@@ -13,6 +13,41 @@ internal static class Labels
         _ => "自動選出"
     };
 
+    /// Plain reasons for an automatic choice, joined for one line. Manual
+    /// choices explain themselves, so only the grouping facts are shown there.
+    internal static string Insight(string reason, SlotDetail? detail)
+    {
+        if (detail is null)
+        {
+            return "";
+        }
+        var parts = new List<string>();
+        if (detail.GroupSize > 1)
+        {
+            parts.Add(detail.SimilarScenes > 1
+                ? $"連写・似た写真 {detail.GroupSize} 枚から1枚"
+                : $"連写 {detail.GroupSize} 枚から1枚");
+        }
+        bool automatic = reason is "TimeBin" or "RoundRobin" or "Undated";
+        if (automatic && detail.AvoidedShake)
+        {
+            parts.Add("手振れの少ない写真を優先");
+        }
+        if (automatic && detail.People)
+        {
+            parts.Add("人が写った写真を優先");
+        }
+        if (detail.NewPlace)
+        {
+            parts.Add("撮影場所が変わった場面");
+        }
+        if (automatic && detail.SceneChoices > 1)
+        {
+            parts.Add($"この場面の候補 {detail.SceneChoices} 件から");
+        }
+        return string.Join(" ・ ", parts);
+    }
+
     internal static string Notice(string kind) => kind switch
     {
         "MissingTarget" => "元の写真が見つかりません（移動または削除された可能性があります）",

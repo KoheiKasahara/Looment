@@ -285,12 +285,16 @@ public partial class MainWindow
                 ? $"{Labels.Reason(slot.Reason)} ・ {slot.Quality.Label}"
                 : $"文字「{slot.Caption}」 ・ {Labels.Reason(slot.Reason)}";
             string pinPrefix = slot.Manual?.Decision == "Pin" ? "★ " : "";
+            string insight = slot.Insight;
             return new PhotoCard(slot.Selected, slot.Source,
-                slot.Label, $"{slot.Description}\n{slot.Quality.Label}", selected: true, slot.Quality,
+                slot.Label, string.IsNullOrEmpty(insight)
+                    ? $"{slot.Description}\n{slot.Quality.Label}"
+                    : $"{slot.Description}\n選んだ理由：{insight}\n{slot.Quality.Label}",
+                selected: true, slot.Quality,
                 cardTitle: slot.Capture?.ShortLabel ?? slot.Selected.Label,
                 cardSubtitle: subtitle,
                 badgeText: $"{pinPrefix}#{slot.Slot + 1} ({DurationFormatting.Clock(startMs)})",
-                isVideo: slot.IsVideo);
+                isVideo: slot.IsVideo, insight: insight);
         }).ToList();
         TimelineList.ItemsSource = slotCards;
         TimelineList.SelectedIndex = _slots.Count > 0 ? 0 : -1;
