@@ -51,6 +51,7 @@ fn plan(job_id: u64, preset: Preset, assets: &[Vec<u8>]) -> RenderPlan {
                     caption: None,
                     capture_label: None,
                     kind: SlotKind::Photo,
+                    chapter: None,
                 }
             })
             .collect(),
@@ -78,6 +79,27 @@ fn duration_bounds_large_photo_plans() {
     assert!(spec.validate().is_ok());
     let size = serde_json::to_vec(&spec).unwrap().len() as u64;
     assert!(size > 256 * 1024 && size < MANIFEST_BYTES);
+}
+
+#[test]
+fn chapter_slides_add_time_and_are_validated() {
+    let mut spec = plan(2, Preset::Landscape1080p, &[vec![1], vec![2]]);
+    assert!(spec.is_simple_one_second_cuts());
+    spec.slots[1].chapter = Some(TitleSlide {
+        title: "2日目".into(),
+        subtitle: "8月13日（木）".into(),
+        duration_ms: 1500,
+        theme: SlideTheme::Dark,
+    });
+    assert!(spec.validate().is_ok());
+    assert!(!spec.is_simple_one_second_cuts());
+    assert_eq!(spec.total_duration_ms(), 3500);
+    assert_eq!(spec.total_frames(), 105);
+    spec.slots[1].chapter.as_mut().unwrap().title = " ".into();
+    assert!(spec.validate().is_err());
+    spec.slots[1].chapter.as_mut().unwrap().title = "2日目".into();
+    spec.slots[1].chapter.as_mut().unwrap().duration_ms = 1250;
+    assert!(spec.validate().is_err());
 }
 
 struct Scratch {
@@ -851,8 +873,14 @@ fn renders_variable_duration_slides_captions_and_transitions() {
         spec.slots[0].caption = Some("はじめての海！".into());
         spec.slots[0].capture_label = Some("2026/07/19".into());
         spec.slots[1].capture_label = Some("2026/07/20".into());
+        spec.slots[1].chapter = Some(TitleSlide {
+            title: "2日目".into(),
+            subtitle: "7月20日（月）".into(),
+            duration_ms: 1000,
+            theme: SlideTheme::Dark,
+        });
 
-        // 2.0s + 2 * 1.5s + 2.0s = 7.0s = 210 frames.
+        // 2.0s + 1.5s + chapter 1.0s + 1.5s + 2.0s = 8.0s = 240 frames.
         let output = scratch.output.join(format!("edited-{idx}.mp4"));
         let result = renderer
             .render(
@@ -864,8 +892,8 @@ fn renders_variable_duration_slides_captions_and_transitions() {
                 |key| scratch.resolve(key),
             )
             .unwrap_or_else(|e| panic!("transition {transition:?} failed: {e}"));
-        assert_eq!(result.frame_count, 210);
-        assert_eq!(result.duration_seconds, 7);
+        assert_eq!(result.frame_count, 240);
+        assert_eq!(result.duration_seconds, 8);
         assert!(output.exists());
     }
     scratch.assert_unchanged();
@@ -913,4 +941,29 @@ fn beat_sync_needs_music_and_streams_frame_exact_cuts() {
     assert!(spec.needs_streaming());
     let encoded = serde_json::to_value(&spec).unwrap();
     assert_eq!(encoded["beat_sync"], true);
+}
+
+#[test]
+fn beat_sync_keeps_chapter_slides_in_place() {
+    let mut spec = plan(
+        9,
+        Preset::Landscape1080p,
+        &[vec![1], vec![2], vec![3], vec![4]],
+    );
+    spec.photo_duration_ms = 2000;
+    spec.slots[2].chapter = Some(TitleSlide {
+        title: "2日目".into(),
+        subtitle: String::new(),
+        duration_ms: 1000,
+        theme: SlideTheme::Dark,
+    });
+    // Photos run 0-60-120, the chapter 120-150, then 150-210-270.
+    // Beats near every cut, including the chapter's edges.
+    let beats = [55.0, 118.0, 152.0, 205.0];
+    let aligned = align_to_beats(&spec, &beats);
+    assert_eq!(aligned.lengths, vec![55, 65, 55, 65]);
+    // Each run keeps its length, so the chapter stays at 120-150.
+    assert_eq!(aligned.lengths[0] + aligned.lengths[1], 120);
+    assert_eq!(aligned.lengths[2] + aligned.lengths[3], 120);
+    assert_eq!(aligned.on_beat, 2);
 }

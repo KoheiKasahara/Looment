@@ -724,7 +724,7 @@ public partial class MainWindow
         }
         else
         {
-            ulong totalMs = settings?.TotalDurationMs(plan.SlotCount) ?? (ulong)plan.SlotCount * 1000;
+            ulong totalMs = settings?.TotalDurationMs(plan.SlotCount, plan.ChapterCount) ?? (ulong)plan.SlotCount * 1000;
             string orientation = Labels.Output(settings?.Output ?? "Landscape1080p");
             string bgm = _music is not null ? $"・BGM：♪ {Path.GetFileName(_music)}" : "・BGM なし";
             SimpleSaveHeading.Text = _exportedOnce ? "ムービーを作成しました！"
@@ -1045,7 +1045,7 @@ public partial class MainWindow
         SimpleCreateMovieButton.IsEnabled = project && !jobRunning;
 
         bool exportDurationOk = _view?.Plan is { } exportPlan &&
-            _view.Project.Settings.TotalDurationMs(exportPlan.SlotCount) <= BgmPlanner.MaxExportDurationMs;
+            _view.Project.Settings.TotalDurationMs(exportPlan.SlotCount, exportPlan.ChapterCount) <= BgmPlanner.MaxExportDurationMs;
         SimplePreviewButton.IsEnabled = project && _view?.Plan is { SlotCount: > 0 } && !jobRunning;
         SimpleExportButton.IsEnabled = project && _canExport && _encoder?.State == "verified" &&
             _view?.Plan is { SlotCount: > 0, BlockingNotices: 0 } &&

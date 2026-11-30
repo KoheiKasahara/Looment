@@ -407,6 +407,7 @@ fn time_distribution_reselection_and_manifest_keep_manual_order() {
             event_overridden: true,
             burst_separated: false,
             caption_overridden: false,
+            chapter_overridden: false,
         })
     );
     assert!(manifest.assets[1..].iter().all(|asset| {
@@ -1191,10 +1192,151 @@ fn video_editing_settings_captions_and_manifest_seed_persist_and_undo() {
     assert!(defaults.get("opening_slide").is_none());
     assert!(defaults.get("ending_slide").is_none());
     assert!(defaults.get("show_capture_date").is_none());
+    assert!(defaults.get("chapters").is_none());
     assert_eq!(
         serde_json::from_value::<ProjectSettings>(defaults).unwrap(),
         settings(4)
     );
+}
+
+#[test]
+fn chapter_dividers_follow_dates_edits_and_current_settings() {
+    let (_scratch, mut db) = fixture_database();
+    let mut cfg = settings(3);
+    cfg.chapters = ChapterSettings {
+        mode: ChapterMode::DayNumber,
+        duration_ms: 1500,
+        theme: SlideTheme::Warm,
+    };
+    let project = with_project(&mut db, cfg.clone());
+    let photos = [
+        item(1, 1, Some(capture(8, 12, 3_600_000))),
+        item(2, 1, Some(capture(8, 12, 7_200_000))),
+        item(3, 1, Some(capture(8, 13, 3_600_000))),
+    ];
+    let snapshot = CatalogSnapshot::new(photos.clone()).unwrap();
+    let plan = transact(&mut db, |tx| {
+        regenerate(tx, project.project, project.revision, &snapshot)
+    })
+    .unwrap();
+    let slots = transact(&mut db, |tx| {
+        saved_slots(tx, project.project, plan.revision, None, 10)
+    })
+    .unwrap();
+    let titles = |slots: &[SavedSlot]| {
+        slots
+            .iter()
+            .map(|slot| slot.chapter.as_ref().map(|c| c.title.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        titles(&slots),
+        [Some("1日目".to_owned()), None, Some("2日目".to_owned())]
+    );
+    assert_eq!(
+        slots.iter().map(|s| s.chapters_before).collect::<Vec<_>>(),
+        [0, 1, 1]
+    );
+    assert_eq!(plan.chapter_count, 2);
+
+    // Invalid marks are rejected; a custom divider on photo 2 and a hidden
+    // automatic divider on photo 3 are saved, shown and undoable.
+    assert!(matches!(
+        transact(&mut db, |tx| apply_edits(
+            tx,
+            project.project,
+            plan.revision,
+            &[media_edit(
+                &photos[1],
+                MediaEdit::Chapter(Some(ChapterMark::Title {
+                    title: " ".into(),
+                    subtitle: String::new(),
+                }))
+            )],
+            &snapshot,
+        )),
+        Err(Error::InvalidEdit)
+    ));
+    let edited = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            project.project,
+            plan.revision,
+            &[
+                media_edit(
+                    &photos[1],
+                    MediaEdit::Chapter(Some(ChapterMark::Title {
+                        title: "午後は海へ".into(),
+                        subtitle: "葉山".into(),
+                    })),
+                ),
+                media_edit(&photos[2], MediaEdit::Chapter(Some(ChapterMark::Hidden))),
+            ],
+            &snapshot,
+        )
+    })
+    .unwrap();
+    let plan = transact(&mut db, |tx| {
+        regenerate(tx, project.project, edited.revision, &snapshot)
+    })
+    .unwrap();
+    let slots = transact(&mut db, |tx| {
+        saved_slots(tx, project.project, plan.revision, None, 10)
+    })
+    .unwrap();
+    assert_eq!(
+        titles(&slots),
+        [
+            Some("1日目".to_owned()),
+            Some("午後は海へ".to_owned()),
+            None
+        ]
+    );
+    assert!(!slots[1].chapter.as_ref().unwrap().auto);
+    assert_eq!(slots[2].manual.map(|m| m.chapter_overridden), Some(true));
+    assert_eq!(slots[2].chapter_mark, Some(ChapterMark::Hidden));
+
+    // The export seed resolves dividers against the current settings and
+    // counts their frames: 3 * 1 s (90f) + 2 dividers * 1.5 s (90f).
+    let seed = transact(&mut db, |tx| {
+        manifest_seed(tx, project.project, plan.revision)
+    })
+    .unwrap();
+    assert_eq!(seed.chapters, cfg.chapters);
+    assert_eq!(seed.frame_count, 180);
+    assert_eq!(
+        seed.assets
+            .iter()
+            .map(|asset| asset.chapter.as_ref().map(|c| c.title.as_str()))
+            .collect::<Vec<_>>(),
+        [Some("1日目"), Some("午後は海へ"), None]
+    );
+
+    let undone = transact(&mut db, |tx| undo(tx, project.project, plan.revision)).unwrap();
+    let plan = transact(&mut db, |tx| {
+        regenerate(tx, project.project, undone.revision, &snapshot)
+    })
+    .unwrap();
+    let slots = transact(&mut db, |tx| {
+        saved_slots(tx, project.project, plan.revision, None, 10)
+    })
+    .unwrap();
+    assert_eq!(
+        titles(&slots),
+        [Some("1日目".to_owned()), None, Some("2日目".to_owned())]
+    );
+
+    let mut bad = cfg.clone();
+    bad.chapters.duration_ms = 500;
+    assert!(matches!(
+        transact(&mut db, |tx| update_settings(
+            tx,
+            project.project,
+            plan.revision,
+            &bad
+        )),
+        Err(Error::InvalidSettings)
+    ));
 }
 
 #[test]

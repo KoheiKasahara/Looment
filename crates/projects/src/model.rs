@@ -1,7 +1,7 @@
 use looment_selection as engine;
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
+use crate::{ChapterMark, ChapterSettings, Error, SlotChapter};
 
 pub const MANIFEST_SEED_VERSION: u32 = 1;
 pub const FEATURE_CONFIGURATION_VERSION: u32 = 1;
@@ -287,6 +287,9 @@ pub struct ProjectSettings {
     pub photo_fit: PhotoFit,
     #[serde(default, skip_serializing_if = "is_default")]
     pub motion: Motion,
+    /// Divider slides between photos (automatic by date, plus per-photo edits).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub chapters: ChapterSettings,
     /// Move the cuts between photos onto nearby beats of the BGM.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub beat_sync: bool,
@@ -316,6 +319,7 @@ impl ProjectSettings {
             ending_slide: None,
             photo_fit: PhotoFit::Letterbox,
             motion: Motion::None,
+            chapters: ChapterSettings::default(),
             beat_sync: false,
             export_quality: ExportQuality::Standard,
         }
@@ -348,6 +352,7 @@ impl ProjectSettings {
         if let Some(slide) = &self.ending_slide {
             slide.validate()?;
         }
+        self.chapters.validate()?;
         Ok(engine::Settings {
             period: engine::Period { first, last },
             target: self.target,
@@ -429,6 +434,8 @@ pub enum MediaEdit {
     Capture(Option<LocalCapture>),
     Event(Option<i64>),
     Caption(Option<String>),
+    /// The divider before this photo: `None` follows the automatic rule.
+    Chapter(Option<ChapterMark>),
     Clear,
 }
 
@@ -460,6 +467,8 @@ pub struct ActiveMediaEdit {
     pub burst_separated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chapter: Option<ChapterMark>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -552,6 +561,8 @@ pub struct ManualProvenance {
     pub burst_separated: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub caption_overridden: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chapter_overridden: bool,
 }
 
 impl From<&ActiveMediaEdit> for ManualProvenance {
@@ -563,6 +574,7 @@ impl From<&ActiveMediaEdit> for ManualProvenance {
             event_overridden: edit.event.is_some(),
             burst_separated: edit.burst_separated,
             caption_overridden: edit.caption.is_some(),
+            chapter_overridden: edit.chapter.is_some(),
         }
     }
 }
@@ -581,9 +593,22 @@ pub struct SavedSlot {
     pub quality: Quality,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
+    /// The user's override of the divider before this photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chapter_mark: Option<ChapterMark>,
+    /// The divider shown before this photo when the plan was saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chapter: Option<SlotChapter>,
+    /// Dividers shown before this slot (not counting its own).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub chapters_before: u32,
     /// Why the picture stood out. Absent in plans saved before it was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<SlotDetail>,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// Description of an automatic choice, shown next to it in the app.
@@ -684,6 +709,9 @@ pub struct PlanHeader {
     pub max_comparisons_per_item: u16,
     pub omitted_anchors: u64,
     pub capped_items: u32,
+    /// Divider slides in the saved play order.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub chapter_count: u32,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -698,6 +726,9 @@ pub struct ManifestAsset {
     pub capture: Option<LocalCapture>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
+    /// Divider slide shown before this photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chapter: Option<SlotChapter>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -736,6 +767,8 @@ pub struct ManifestSeed {
     pub photo_fit: PhotoFit,
     #[serde(default, skip_serializing_if = "is_default")]
     pub motion: Motion,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub chapters: ChapterSettings,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub beat_sync: bool,
     #[serde(default, skip_serializing_if = "is_default")]

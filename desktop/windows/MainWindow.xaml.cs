@@ -586,7 +586,7 @@ public partial class MainWindow : Window
             return;
         }
         string summary = _view.Plan is { SlotCount: > 0 } plan
-            ? $"　・　採用中 {plan.SlotCount} 枚（{DurationFormatting.Span(_view.Project.Settings.TotalDurationMs(plan.SlotCount))}）"
+            ? $"　・　採用中 {plan.SlotCount} 枚（{DurationFormatting.Span(_view.Project.Settings.TotalDurationMs(plan.SlotCount, plan.ChapterCount))}）"
             : "";
         PageContext.Text = $"プロジェクト：{_view.Project.Settings.Name}　（{_view.Project.Settings.PeriodLabel}）{summary}";
     }
@@ -649,7 +649,7 @@ public partial class MainWindow : Window
 
         UiHints.SetStepDone(NavTimeline, _exportedOnce);
         bool durationOk = _view?.Plan is { } currentPlan &&
-            _view.Project.Settings.TotalDurationMs(currentPlan.SlotCount) <= BgmPlanner.MaxExportDurationMs;
+            _view.Project.Settings.TotalDurationMs(currentPlan.SlotCount, currentPlan.ChapterCount) <= BgmPlanner.MaxExportDurationMs;
         bool canExportNow = _ready && _view?.Plan is { SlotCount: > 0, BlockingNotices: 0 } &&
             durationOk && _canExport && _encoder?.State == "verified";
         UiHints.SetStepBadge(NavTimeline, _exportedOnce ? "完成" : canExportNow ? "保存OK" : "");
@@ -718,6 +718,7 @@ public partial class MainWindow : Window
         ReviewBurstButton.IsEnabled = project && selectedSlot?.BurstAnchor is not null;
         SlotCaptionBox.IsEnabled = SaveCaptionButton.IsEnabled = project && selectedSlot is not null;
         ClearCaptionButton.IsEnabled = project && selectedSlot is { Caption: { Length: > 0 } };
+        UpdateChapterControls();
         SaveVideoEditButton.IsEnabled = project;
         // Preview reads photos through the host, which is busy while a job runs.
         ExportPreviewButton.IsEnabled =
@@ -740,7 +741,7 @@ public partial class MainWindow : Window
         EncoderButton.IsEnabled = active;
         UpdateMusicControls(project);
         bool exportDurationOk = _view?.Plan is { } exportPlan &&
-            _view.Project.Settings.TotalDurationMs(exportPlan.SlotCount) <= BgmPlanner.MaxExportDurationMs;
+            _view.Project.Settings.TotalDurationMs(exportPlan.SlotCount, exportPlan.ChapterCount) <= BgmPlanner.MaxExportDurationMs;
         ExportButton.IsEnabled = project && _canExport && _encoder?.State == "verified" &&
             _view?.Plan is { SlotCount: > 0, BlockingNotices: 0 } &&
             exportDurationOk && !(_job?.Running ?? false);

@@ -22,7 +22,7 @@ public partial class MainWindow
             ShowStatus("プレビューするには、先に「写真を選ぶ」で写真を選んでください。", warning: true);
             return;
         }
-        if (settings.TotalDurationMs(plan.SlotCount) > BgmPlanner.MaxExportDurationMs)
+        if (settings.TotalDurationMs(plan.SlotCount, plan.ChapterCount) > BgmPlanner.MaxExportDurationMs)
         {
             ShowStatus("プレビューするには動画の合計時間を10分以内にしてください。", warning: true);
             return;
@@ -53,16 +53,22 @@ public partial class MainWindow
         var items = new List<PreviewItem>();
         if (settings.OpeningSlide is { } opening)
         {
-            items.Add(new PreviewItem("slide", null, null, null, null, opening, -1));
+            items.Add(new PreviewItem("opening", null, null, null, null, opening, -1));
         }
+        string chapterTheme = settings.Chapters?.Theme ?? "Dark";
         foreach (SelectionSlot slot in slots.OrderBy(slot => slot.Slot))
         {
+            if (slot.Chapter is { } chapter)
+            {
+                items.Add(new PreviewItem("chapter", null, null, null, null,
+                    new TitleSlide(chapter.Title, chapter.Subtitle, settings.ChapterMs, chapterTheme), slot.Slot));
+            }
             string? date = settings.ShowCaptureDate ? slot.Capture?.Day.ToString() : null;
             items.Add(new PreviewItem(slot.IsVideo ? "video" : "photo", slot.Source, slot.Selected, slot.Caption, date, null, slot.Slot));
         }
         if (settings.EndingSlide is { } ending)
         {
-            items.Add(new PreviewItem("slide", null, null, null, null, ending, -1));
+            items.Add(new PreviewItem("ending", null, null, null, null, ending, -1));
         }
 
         var tracks = new List<PreviewTrack>();

@@ -78,6 +78,19 @@
 
             <!-- Photo row for Catalog, Burst, Timeline -->
             <DataTemplate x:Key="PhotoTemplate">
+                <StackPanel>
+                <!-- Divider slide shown before this photo in the play order -->
+                <Border Visibility="{Binding HasChapter, Converter={StaticResource BoolToVis}}"
+                        Background="{StaticResource SoftMoss}" BorderBrush="{StaticResource SoftMossBorder}" BorderThickness="1"
+                        CornerRadius="{StaticResource RadiusSm}" Padding="8,3" Margin="0,2,0,4">
+                    <StackPanel Orientation="Horizontal" TextElement.Foreground="{StaticResource Moss}">
+                        <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <Path Style="{StaticResource IconPath}" Data="{StaticResource IconBook}"/>
+                        </Viewbox>
+                        <TextBlock Text="{Binding ChapterText}" FontSize="12" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
                 <Grid Margin="0,1">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="84"/>
@@ -124,6 +137,7 @@
                                    Visibility="{Binding HasInsight, Converter={StaticResource BoolToVis}}"/>
                     </Grid>
                 </Grid>
+                </StackPanel>
                 <DataTemplate.Triggers>
                     <DataTrigger Binding="{Binding IsSelectedBadge}" Value="True">
                         <Setter TargetName="BadgePill" Property="Background" Value="{StaticResource SoftMoss}"/>
@@ -1493,6 +1507,8 @@
                                                     <Grid.RowDefinitions>
                                                         <RowDefinition Height="Auto"/>
                                                         <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="Auto"/>
                                                     </Grid.RowDefinitions>
                                                     <TextBlock x:Name="TimelineSelectedInfo"
                                                                Text="選んだ写真にひとこと文字を入れる（任意・ドラッグで順番入替も可）"
@@ -1514,6 +1530,53 @@
                                                         <Button x:Name="ClearCaptionButton" Grid.Column="2" Content="消す"
                                                                 Style="{StaticResource GhostButton}" MinHeight="34" Padding="9,4" Margin="0"
                                                                 Click="ClearSlotCaption"/>
+                                                    </Grid>
+
+                                                    <!-- Divider (chapter title slide) before the selected photo -->
+                                                    <Grid Grid.Row="2" Margin="0,10,0,5">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                                 TextElement.Foreground="{StaticResource Moss}">
+                                                            <Path Style="{StaticResource IconPath}" Data="{StaticResource IconBook}"/>
+                                                        </Viewbox>
+                                                        <TextBlock x:Name="ChapterStatusText" Grid.Column="1" Style="{StaticResource Caption}"
+                                                                   FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                                   Text="この写真の前に区切りスライドを入れられます"/>
+                                                        <Button x:Name="FillChapterDateButton" Grid.Column="2" Content="撮影日を入れる"
+                                                                Style="{StaticResource ChipButton}" Margin="6,0,0,0" Click="FillChapterWithDate"
+                                                                ToolTip="この写真の撮影日を区切りのタイトルに入れます"/>
+                                                    </Grid>
+                                                    <Grid Grid.Row="3">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="1.1*"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBox x:Name="ChapterTitleBox" AutomationProperties.Name="区切りのタイトル"
+                                                                 local:UiHints.Placeholder="区切りのタイトル（例：2日目・海へ）" MaxLength="80"
+                                                                 Margin="0,0,6,0" MinHeight="34" VerticalContentAlignment="Center"
+                                                                 TextChanged="ChapterTextChanged"/>
+                                                        <TextBox x:Name="ChapterSubtitleBox" Grid.Column="1" AutomationProperties.Name="区切りのサブタイトル"
+                                                                 local:UiHints.Placeholder="サブタイトル（任意）" MaxLength="120"
+                                                                 Margin="0,0,6,0" MinHeight="34" VerticalContentAlignment="Center"
+                                                                 TextChanged="ChapterTextChanged"/>
+                                                        <Button x:Name="SaveChapterButton" Grid.Column="2" Content="前に区切りを入れる"
+                                                                local:UiHints.Icon="{StaticResource IconPlus}"
+                                                                Style="{StaticResource SoftButton}" MinHeight="34" Padding="12,4" Margin="0,0,4,0"
+                                                                Click="SaveSlotChapter"
+                                                                ToolTip="選んだ写真の直前に区切りスライドを入れます（写真を移動すると区切りも一緒に移ります）"/>
+                                                        <Button x:Name="RemoveChapterButton" Grid.Column="3" Content="外す"
+                                                                Style="{StaticResource GhostButton}" MinHeight="34" Padding="9,4" Margin="0,0,2,0"
+                                                                Click="RemoveSlotChapter" ToolTip="この写真の前の区切りを入れないようにします"/>
+                                                        <Button x:Name="AutoChapterButton" Grid.Column="4" Content="自動に戻す"
+                                                                Style="{StaticResource GhostButton}" MinHeight="34" Padding="9,4" Margin="0"
+                                                                Click="ResetSlotChapter" ToolTip="手で変えた区切りをやめて、自動の区切りに戻します"/>
                                                     </Grid>
                                                 </Grid>
                                             </Grid>
@@ -1706,6 +1769,77 @@
                                                             </StackPanel>
                                                         </Grid>
                                                     </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Chapter Divider Card -->
+                                            <Border Style="{StaticResource InsetCard}" Padding="14,12" Margin="0,0,0,10">
+                                                <StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                        <Border Width="26" Height="26" CornerRadius="13" Background="{StaticResource SoftMoss}" Margin="0,0,9,0"
+                                                                TextElement.Foreground="{StaticResource Moss}">
+                                                            <Viewbox Width="14" Height="14">
+                                                                <Path Style="{StaticResource IconPath}" Data="{StaticResource IconBook}"/>
+                                                            </Viewbox>
+                                                        </Border>
+                                                        <TextBlock Text="章タイトル（写真の間の区切りスライド）" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                    <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                                               Text="日付が変わるところに「8月12日」「2日目」などの区切りを自動で入れます。好きな写真の前に区切りを足す・文字を変える・外すのは「再生順・写真文字」タブで、写真を選んでからできます。"/>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="10"/>
+                                                            <ColumnDefinition Width="156"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0">
+                                                            <Label Content="自動で入れる区切り" Target="{Binding ElementName=ChapterModeCombo}"/>
+                                                            <ComboBox x:Name="ChapterModeCombo" AutomationProperties.Name="自動で入れる区切り"
+                                                                      SelectedIndex="0" SelectionChanged="VideoEditorFieldChanged">
+                                                                <ComboBoxItem Content="自動では入れない（自分で入れた区切りだけ）"/>
+                                                                <ComboBoxItem Content="日付が変わるところ（例：8月12日）"/>
+                                                                <ComboBoxItem Content="何日目か（例：1日目・2日目）"/>
+                                                                <ComboBoxItem Content="月が変わるところ（例：8月）"/>
+                                                            </ComboBox>
+                                                            <TextBlock x:Name="ChapterModeHint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                            <Grid Margin="0,6,0,0">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="92"/>
+                                                                    <ColumnDefinition Width="10"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <StackPanel Grid.Column="0">
+                                                                    <Label Content="表示秒数" Target="{Binding ElementName=ChapterDurationBox}"/>
+                                                                    <TextBox x:Name="ChapterDurationBox" AutomationProperties.Name="区切りの表示秒数"
+                                                                             Text="2.0" TextChanged="VideoEditorTextChanged"/>
+                                                                </StackPanel>
+                                                                <StackPanel Grid.Column="2">
+                                                                    <Label Content="背景テーマ" Target="{Binding ElementName=ChapterThemeCombo}"/>
+                                                                    <ComboBox x:Name="ChapterThemeCombo" AutomationProperties.Name="区切りの背景テーマ"
+                                                                              SelectedIndex="0" SelectionChanged="VideoEditorFieldChanged">
+                                                                        <ComboBoxItem Content="ダーク（落ち着いた黒）"/>
+                                                                        <ComboBoxItem Content="あたたか（クリーム）"/>
+                                                                        <ComboBoxItem Content="フォレスト（深緑）"/>
+                                                                    </ComboBox>
+                                                                </StackPanel>
+                                                            </Grid>
+                                                        </StackPanel>
+                                                        <!-- Live Chapter Slide Preview -->
+                                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                                            <TextBlock Text="プレビュー" Style="{StaticResource Caption}" Margin="0,0,0,4" HorizontalAlignment="Center"/>
+                                                            <Border x:Name="ChapterPreviewCard" Height="116" CornerRadius="{StaticResource RadiusMd}" Padding="10"
+                                                                    Background="#181D20" BorderBrush="#1F000000" BorderThickness="1">
+                                                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                                    <TextBlock x:Name="ChapterPreviewTitle" Text="8月12日" Foreground="#F8F6F2"
+                                                                               FontWeight="Bold" FontSize="13" TextAlignment="Center" TextWrapping="Wrap"/>
+                                                                    <Border x:Name="ChapterPreviewBar" Width="36" Height="2" Background="#7FA88C"
+                                                                            HorizontalAlignment="Center" Margin="0,5"/>
+                                                                    <TextBlock x:Name="ChapterPreviewSubtitle" Text="" Foreground="#C5CCC8"
+                                                                               FontSize="11" TextAlignment="Center" TextWrapping="Wrap"/>
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </StackPanel>
+                                                    </Grid>
                                                 </StackPanel>
                                             </Border>
 

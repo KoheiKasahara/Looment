@@ -210,6 +210,9 @@ pub struct Slot {
     pub capture_label: Option<String>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub kind: SlotKind,
+    /// A divider slide shown just before this slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chapter: Option<TitleSlide>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -298,7 +301,15 @@ impl RenderPlan {
         let opening = self.opening_slide.as_ref().map_or(0, |s| s.duration_ms);
         let ending = self.ending_slide.as_ref().map_or(0, |s| s.duration_ms);
         let photos = (self.slots.len() as u32).saturating_mul(self.photo_duration_ms);
-        opening.saturating_add(photos).saturating_add(ending)
+        let chapters = self
+            .slots
+            .iter()
+            .filter_map(|slot| slot.chapter.as_ref())
+            .fold(0_u32, |sum, slide| sum.saturating_add(slide.duration_ms));
+        opening
+            .saturating_add(photos)
+            .saturating_add(chapters)
+            .saturating_add(ending)
     }
 
     pub fn total_frames(&self) -> u32 {
@@ -310,6 +321,7 @@ impl RenderPlan {
             && self.transition == Transition::None
             && self.opening_slide.is_none()
             && self.ending_slide.is_none()
+            && self.slots.iter().all(|slot| slot.chapter.is_none())
     }
 
     fn validate(&self) -> Result<(), Error> {
@@ -348,6 +360,7 @@ impl RenderPlan {
                     || slot.capture_label.as_ref().is_some_and(|text| {
                         text.trim().is_empty() || text.contains('\0') || text.chars().count() > 40
                     })
+                    || slot.chapter.as_ref().is_some_and(|slide| !slide.valid())
             })
             || [
                 &self.versions.normalization,
@@ -678,9 +691,16 @@ impl Renderer {
                 lengths.push((opening.duration_ms / DURATION_STEP_MS) * 3);
             }
             let photo_frames = (manifest.plan.photo_duration_ms / DURATION_STEP_MS) * 3;
+            // Where each slot's own segment sits among the slides.
+            let mut photo_segments = Vec::with_capacity(manifest.plan.slots.len());
             for slot in &manifest.plan.slots {
                 runner.check()?;
                 control.set(Phase::Stage, slot.position, slots);
+                if let Some(chapter) = &slot.chapter {
+                    sources.push(stream::Source::Slide(chapter.clone()));
+                    lengths.push((chapter.duration_ms / DURATION_STEP_MS) * 3);
+                }
+                photo_segments.push(lengths.len());
                 let stem = format!("seg-{:06}", slot.position + 1);
                 let text = stream::Text {
                     caption: slot.caption.clone(),
@@ -719,14 +739,10 @@ impl Renderer {
                 // plan, so the cuts are too.
                 runner.check()?;
                 let beats = staging::pcm_beats(&attempt)?;
-                let first = usize::from(manifest.plan.opening_slide.is_some());
-                let aligned = looment_frames::beats::align(
-                    photo_frames,
-                    manifest.plan.slots.len(),
-                    opening_frames(&manifest.plan),
-                    &beats.frames,
-                );
-                lengths[first..first + manifest.plan.slots.len()].copy_from_slice(&aligned.lengths);
+                let aligned = align_to_beats(&manifest.plan, &beats.frames);
+                for (&segment, length) in photo_segments.iter().zip(aligned.lengths) {
+                    lengths[segment] = length;
+                }
             }
             stream::render(
                 &stream::Job {
@@ -772,6 +788,17 @@ impl Renderer {
                 for slot in &manifest.plan.slots {
                     runner.check()?;
                     control.set(Phase::Stage, slot.position, slots);
+                    if let Some(chapter) = &slot.chapter {
+                        let pixels = text::render_title_slide(chapter, manifest.dimensions)?;
+                        let path = attempt
+                            .path()
+                            .join(format!("seg-{:06}-chapter.ppm", slot.position + 1));
+                        write_ppm_file(&path, &pixels, manifest.dimensions)?;
+                        segments.push(TimelineSegment {
+                            base_ppm: path,
+                            duration_frames: (chapter.duration_ms / DURATION_STEP_MS) * 3,
+                        });
+                    }
                     let stem = format!("seg-{:06}", slot.position + 1);
                     let reused = stage.process(slot, &stem, &mut locate)?;
                     reused_frames += usize::from(reused);
@@ -904,6 +931,32 @@ fn opening_frames(plan: &RenderPlan) -> u32 {
         .map_or(0, |slide| (slide.duration_ms / DURATION_STEP_MS) * 3)
 }
 
+/// Each photo's length with the cuts moved onto beats. Chapter slides keep
+/// their place and length, so every run of photos between them is aligned on
+/// its own and keeps its total length.
+fn align_to_beats(plan: &RenderPlan, beats: &[f64]) -> looment_frames::beats::Aligned {
+    let photo_frames = (plan.photo_duration_ms / DURATION_STEP_MS) * 3;
+    let mut lengths = Vec::with_capacity(plan.slots.len());
+    let mut on_beat = 0;
+    let mut start = opening_frames(plan);
+    let mut index = 0;
+    while index < plan.slots.len() {
+        if let Some(chapter) = &plan.slots[index].chapter {
+            start += (chapter.duration_ms / DURATION_STEP_MS) * 3;
+        }
+        let run = 1 + plan.slots[index + 1..]
+            .iter()
+            .take_while(|slot| slot.chapter.is_none())
+            .count();
+        let aligned = looment_frames::beats::align(photo_frames, run, start, beats);
+        start += photo_frames * run as u32;
+        on_beat += aligned.on_beat;
+        lengths.extend(aligned.lengths);
+        index += run;
+    }
+    looment_frames::beats::Aligned { lengths, on_beat }
+}
+
 impl Renderer {
     /// Decode the plan's music exactly as an export would and report where
     /// beat sync puts the cuts, so a preview can show the same timing. The
@@ -967,12 +1020,7 @@ impl Renderer {
                 other => other,
             })?;
         let beats = staging::pcm_beats(&attempt)?;
-        let aligned = looment_frames::beats::align(
-            (plan.photo_duration_ms / DURATION_STEP_MS) * 3,
-            plan.slots.len(),
-            opening_frames(plan),
-            &beats.frames,
-        );
+        let aligned = align_to_beats(plan, &beats.frames);
         control.set(Phase::Completed, 1, 1);
         Ok(BeatCuts {
             photo_frames: aligned.lengths,

@@ -48,6 +48,7 @@ impl EditState {
                     MediaEdit::Capture(capture) => current.capture = capture,
                     MediaEdit::Event(event) => current.event = event,
                     MediaEdit::Caption(caption) => current.caption = caption,
+                    MediaEdit::Chapter(chapter) => current.chapter = chapter,
                     MediaEdit::Clear => unreachable!("clear handled above"),
                 }
                 if current.decision.is_none()
@@ -55,6 +56,7 @@ impl EditState {
                     && current.capture.is_none()
                     && current.event.is_none()
                     && current.caption.is_none()
+                    && current.chapter.is_none()
                     && !current.burst_separated
                 {
                     self.media.remove(&base.media_id);
@@ -81,6 +83,7 @@ impl EditState {
             event: None,
             burst_separated: false,
             caption: None,
+            chapter: None,
         });
         if current.base != base {
             return Err(Error::StaleEdit { base: current.base });
@@ -184,6 +187,9 @@ fn validate(
                     || text.contains('\0')
                     || text.chars().count() > MAX_CAPTION_CHARS)
             {
+                return Err(Error::InvalidEdit);
+            }
+            if matches!(change, MediaEdit::Chapter(Some(mark)) if !mark.valid()) {
                 return Err(Error::InvalidEdit);
             }
             if matches!(

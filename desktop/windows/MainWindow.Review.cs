@@ -65,7 +65,7 @@ public partial class MainWindow
             return;
         }
 
-        ulong totalMs = settings?.TotalDurationMs(plan.SlotCount) ?? (ulong)plan.SlotCount * 1000;
+        ulong totalMs = settings?.TotalDurationMs(plan.SlotCount, plan.ChapterCount) ?? (ulong)plan.SlotCount * 1000;
         NoticesTab.Header = plan.BlockingNotices > 0 ? $"確認が必要 ({plan.BlockingNotices})" : "確認が必要";
         TimelineSummary.Text = $"全 {plan.SlotCount} 枚 ・ {DurationFormatting.Span(totalMs)}のムービー"
             + (plan.Unfilled == 0 ? "" : $"　（目標より {plan.Unfilled} 枚少なめ）");
@@ -276,11 +276,10 @@ public partial class MainWindow
         CancelImageRequests();
         _slotsAfter = after;
         _slotsNext = page.NextAfter;
-        uint photoMs = _view.Project.Settings.PhotoDurationMs;
-        uint openingMs = _view.Project.Settings.OpeningMs;
+        ProjectSettings settings = _view.Project.Settings;
         List<PhotoCard> slotCards = _slots.Select(slot =>
         {
-            ulong startMs = openingMs + (ulong)slot.Slot * photoMs;
+            ulong startMs = SlotStartMs(settings, slot);
             string subtitle = string.IsNullOrWhiteSpace(slot.Caption)
                 ? $"{Labels.Reason(slot.Reason)} ・ {slot.Quality.Label}"
                 : $"文字「{slot.Caption}」 ・ {Labels.Reason(slot.Reason)}";
@@ -294,7 +293,8 @@ public partial class MainWindow
                 cardTitle: slot.Capture?.ShortLabel ?? slot.Selected.Label,
                 cardSubtitle: subtitle,
                 badgeText: $"{pinPrefix}#{slot.Slot + 1} ({DurationFormatting.Clock(startMs)})",
-                isVideo: slot.IsVideo, insight: insight);
+                isVideo: slot.IsVideo, insight: insight,
+                chapterText: slot.Chapter is { } chapter ? ChapterBandText(chapter) : null);
         }).ToList();
         TimelineList.ItemsSource = slotCards;
         TimelineList.SelectedIndex = _slots.Count > 0 ? 0 : -1;
@@ -305,6 +305,8 @@ public partial class MainWindow
             ? ""
             : $"{slotStart}〜{slotEnd} / 全 {plan.SlotCount} 枚";
         SyncSelectedSlotCaption();
+        SyncSelectedSlotChapter();
+        UpdateChapterEditorUi();
         _ = UpdateTimelineSelectedPreviewAsync();
         BurstSlotPicker.ItemsSource = _slots;
         SelectionSlot? focus = _slots.FirstOrDefault(slot => slot.Selected == _focusBurstSlot);
@@ -421,7 +423,7 @@ public partial class MainWindow
         {
             throw new HostFault("protocol_error");
         }
-        ulong totalMs = _view.Project.Settings.TotalDurationMs(plan.SlotCount);
+        ulong totalMs = _view.Project.Settings.TotalDurationMs(plan.SlotCount, plan.ChapterCount);
         ShowStatus(plan.SlotCount == 0
             ? "選べる写真がありませんでした。フォルダーの読み込みや対象期間を確認してみてください。"
             : plan.BlockingNotices > 0
@@ -774,6 +776,7 @@ public partial class MainWindow
             _timelineSlot = slot.Slot;
         }
         SyncSelectedSlotCaption();
+        SyncSelectedSlotChapter();
         if (_loaded)
         {
             UpdateControls();
