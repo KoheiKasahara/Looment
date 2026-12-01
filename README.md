@@ -4,7 +4,7 @@
 
 ## ダウンロード
 
-**[最新版のダウンロード（GitHub Releases）](https://github.com/KoheiKasahara/Looment/releases/latest)** ・ **[紹介ページ（試写・機能ガイド）](https://koheikasahara.github.io/Looment/)**
+**[最新版のダウンロード（GitHub Releases）](https://github.com/KoheiKasahara/Looment/releases/latest)** ・ **[紹介ページ（試写・機能ガイド）](https://looment.kasapg.com/)**
 
 `Looment-v<バージョン>-win-x64.zip` をダウンロードし、PC 本体のフォルダー（「ダウンロード」や `C:\Looment` など）に展開して、`Looment.Desktop.exe` を起動します。導入・更新・アンインストールの詳しい手順は、ZIP 内の `はじめにお読みください.txt` に記載しています。
 
