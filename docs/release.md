@@ -27,7 +27,7 @@ ZIP を展開すると、`Looment-v<版>-win-x64/` の直下に次のものが�
 
 ## 手順
 
-1. **版を決める。** `desktop/windows/Looment.Desktop.csproj` の `<Version>` と、`crates/*/Cargo.toml` の `[package]` の `version` を同じ値にします。各クレートの `Cargo.lock` は次のコマンドで自クレートの版だけを更新し、コミットします（依存の版は変わりません）。
+1. **版を決める。** `desktop/windows/Looment.Desktop.csproj` の `<Version>` と、`crates/*/Cargo.toml` の `[package]` の `version` を同じ値にし、`site/index.html` 内の `window.LOOMENT_MEDIA`（`version` と `zipName`）も同じ版に更新します（[紹介ページ](site.md#版の更新手順)）。各クレートの `Cargo.lock` は次のコマンドで自クレートの版だけを更新し、コミットします（依存の版は変わりません）。
 
    ```powershell
    Get-ChildItem crates/*/Cargo.toml | ForEach-Object {

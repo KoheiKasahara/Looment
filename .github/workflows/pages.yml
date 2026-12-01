@@ -1,0 +1,113 @@
+name: GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'desktop/windows/Looment.Desktop.csproj'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify site assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check version sync, local assets, and zero external subresources
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
+
+          repo = Path(".")
+          site = repo / "site"
+          index = site / "index.html"
+          raw = index.read_bytes()
+          if raw.startswith(b"\xef\xbb\xbf"):
+              raise SystemExit("site/index.html must not start with a UTF-8 BOM")
+          html = raw.decode("utf-8")
+
+          csproj = ET.parse(repo / "desktop/windows/Looment.Desktop.csproj")
+          app_ver = csproj.findtext("./PropertyGroup/Version")
+          if not app_ver:
+              raise SystemExit("Missing <Version> in Looment.Desktop.csproj")
+          expected_ver = f"v{app_ver}"
+          expected_zip = f"Looment-v{app_ver}-win-x64.zip"
+
+          if f'version: "{expected_ver}"' not in html:
+              raise SystemExit(f"site/index.html version does not match {expected_ver}")
+          if f'zipName: "{expected_zip}"' not in html:
+              raise SystemExit(f"site/index.html zipName does not match {expected_zip}")
+          if "Content-Security-Policy" not in html:
+              raise SystemExit("site/index.html must declare a Content-Security-Policy meta tag")
+
+          # Forbid external fonts, scripts, stylesheets, images, or media
+          forbidden = [
+              r"fonts\.googleapis\.com",
+              r"fonts\.gstatic\.com",
+              r'<(?:script|img|video|audio|source|iframe)\b[^>]*\bsrc=["\']https?://',
+              r'<link\b[^>]*\brel=["\'](?:stylesheet|preconnect|preload)["\'][^>]*\bhref=["\']https?://',
+              r'url\(["\']?https?://',
+          ]
+          for pattern in forbidden:
+              if re.search(pattern, html, re.IGNORECASE):
+                  raise SystemExit(f"External resource forbidden in site/index.html: {pattern}")
+
+          # Do not publish internal markdown notes inside site/
+          md_files = list(site.rglob("*.md"))
+          if md_files:
+              raise SystemExit(f"Markdown files should not be placed in site/: {md_files}")
+
+          # Ensure every active local ./ relative asset in HTML/CSS/LOOMENT_MEDIA exists
+          uncommented = re.sub(r"<!--[\s\S]*?-->", "", html)
+          uncommented = re.sub(r"(?m)^\s*//.*$|//\s*例:.*$", "", uncommented)
+          local_refs = {
+              m.group(1)
+              for m in re.finditer(r'(?:["\']|url\(\s*)(\./[^"\'\)\s]+)', uncommented)
+          }
+          for ref in sorted(local_refs):
+              target = (site / ref[2:]).resolve()
+              if not target.is_file() or site.resolve() not in target.parents:
+                  raise SystemExit(f"Missing referenced site asset: {ref}")
+
+          print(f"Verified site/index.html ({expected_ver}, {len(local_refs)} local assets, 0 external subresources).")
+          PY
+      - if: github.event_name != 'pull_request'
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

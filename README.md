@@ -4,7 +4,7 @@
 
 ## ダウンロード
 
-**[最新版のダウンロード（GitHub Releases）](https://github.com/KoheiKasahara/Looment/releases/latest)**
+**[最新版のダウンロード（GitHub Releases）](https://github.com/KoheiKasahara/Looment/releases/latest)** ・ **[紹介ページ（試写・機能ガイド）](https://koheikasahara.github.io/Looment/)**
 
 `Looment-v<バージョン>-win-x64.zip` をダウンロードし、PC 本体のフォルダー（「ダウンロード」や `C:\Looment` など）に展開して、`Looment.Desktop.exe` を起動します。導入・更新・アンインストールの詳しい手順は、ZIP 内の `はじめにお読みください.txt` に記載しています。
 
@@ -120,6 +120,7 @@ desktop/
   windows/          Windows x64 向け WPF アプリ（Looment.Desktop）と受入テスト（tests/）
   protocol/         WPF・ホスト間の JSON Lines v1 プロトコルの定義と検査
 packaging/          配布 ZIP に同梱する利用者向けの案内
+site/               紹介ページ（GitHub Pages 公開用・単一 HTML とローカル Web フォント）
 tools/
   dev/              ビルド・起動スクリプト（Build.ps1・Launch.ps1）
   encoder/          FFmpeg 9.1 のビルドレシピ、SHA-256 の台帳、静的ランタイムのライセンス通知
