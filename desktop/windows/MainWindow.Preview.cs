@@ -45,7 +45,7 @@ public partial class MainWindow
                 after = page.NextAfter;
             } while (after is not null);
         });
-        if (slots.Count != plan.SlotCount)
+        if (slots.Count != plan.SlotCount || !IsCurrentPreviewPlan(plan, _view?.Plan))
         {
             return;
         }
@@ -82,14 +82,13 @@ public partial class MainWindow
         if (settings.BeatSync && tracks.Count > 0 && _encoder?.Soundtrack == true && plan.BlockingNotices == 0)
         {
             BeatCuts? cuts = null;
-            long revision = _view.Project.Revision;
             ShowStatus("BGM のビートを調べています…");
             // On failure RunAsync explains why; the preview still opens with even cuts.
             await RunAsync(async () =>
             {
                 cuts = await CallAsync<BeatCuts>("beat_cuts", new
                 {
-                    project_id = plan.Project, expected_revision = revision,
+                    project_id = plan.Project, expected_revision = plan.Revision,
                     music_path = _music,
                     extra_music_paths = _extraMusic.Select(track => track.Path).ToArray(),
                     music_options = options
@@ -105,6 +104,10 @@ public partial class MainWindow
                 note = note is null ? beat : $"{note}\n{beat}";
             }
         }
+        if (!IsCurrentPreviewPlan(plan, _view?.Plan))
+        {
+            return;
+        }
         PreviewWindow? window = null;
         window = new PreviewWindow(this, settings, items,
             (item, token) => LoadPreviewFrameAsync(item, settings, token), tracks, options,
@@ -112,16 +115,25 @@ public partial class MainWindow
             (item, token) => item.Source is { } key ? TryThumbnailAsync(key, token, foreground: true)
                 : Task.FromResult<BitmapSource?>(null),
             photoFrames, note, startSlot,
-            request => EditFromPreviewAsync(window!, request));
+            request => EditFromPreviewAsync(window!, plan, request));
         window.Show();
     }
+
+    internal static bool IsCurrentPreviewPlan(PlanInfo preview, PlanInfo? current) =>
+        current is not null && preview.Project == current.Project && preview.Revision == current.Revision;
 
     /// Applies a change asked for in the preview (re-selecting as the list
     /// view does), then reopens the preview on the same position with the
     /// new selection. Returns false when nothing was saved.
-    private async Task<bool> EditFromPreviewAsync(PreviewWindow window, PreviewEditRequest request)
+    private async Task<bool> EditFromPreviewAsync(PreviewWindow window, PlanInfo plan, PreviewEditRequest request)
     {
-        if (request.Item.Selected is not { } key || _view?.Project is not { } project)
+        if (!IsCurrentPreviewPlan(plan, _view?.Plan))
+        {
+            window.Close();
+            ShowStatus("ムービーまたは写真の選択が変わりました。編集するムービーのプレビューを開き直してください。", warning: true);
+            return false;
+        }
+        if (request.Item.Selected is not { } key)
         {
             return false;
         }
@@ -142,10 +154,16 @@ public partial class MainWindow
             return false;
         }
         string? decision = request.Action switch { "exclude" => "Exclude", "pin" => "Pin", _ => null };
-        long revision = project.Revision;
-        await RunAsync(() => ApplyCoreAsync(edits, key, request.Item.Position,
-            onSaved: decision is null ? null : () => _sessionEdits[key] = decision));
-        if (_view?.Project.Revision is not long saved || saved == revision)
+        bool saved = false;
+        await RunAsync(() => ApplyCoreAsync(edits, key, request.Item.Position, onSaved: () =>
+        {
+            saved = true;
+            if (decision is not null)
+            {
+                _sessionEdits[key] = decision;
+            }
+        }));
+        if (!saved || _view?.Project.Project != plan.Project)
         {
             return false;
         }

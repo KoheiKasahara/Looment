@@ -189,6 +189,12 @@ internal static partial class Program
             "selection reasons are shown in plain words");
         Check(fixtures.Data("plan_page").Deserialize<Page<SelectionSlot>>(Protocol.Json)!.Items[0].Insight == "",
             "plans saved before reasons show nothing extra");
+        PlanInfo previewPlan = fixtures.Data("project_get").Deserialize<ProjectView>(Protocol.Json)!.Plan!;
+        Check(MainWindow.IsCurrentPreviewPlan(previewPlan, previewPlan with { }), "current preview permits photo edits");
+        Check(!MainWindow.IsCurrentPreviewPlan(previewPlan, previewPlan with { Project = previewPlan.Project + 1 }),
+            "another movie at the same revision cannot receive edits from this preview");
+        Check(!MainWindow.IsCurrentPreviewPlan(previewPlan, previewPlan with { Revision = previewPlan.Revision + 1 }) &&
+            !MainWindow.IsCurrentPreviewPlan(previewPlan, null), "stale and closed selections reject preview edits");
         var opening = new TitleSlide("始まり", DurationMs: 2000);
         PreviewItem[] previewItems =
         [

@@ -1023,7 +1023,12 @@ fn observe(relative: Vec<u8>, format: MediaFormat, guard: &Guard) -> Result<Obse
 fn analyze_video_snapshot(digest: [u8; 32], source_mtime: i64, work: &Path) -> Result<Analysis> {
     let mut head = [0_u8; 12];
     let snapshot = work.join(SNAPSHOT);
-    File::open(&snapshot)?.read_exact(&mut head)?;
+    if let Err(error) = File::open(&snapshot)?.read_exact(&mut head) {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            return Ok(skipped(digest, source_mtime, MediaIssue::Malformed));
+        }
+        return Err(error.into());
+    }
     let Some(extension) = looment_images::video_extension(&head) else {
         return Ok(skipped(digest, source_mtime, MediaIssue::UnsupportedFormat));
     };
