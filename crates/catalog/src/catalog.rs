@@ -1945,14 +1945,36 @@ impl Catalog {
         revision: RevisionId,
         evidence: ExactContent,
     ) -> Result<ApprovedRenderSource> {
+        self.approve_source(worker, media, revision, evidence, true)
+    }
+
+    /// Revalidate a single explicitly opened photo even before a folder rescan.
+    pub fn approve_photo_source(
+        &self,
+        worker: &MediaWorker,
+        media: MediaId,
+        revision: RevisionId,
+        evidence: ExactContent,
+    ) -> Result<ApprovedRenderSource> {
+        self.approve_source(worker, media, revision, evidence, false)
+    }
+
+    fn approve_source(
+        &self,
+        worker: &MediaWorker,
+        media: MediaId,
+        revision: RevisionId,
+        evidence: ExactContent,
+        require_scanned: bool,
+    ) -> Result<ApprovedRenderSource> {
         let length =
             i64::try_from(evidence.byte_length).map_err(|_| CatalogError::InvalidRequest)?;
         let row = self.db.query_row("SELECT s.id,s.root,s.identity,l.relative,l.identity,l.mtime,s.only_file FROM media m
             JOIN revisions r ON r.id=m.current_revision JOIN content_groups g ON g.id=r.group_id
             JOIN locations l ON l.media_id=m.id JOIN sources s ON s.id=l.source_id JOIN features f ON f.revision_id=r.id AND f.version=?6
             WHERE m.id=?1 AND r.id=?2 AND g.byte_length=?3 AND g.sha256=?4 AND g.byte_variant=?5
-            AND l.verified=1 AND l.missing=0 AND s.available=1 AND l.issue IS NULL",
-            params![media.0,revision.0,length,&evidence.sha256[..],evidence.byte_variant,version_key()], |r| {
+            AND l.verified=1 AND l.missing=0 AND (s.available=1 OR NOT ?7) AND l.issue IS NULL",
+            params![media.0,revision.0,length,&evidence.sha256[..],evidence.byte_variant,version_key(),require_scanned], |r| {
                 Ok((r.get::<_, String>(0)?,r.get::<_,Vec<u8>>(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,Vec<u8>>(3)?,
                     r.get::<_,Vec<u8>>(4)?,r.get::<_,i64>(5)?,r.get::<_,Option<Vec<u8>>>(6)?))
             }).optional()?;

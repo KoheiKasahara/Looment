@@ -33,6 +33,7 @@ internal static class Protocol
 
     internal static readonly int RequestBytes;
     internal static readonly int ReplyBytes;
+    internal static readonly int DetailReplyBytes;
     internal static readonly int PageItems;
     internal static readonly int ThumbnailBytes;
     private static readonly HashSet<string> Operations;
@@ -45,6 +46,7 @@ internal static class Protocol
         JsonElement limits = document.RootElement.GetProperty("x-limits");
         RequestBytes = limits.GetProperty("request_bytes").GetInt32();
         ReplyBytes = limits.GetProperty("reply_bytes").GetInt32();
+        DetailReplyBytes = limits.GetProperty("detail_reply_bytes").GetInt32();
         PageItems = limits.GetProperty("page_items").GetInt32();
         ThumbnailBytes = limits.GetProperty("thumbnail_png_bytes").GetInt32();
         Operations = document.RootElement.GetProperty("x-operations").EnumerateObject()
@@ -123,8 +125,9 @@ internal sealed class FramedReader(Stream input, int limit)
     private int _position;
     private int _available;
 
-    internal async ValueTask<byte[]> ReadAsync(CancellationToken cancellation)
+    internal async ValueTask<byte[]> ReadAsync(CancellationToken cancellation, int? frameLimit = null)
     {
+        int maximum = frameLimit ?? limit;
         var record = new ArrayBufferWriter<byte>();
         while (true)
         {
@@ -140,7 +143,7 @@ internal sealed class FramedReader(Stream input, int limit)
             int newline = Array.IndexOf(_chunk, (byte)'\n', _position, _available - _position);
             int end = newline < 0 ? _available : newline;
             int count = end - _position;
-            if (record.WrittenCount + count > limit + 1)
+            if (record.WrittenCount + count > maximum + 1)
             {
                 throw new HostFault("protocol_error");
             }
@@ -153,7 +156,7 @@ internal sealed class FramedReader(Stream input, int limit)
                 {
                     content = content[..^1];
                 }
-                if (content.IsEmpty || content.Length > limit)
+                if (content.IsEmpty || content.Length > maximum)
                 {
                     throw new HostFault("protocol_error");
                 }

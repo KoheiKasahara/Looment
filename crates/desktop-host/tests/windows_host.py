@@ -36,7 +36,7 @@ class Host:
 
     def read(self):
         try:
-            while line := self.proc.stdout.readline(1024 * 1024 + 5):
+            while line := self.proc.stdout.readline(6 * 1024 * 1024 + 5):
                 self.lines.put(line)
         finally:
             self.lines.put(None)
@@ -49,7 +49,8 @@ class Host:
         line = self.lines.get(timeout=120)
         if line is None:
             raise RuntimeError("host closed: " + self.proc.stderr.read().decode())
-        assert len(line) <= 1024 * 1024 + 1 and line.endswith(b"\n"), op
+        mib = 6 if op == "preview_frame" and args.get("view") == "detail" else 1
+        assert len(line) <= mib * 1024 * 1024 + 1 and line.endswith(b"\n"), op
         reply = json.loads(line)
         assert reply["id"] == self.id and reply["v"] == 1, (op, reply)
         if error is not None:

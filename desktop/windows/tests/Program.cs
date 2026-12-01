@@ -886,7 +886,7 @@ internal static partial class Program
                     if (editableUnselected)
                     {
                         data["items"]![1]!["revision_id"] = 11;
-                        data["items"]![1]!["available"] = true;
+                        data["items"]![1]!["available"] = false;
                         data["items"]![1]!["pending_analysis"] = false;
                         data["items"]![1]!["thumbnail_ready"] = true;
                         data["items"]![1]!["format"] = "jpeg";

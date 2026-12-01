@@ -240,7 +240,12 @@ pub fn serve(
             Err(error) => json!({"v":1,"id":id,"ok":false,"error":error}),
         };
         let mut buffer = serde_json::to_vec(&reply).map_err(io::Error::other)?;
-        if buffer.len() > MAX_REPLY {
+        let limit = if value["op"] == "preview_frame" && value["args"]["view"] == "detail" {
+            6 * MAX_REPLY
+        } else {
+            MAX_REPLY
+        };
+        if buffer.len() > limit {
             buffer = serde_json::to_vec(&json!({
                 "v":1,"id":id,"ok":false,"error":{"code":"response_too_large"}
             }))

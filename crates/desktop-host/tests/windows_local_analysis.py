@@ -32,12 +32,17 @@ def jpg(date):
     return data[:2] + b"\xff\xe1" + struct.pack(">H", len(app1)+2) + app1 + data[2:]
 
 
-def png(date):
+def png(date, width=80, height=64, *, noise=False):
     def chunk(code, data):
         return struct.pack(">I", len(data)) + code + data + struct.pack(">I", zlib.crc32(code + data))
-    pixels = b"".join(b"\0" + bytes([r, 80, 160]) * 80 for r in range(64))
+    if noise:
+        import random
+        rng = random.Random(42)
+        pixels = b"".join(b"\0" + rng.randbytes(width * 3) for _ in range(height))
+    else:
+        pixels = b"".join(b"\0" + bytes([r % 256, 80, 160]) * width for r in range(height))
     return (b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", struct.pack(">IIBBBBB",80,64,8,2,0,0,0))
+            + chunk(b"IHDR", struct.pack(">IIBBBBB",width,height,8,2,0,0,0))
             + chunk(b"eXIf", exif(date)) + chunk(b"IDAT", zlib.compress(pixels))
             + chunk(b"IEND", b""))
 

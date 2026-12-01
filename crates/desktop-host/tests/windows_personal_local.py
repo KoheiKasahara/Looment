@@ -140,6 +140,8 @@ def run(args):
         host = Host(args.host, synchronized_fixture=synchronized)
         restored, = host.call("sources_page", after=None, limit=10)["items"]
         assert restored["source_id"] == source and not restored["available"]
+        assert host.call("thumbnail", asset=key) == thumb
+        check_photo_preview(host, key, (80, 64), view="detail")
         protected_attempt(host, project, revision, args.scratch / "再確認前.mp4", "source_unavailable", "blocked")
         host.wait(host.call("scan_start", source_id=source))
         analysis(host, source)
@@ -166,6 +168,7 @@ def run(args):
             os.utime(image, ns=(stat.st_atime_ns, stat.st_mtime_ns))
             assert identity(image) == original_id and image.stat().st_mtime_ns == stat.st_mtime_ns
             host.call("preview_frame", **photo_options, error="preview_unavailable")
+            host.call("preview_frame", **(photo_options | {"view": "detail"}), error="preview_unavailable")
             protected_attempt(host, project, revision, args.scratch / "古い計画.mp4", "source_unavailable", "blocked")
             host.wait(host.call("scan_start", source_id=source))
             analysis(host, source)
@@ -188,7 +191,7 @@ def run(args):
                                                   "source_ids": [source], "max_sources": 8}
         second_root = fixture / "もうひとつの保存元"
         second_root.mkdir()
-        (second_root / "second.png").write_bytes(png("2025:07:01 11:30:00"))
+        (second_root / "second.png").write_bytes(png("2025:07:01 11:30:00", 2400, 600, noise=True))
         second = confirm(host, prepare(host, second_root))["source_id"]
         assert second != source
         assert host.call("local_sources_get")["source_ids"] == [source, second]
@@ -197,6 +200,7 @@ def run(args):
         assert proposal["eligible_count"] == 1
         host.wait(host.call("local_source_analysis_confirm", confirmation_id=proposal["confirmation_id"]))
         second_key = asset(rows(host, second)[0])
+        check_photo_preview(host, second_key, (2400, 600), view="detail")
         candidates = host.call("project_candidates_page", project_id=project, selection_revision=revision,
                                after=None, limit=10, filter="all")["items"]
         candidate_keys = [asset(row) for row in candidates]

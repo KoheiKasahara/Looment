@@ -1094,7 +1094,7 @@ impl Soundtrack {
     }
 }
 
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PreviewView {
     /// The size expected by v1 clients that omit the view.
@@ -1102,6 +1102,7 @@ pub enum PreviewView {
     Standard,
     Movie,
     Photo,
+    Detail,
 }
 
 /// A reduced JPEG of one approved photo for the in-app preview.
@@ -1116,7 +1117,7 @@ pub struct PreviewFrame {
 /// source bytes and orientation, not the current project's movie settings.
 #[derive(Default)]
 pub struct PhotoPreviewCache {
-    entries: std::collections::VecDeque<([u8; 32], PreviewFrame)>,
+    entries: std::collections::VecDeque<(([u8; 32], PreviewView), PreviewFrame)>,
 }
 
 impl PhotoPreviewCache {
@@ -1126,9 +1127,14 @@ impl PhotoPreviewCache {
         location: &SourceLocation,
         byte_length: u64,
         sha256: [u8; 32],
+        view: PreviewView,
     ) -> Result<PreviewFrame, Error> {
         let (mut file, _parent) = open_preview(work_root, location, byte_length)?;
-        if let Some(i) = self.entries.iter().position(|(key, _)| *key == sha256) {
+        if let Some(i) = self
+            .entries
+            .iter()
+            .position(|(key, _)| *key == (sha256, view))
+        {
             // A file can be replaced or edited without changing its mtime and
             // length. Verify the approved handle even on a cache hit.
             if transfer(&mut file, &mut io::sink(), byte_length, || Ok(()))? != sha256 {
@@ -1139,12 +1145,20 @@ impl PhotoPreviewCache {
             self.entries.push_back(entry);
             return Ok(frame);
         }
-        let frame = encode_preview(file, sha256, None, 1600)?;
-        // At most eight JPEGs of 750,000 bytes. No decoded HEIC survives a request.
-        if self.entries.len() == 8 {
+        let frame = encode_preview(file, sha256, None, view)?;
+        // Bound both total compressed bytes and entry count.
+        while self.entries.len() >= 8
+            || self
+                .entries
+                .iter()
+                .map(|(_, f)| f.jpeg.len())
+                .sum::<usize>()
+                + frame.jpeg.len()
+                > 12_000_000
+        {
             self.entries.pop_front();
         }
-        self.entries.push_back((sha256, frame.clone()));
+        self.entries.push_back(((sha256, view), frame.clone()));
         Ok(frame)
     }
 }
@@ -1172,20 +1186,25 @@ pub fn preview_frame(
 ) -> Result<PreviewFrame, Error> {
     let (file, _parent) = open_preview(work_root, location, byte_length)?;
     let movie = Some((preset.dimensions(), fit.image()));
-    let (layout, long_side) = match view {
-        PreviewView::Standard => (movie, 960),
-        PreviewView::Movie => (movie, 1280),
-        PreviewView::Photo => (None, 1600),
+    let layout = match view {
+        PreviewView::Standard | PreviewView::Movie => movie,
+        PreviewView::Photo | PreviewView::Detail => None,
     };
-    encode_preview(file, sha256, layout, long_side)
+    encode_preview(file, sha256, layout, view)
 }
 
 fn encode_preview(
     file: File,
     sha256: [u8; 32],
     layout: Option<((u32, u32), looment_images::Fit)>,
-    long_side: u32,
+    view: PreviewView,
 ) -> Result<PreviewFrame, Error> {
+    let (long_side, quality, max_bytes) = match view {
+        PreviewView::Standard => (960, 85, 750_000),
+        PreviewView::Movie => (1280, 85, 750_000),
+        PreviewView::Photo => (1600, 85, 750_000),
+        PreviewView::Detail => (3200, 93, 4_500_000),
+    };
     let budget = WorkerBudget::default();
     let mut image = looment_images::decode_verified_file(file, sha256, &budget)
         .and_then(|image| image.into_preview(layout, long_side))
@@ -1194,15 +1213,14 @@ fn encode_preview(
             reason,
         })?
         .into_image();
-    // One reply has room for at most a million base64 characters. Highly
-    // detailed frames can exceed that; keep the aspect ratio and retry smaller.
+    // Keep the aspect ratio when a detailed frame exceeds its transport budget.
     loop {
         let (width, height) = image.dimensions();
         let mut jpeg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality)
             .encode_image(&image)
             .map_err(|_| Error::InvalidVideo)?;
-        if jpeg.len() <= 750_000 {
+        if jpeg.len() <= max_bytes {
             return Ok(PreviewFrame {
                 jpeg,
                 width,
