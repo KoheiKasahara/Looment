@@ -1,6 +1,6 @@
 # 紹介ページ（GitHub Pages）
 
-リポジトリの [`site/`](../site/) には、GitHub Pages（`https://koheikasahara.github.io/Looment/`）で公開する単一ページの紹介サイトを置いています。開発用の設計・運用文書がある `docs/` とは分離し、[`.github/workflows/pages.yml`](../.github/workflows/pages.yml) で `site/` のみを公開します。
+リポジトリの [`site/`](../site/) には、GitHub Pages（`https://looment.kasapg.com/`）で公開する単一ページの紹介サイトを置いています。開発用の設計・運用文書がある `docs/` とは分離し、[`.github/workflows/pages.yml`](../.github/workflows/pages.yml) で `site/` のみを公開します。
 
 ## 構成とプライバシー方針
 
