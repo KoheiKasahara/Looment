@@ -130,7 +130,7 @@ cargo +1.100.0-x86_64-pc-windows-gnu test --offline --locked --manifest-path cra
 | `crates/renderer` の実書き出しテスト | `LOOMENT_ENCODER_DIRECTORY` を設定して `-- --ignored --test-threads=1` | 下の「MP4 の書き出し」を参照 |
 | `crates/selection` の評価プログラム | `run --release --example evaluate` | 合成画像での連写の判定方法の比較（[写真の自動選別](selection.md#評価用のプログラム)） |
 
-通常のテストには、似た構図のまとめ・撮影場所での場面分け・選んだ理由（`selection`）、EXIF の GPS の読み取りと丸め（`images`）、合成したクリック音でのテンポ（90・125・150 BPM）とビート位置・切り替え位置の調整・フレーム単位のタイムライン（`frames`）、画質ごとの出力フィルターとビットレート・ビート同期の計画の検証（`renderer`）も含まれます。WPF のテストハーネス（引数なし）は、`beat_cuts` の応答、選んだ理由の表示文、ビートに合わせたプレビューの長さを確かめます。ビートに合わせた計画や軽量・高画質で実際に MP4 を書き出す `#[ignore]` のテストはまだありません。[リリースごとの確認](release.md#リリースごとの確認) で配布 ZIP を使って確かめます。
+通常のテストには、似た構図のまとめ・撮影場所での場面分け・ピンぼけ候補の入れ替え（撮影間隔、低コントラスト、露出、人物優先、手動採用、代替候補なし）・選んだ理由（`selection`）、EXIF の GPS の読み取りと丸め（`images`）、合成したクリック音でのテンポ（90・125・150 BPM）とビート位置・切り替え位置の調整・フレーム単位のタイムライン（`frames`）、画質ごとの出力フィルターとビットレート・ビート同期の計画の検証（`renderer`）も含まれます。WPF のテストハーネス（引数なし）は、`beat_cuts` の応答、選んだ理由の表示文、ビートに合わせたプレビューの長さを確かめます。ビートに合わせた計画や軽量・高画質で実際に MP4 を書き出す `#[ignore]` のテストはまだありません。[リリースごとの確認](release.md#リリースごとの確認) で配布 ZIP を使って確かめます。
 
 JPEG・HEIC の読み込みを変更するときは、同じ素材と選別設定で旧版・新版を比較します。新規カタログでの所要時間に加え、旧カタログの再読み込み、選んだ写真と順序、拡大画像、書き出した動画のデコード後の画素を確認します。[HEIC 50 枚での比較結果](history.md#9-heic-50-枚の縮小デコード2026-12-01)、[JPEG・PNG・混在素材での比較結果](history.md#10-jpeg-の初回読み込みと既存素材の再読み込み2026-12-01)
 
@@ -208,7 +208,7 @@ py -B crates/desktop-host/tests/windows_host.py --host $hostExe --namespace $env
 | `windows_burst_split.py` | `synthetic-test`（WIDE なし） | 連写の分離、イベントの上限、版の競合、再起動と再選別、元のファイルの SHA-256 と更新時刻 |
 | `windows_candidates.py` | `synthetic-test` + `LOOMENT_SYNTHETIC_TEST_WIDE=1` | 48 枠の採用・不採用ページを保存済みの枠と照合。人物優先をオンにして縮小画像の顔検出を2ページ実行し、次の選び直しで検出済みの写真を再処理しないことを確認する。Windows の顔検出が利用できない環境では通常の選出への継続を確認する |
 | `windows_job_history.py` | 旧版と新版の `synthetic-test` | 旧版で保存したジョブを新版で見つけ、中断した書き出しを WPF から再試行（`--old-host`・`--host`・`--desktop-test`・`--encoder`・`--namespace`） |
-| `windows_personal_local.py` | 既定 + `LOOMENT_PERSONAL_TEST_NAMESPACE` | 隣の `encoder\` を使った BGM 入り MP4 と複数フォルダーの登録順。再起動直後に保存済みサムネイルと写真の `detail` が表示でき、再走査前の書き出しは `source_unavailable` になること。ファイル ID・長さ・更新時刻を保って原本を書き換えると `photo` と `detail` がともに `preview_unavailable` になること（`--scratch` に新しいフォルダー） |
+| `windows_personal_local.py` | 既定 + `LOOMENT_PERSONAL_TEST_NAMESPACE` | 隣の `encoder\` を使った BGM 入り MP4 と複数フォルダーの登録順。再起動直後に保存済みサムネイルと2400×600 px の写真の `detail` が同寸法で表示でき、再走査前の書き出しは `source_unavailable` になること。ファイル ID・長さ・更新時刻を保って原本を書き換えると `photo` と `detail` がともに `preview_unavailable` になること（`--scratch` に新しいフォルダー） |
 | `windows_local_source.py` ／ `windows_local_analysis.py` | `local-source-test` | 下の「写真フォルダーの登録と解析」 |
 | `windows_index_scale.py` | `catalog-scale-test` | 下の「5 万件の索引」 |
 
