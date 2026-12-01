@@ -33,6 +33,7 @@ internal static partial class Program
                 return 0;
             }
             CheckWelcomePreferences();
+            CheckExportFileNames();
             CheckPreviewMusicLoop();
             CheckJobProgressText();
             CheckReleaseInfo();
