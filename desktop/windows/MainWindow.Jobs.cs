@@ -75,6 +75,7 @@ public partial class MainWindow
         {
             { Available: false, Observed: 0 } when source.MetadataOnly =>
                 "下の「写真一覧を読み取る」を押して中身を確認しましょう。",
+            { Available: false } when HasSavedPhotos(source) => "保存済みの写真で自動選択できます。原本は書き出し時に確認します。",
             { Available: false } => Labels.Guidance(source.Guidance),
             { Observed: 0 } => "下の「写真一覧を更新」を押してください。",
             { MetadataOnly: true, Pending: > 0 } =>

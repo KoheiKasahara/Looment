@@ -483,9 +483,10 @@ impl Core {
             self.scoped_members()?; // Enforce the same total scope limit as selection.
         }
         let sources = self.read_sources();
-        let pending = self
-            .catalog
-            .project_transaction(|tx| crate::people::pending(tx, &sources, args.after))?;
+        let allow_unscanned = self.personal_local();
+        let pending = self.catalog.project_transaction(|tx| {
+            crate::people::pending(tx, &sources, args.after, allow_unscanned)
+        })?;
         for row in &pending {
             if !self.content_allowed(Some(&row.source), row.content) {
                 return Err(Fault::new("demo_scope_invalid"));
@@ -677,7 +678,7 @@ impl Core {
         for (media, (revision, source)) in rows {
             let Some(row) = self
                 .catalog
-                .selection_page(Some(MediaId(media.0 - 1)), 1)?
+                .selection_candidates(Some(MediaId(media.0 - 1)), 1, self.personal_local())?
                 .into_iter()
                 .find(|row| row.media_id == media && row.revision_id == revision)
             else {
@@ -750,7 +751,6 @@ impl Core {
         &self,
         worker: &MediaWorker,
         key: AssetKey,
-        detail: bool,
     ) -> Result<(ExactContent, looment_catalog::ApprovedRenderSource)> {
         let media = MediaId(key.media_id);
         let mut member = None;
@@ -780,9 +780,9 @@ impl Core {
             .and_then(|row| row.exact_content)
             .filter(|evidence| self.content_allowed(Some(&source), *evidence))
             .ok_or_else(|| Fault::new("preview_unavailable"))?;
-        let approved = if detail && self.personal_local() {
+        let approved = if self.personal_local() {
             self.catalog
-                .approve_photo_source(worker, media, revision, evidence)
+                .approve_selected_source(worker, media, revision, evidence)
         } else {
             self.catalog
                 .approve_render_source(worker, media, revision, evidence)
@@ -795,11 +795,7 @@ impl Core {
     }
 
     fn preview(&mut self, worker: &MediaWorker, args: PreviewArgs) -> Result<Value> {
-        let (evidence, approved) = self.approved_location(
-            worker,
-            args.asset,
-            matches!(args.view, looment_renderer::PreviewView::Detail),
-        )?;
+        let (evidence, approved) = self.approved_location(worker, args.asset)?;
         let _lease = match &self.scope {
             Some(scope) if approved.source_id.0 == scope.source => Some(
                 self.workspace
@@ -1036,7 +1032,7 @@ impl Core {
                         None
                     };
                     rows.push(json!({"source_id":row.id.0,"kind":source_kind_code(row.kind),
-                        "display_name":display_name,
+                        "display_name":display_name,"has_analyzed_photos":row.has_analyzed_photos,
                         "guidance":guidance_code(row.guidance),"available":row.available,
                         "observed":row.observed,"pending":row.pending,"unsupported":row.unsupported,"skipped":row.skipped}));
                 }

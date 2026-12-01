@@ -60,13 +60,16 @@ public partial class MainWindow
         };
     }
 
+    private bool HasSavedPhotos(SourceRow? source) =>
+        _personalLocal && source is { HasAnalyzedPhotos: true, Pending: 0 };
+
     private void UpdateSourceSteps()
     {
         var selected = SourcesList.SelectedItem as SourceRow;
         bool stepADone = _localSources?.State is "personal_local" or "synthetic_test"
             ? _localSources.All.Count > 0
             : SourcesList.Items.Count > 0;
-        bool stepBDone = stepADone && selected is { Available: true, Observed: > 0 };
+        bool stepBDone = stepADone && (selected is { Available: true, Observed: > 0 } || HasSavedPhotos(selected));
         bool stepCDone = stepBDone && selected is { Pending: 0 };
 
         StyleStepCard(SourceStepA, SourceStepATitle, SourceStepADesc,

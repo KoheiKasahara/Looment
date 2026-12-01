@@ -696,10 +696,13 @@ impl Catalog {
              (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0),
              (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.pending=1),
              (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.format NOT IN ({ANALYZED_FORMATS})),
-             (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.format IN ({ANALYZED_FORMATS}) AND l.issue IS NOT NULL)
+             (SELECT count(*) FROM locations l WHERE l.source_id=s.id AND l.missing=0 AND l.format IN ({ANALYZED_FORMATS}) AND l.issue IS NOT NULL),
+             EXISTS(SELECT 1 FROM locations l JOIN media m ON m.id=l.media_id
+               JOIN features f ON f.revision_id=m.current_revision AND f.version=?3
+               WHERE l.source_id=s.id AND l.verified=1 AND l.missing=0 AND l.issue IS NULL)
              FROM sources s WHERE {filter} ORDER BY s.id LIMIT ?2"
         ))?;
-        let records = query.query_map(params![key, limit.min(PAGE)], |r| {
+        let records = query.query_map(params![key, limit.min(PAGE), version_key()], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, i64>(1)?,
@@ -708,11 +711,21 @@ impl Catalog {
                 r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?,
                 r.get::<_, i64>(6)?,
+                r.get::<_, bool>(7)?,
             ))
         })?;
         records
             .map(|record| {
-                let (id, kind, available, observed, pending, unsupported, skipped) = record?;
+                let (
+                    id,
+                    kind,
+                    available,
+                    observed,
+                    pending,
+                    unsupported,
+                    skipped,
+                    has_analyzed_photos,
+                ) = record?;
                 let native = kind == 0;
                 let (kind, guidance) = match kind {
                     0 => (
@@ -742,6 +755,7 @@ impl Catalog {
                     kind,
                     available,
                     guidance,
+                    has_analyzed_photos,
                     observed: observed as u64,
                     pending: pending as u64,
                     unsupported: native.then_some(unsupported as u64),
@@ -1819,13 +1833,27 @@ impl Catalog {
     }
 
     pub fn selection_page(&self, after: Option<MediaId>, limit: u32) -> Result<Vec<SelectionRow>> {
-        let mut query = self.db.prepare_cached("SELECT m.id,r.id,(s.available=1 AND l.verified=1 AND l.missing=0 AND l.issue IS NULL AND f.revision_id IS NOT NULL),
+        self.selection_candidates(after, limit, false)
+    }
+
+    pub fn selection_candidates(
+        &self,
+        after: Option<MediaId>,
+        limit: u32,
+        allow_unscanned: bool,
+    ) -> Result<Vec<SelectionRow>> {
+        let mut query = self.db.prepare_cached("SELECT m.id,r.id,((s.available=1 OR ?4) AND l.verified=1 AND l.missing=0 AND l.issue IS NULL AND f.revision_id IS NOT NULL),
             g.byte_length,g.sha256,g.byte_variant,r.capture,f.data,p.lat_e4,p.lon_e4 FROM media m JOIN locations l ON l.media_id=m.id
             JOIN sources s ON s.id=l.source_id JOIN revisions r ON r.id=m.current_revision JOIN content_groups g ON g.id=r.group_id
             LEFT JOIN features f ON f.revision_id=r.id AND f.version=?3
             LEFT JOIN revision_places p ON p.revision_id=r.id WHERE l.media_id>?1 ORDER BY l.media_id LIMIT ?2")?;
         let rows = query.query_map(
-            params![after.map_or(0, |id| id.0), limit.min(PAGE), version_key()],
+            params![
+                after.map_or(0, |id| id.0),
+                limit.min(PAGE),
+                version_key(),
+                allow_unscanned
+            ],
             |r| {
                 Ok((
                     r.get(0)?,
@@ -1948,8 +1976,8 @@ impl Catalog {
         self.approve_source(worker, media, revision, evidence, true)
     }
 
-    /// Revalidate a single explicitly opened photo even before a folder rescan.
-    pub fn approve_photo_source(
+    /// Resolve a selected original for byte verification without rescanning its folder.
+    pub fn approve_selected_source(
         &self,
         worker: &MediaWorker,
         media: MediaId,

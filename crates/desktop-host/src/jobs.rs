@@ -1319,15 +1319,16 @@ fn export(
             &signal.render,
             |key| {
                 let evidence = sources.iter().find(|(source, _)| *source == key)?.1;
-                let approved = core
-                    .catalog
-                    .approve_render_source(
-                        worker,
-                        MediaId(key.media_id),
-                        RevisionId(key.revision_id),
-                        evidence,
-                    )
-                    .ok()?;
+                let media = MediaId(key.media_id);
+                let revision = RevisionId(key.revision_id);
+                let approved = if core.personal_local() {
+                    core.catalog
+                        .approve_selected_source(worker, media, revision, evidence)
+                } else {
+                    core.catalog
+                        .approve_render_source(worker, media, revision, evidence)
+                }
+                .ok()?;
                 if !core.content_allowed(Some(&approved.source_id), evidence) {
                     return None;
                 }

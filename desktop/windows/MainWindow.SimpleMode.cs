@@ -369,7 +369,7 @@ public partial class MainWindow
         bool hasSources = _personalLocal
             ? (_localSources?.All.Count ?? 0) > 0
             : SourcesList.Items.Count > 0;
-        bool scanned = hasSources && selected is { Available: true, Observed: > 0 };
+        bool scanned = hasSources && (selected is { Available: true, Observed: > 0 } || HasSavedPhotos(selected));
         bool ready = scanned && selected is { Pending: 0 };
 
         if (!hasSources)
@@ -447,7 +447,7 @@ public partial class MainWindow
             return;
         }
 
-        if (selected is not { Available: true, Observed: > 0 })
+        if (selected is not { Available: true, Observed: > 0 } && !HasSavedPhotos(selected))
         {
             if (selected is { Kind: "NativeLocal" })
             {
@@ -836,7 +836,7 @@ public partial class MainWindow
             string cardSubtitle = $"{Labels.Format(row.Format)} ・ #{row.MediaId}"
                 + (row.Reason is not null ? $" ・ {Labels.Error(row.Reason)}"
                     : row.PendingAnalysis ? " ・ 読込待ち"
-                    : !row.Available ? " ・ 原本の再確認が必要" : "");
+                    : !row.Available ? " ・ 原本は使用時に確認" : "");
             bool isSelected = row.Selected == true && row.Slot.HasValue;
             (string badge, bool excluded) = CandidateBadge(row);
             return new PhotoCard(
@@ -1080,7 +1080,7 @@ public partial class MainWindow
         }
         var source = (SimpleSourcesList.SelectedItem ?? SourcesList.SelectedItem) as SourceRow;
         bool sourceReady = source is not null
-            ? source is { Available: true, Observed: > 0, Pending: 0 }
+            ? (source is { Available: true, Observed: > 0, Pending: 0 } || HasSavedPhotos(source))
             : _view?.Plan is { SlotCount: > 0 };
         UiHints.SetStepDone(SimpleNavFolder, sourceReady);
         if (_job is { Running: true, Kind: "scan" })
