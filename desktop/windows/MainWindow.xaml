@@ -868,7 +868,7 @@
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="写真フォルダー" Style="{StaticResource Section}" Margin="0" VerticalAlignment="Center"/>
                                             <local:HelpTip Title="写真フォルダーの登録"
-                                                           Text="・PC本体や外付けHDDに保存された写真フォルダー（OneDrive等の同期先以外）を登録できます。&#x0a;・複数のフォルダーを追加したり、不要になったフォルダーを一覧から外したりできます（元の写真は削除されません）。"/>
+                                                           Text="・PC本体や外付けHDDに保存された写真フォルダー（OneDrive等の同期先以外）を登録できます。&#x0a;・「このムービーで使う」で複数のフォルダーを選べます。同じフォルダーを別のムービーでも使えます。&#x0a;・「共有一覧から外す」は全ムービーの次回の写真選びに反映されます。"/>
                                         </StackPanel>
                                         <Button x:Name="RefreshSourcesButton" Grid.Column="1" Content="更新" Style="{StaticResource GhostButton}"
                                                 local:UiHints.Icon="{StaticResource IconRefresh}" Click="RefreshSources" Margin="0"/>

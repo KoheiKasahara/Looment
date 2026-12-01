@@ -47,6 +47,8 @@ WPF は、期待するモードのホストであることを確かめてから�
 | ジョブ | `export_start`、`job_get`、`job_cancel`、`job_retry`、`jobs_page` | 書き出しの開始、走査・解析・書き出しの状態の取得・取り消し・再試行、保存されたジョブの一覧 |
 | 合成試験 | `demo_create` | 合成試験用のホストで、合成写真とプロジェクトを作る |
 
+個人用デスクトップは `project_create` に `select_folders:true` を渡します。新規ムービーの `settings.source_ids` は空配列で、素材は未選択です。`project_settings` に登録済みフォルダーの ID を配列で渡すと、その組み合わせをムービーの版に保存します。旧形式の設定ではこの項目が省略され、登録済みの全フォルダーが対象です。`catalog_page` に `project_id` を渡すと現在の設定で絞り込み、`project_candidates_page` は指定した選別版の設定を使います。
+
 `settings.selection_style` は `Balanced`（標準）、`Variety`（いろいろな場面を残す）、`PhotoCount`（よく撮った場面を多めに残す）のいずれかです。`settings.prefer_people` はどの方針とも組み合わせられる真偽値です。これらの項目を省略した既存の設定は `Balanced`・`false` として読みます。`settings.beat_sync`（真偽値）は BGM のビートに合わせて写真を切り替えるか、`settings.export_quality` は `Light`（720p）・`Standard`（1080p）・`High`（1080p・高ビットレート）のどれで書き出すかです。省略した既存の設定は `false`・`Standard` として読みます。人物優先で初めて選び直すときは、`project_settings` で設定を保存し、応答のプロジェクト版で `people_prepare` のページを読み終えてから `reselect` を呼びます。
 
 ## ページと上限
