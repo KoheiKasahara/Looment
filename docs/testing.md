@@ -11,7 +11,7 @@ Looment のテストは、すべて生成した合成素材で行います。私
 | 毎週月曜 12:17 JST（03:17 UTC） | 既定ブランチの配布依存を最新のアドバイザリと照合。依存の変更がなくても実行 |
 | Actions → Run workflow | **Looment CI** は選択した ref で main と同じテスト・計測・書き出しを実行。**Dependency audit** は全対象を監査 |
 
-PR の **Checks** から各ジョブに移動できます。**Actions → 対象の実行 → Summary** には、各段階の成否・テスト件数・実行時間を日本語で表示します。`main` へのマージには、最新の `main` を取り込んだ PR で、GitHub Actions の **`Windows CI`**（desktop・rust・host の全成功が必要）と **`Dependency review`** が通ることが必要です。文書だけを変更した PR にも両方の結果が付きます。fork を含む PR は `pull_request` で実行し、リポジトリの読み取り権限だけを使用します。[基本 CI](../.github/workflows/ci.yml)・[依存監査](../.github/workflows/audit.yml)
+PR の **Checks** から各ジョブに移動できます。**Actions → 対象の実行 → Summary** の「Windows CI」には、WPF・Rust・ホスト結合の成否、検査の内訳、セットアップを含むジョブの所要時間が並びます。検査名をクリックすると、そのジョブのログを開けます。`main` へのマージには、最新の `main` を取り込んだ PR で、GitHub Actions の **`Windows CI`**（desktop・rust・host の全成功が必要）と **`Dependency review`** が通ることが必要です。文書だけを変更した PR にも両方の結果が付きます。fork を含む PR は `pull_request` で実行し、リポジトリの読み取り権限だけを使用します。[基本 CI](../.github/workflows/ci.yml)・[依存監査](../.github/workflows/audit.yml)
 
 - **Windows / desktop** は Python でリリースツールと全プロトコル例を検査し、空の NuGet ソースと両プロジェクトの lock を使って WPF とテストハーネスを Release ビルドします。`--protocol` は製品の C# のシリアライザ・応答の検証・改行フレームの読み取りをウィンドウを開かずに実行します。
 - **Windows / rust** は 8 クレートそれぞれで `cargo fmt --check`・`cargo test`・`cargo build` を実行します。ホストのテストは C# と同じ全例の要求を Rust 側で検証し、不正要求とサイズ超過の拒否も検査します。通常の Rust テスト結果には、実行条件のある `#[ignore]` の件数も表示します。

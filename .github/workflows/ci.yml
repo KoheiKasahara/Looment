@@ -29,6 +29,10 @@ jobs:
     name: Windows / ${{ matrix.suite }}
     runs-on: windows-2025
     timeout-minutes: 50
+    outputs:
+      desktop: ${{ steps.test.outputs.desktop }}
+      rust: ${{ steps.test.outputs.rust }}
+      host: ${{ steps.test.outputs.host }}
     strategy:
       fail-fast: false
       matrix:
@@ -54,6 +58,7 @@ jobs:
         if: matrix.suite == 'desktop' && github.event_name != 'pull_request'
         run: dotnet tool install dotnet-coverage --tool-path "$env:RUNNER_TEMP\coverage-tool" --version 18.12.0 --allow-roll-forward
       - name: Test on Windows x64
+        id: test
         # Even when the optional tool download fails, record the basic desktop result.
         if: "!cancelled() && (success() || steps.coverage_tool.outcome == 'failure')"
         env:
@@ -73,22 +78,28 @@ jobs:
     name: Windows CI
     needs: checks
     if: always()
-    permissions: {}
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require every Windows suite to pass
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Summarize Windows checks
         env:
+          GH_TOKEN: ${{ github.token }}
+          DETAILS: ${{ toJSON(needs.checks.outputs) }}
           SUITES: ${{ needs.checks.result }}
         run: |
-          case "$SUITES" in
-            success) result=成功 ;;
-            failure) result=失敗 ;;
-            cancelled) result=キャンセル ;;
-            *) result=未完了 ;;
-          esac
-          echo "WPF、Rust、合成素材によるホスト・ワーカー結合テストの総合結果は **$result** です。" >> "$GITHUB_STEP_SUMMARY"
-          test "$SUITES" = success
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" --paginate --slurp > "$RUNNER_TEMP/jobs.json" || echo 'Job metadata unavailable'
+          python3 tools/ci/windows_summary.py "$RUNNER_TEMP/jobs.json"
+      - name: Require every Windows suite to pass
+        if: always()
+        env:
+          SUITES: ${{ needs.checks.result }}
+        run: test "$SUITES" = success
 
   coverage:
     name: Rust function coverage (Windows GNU)
