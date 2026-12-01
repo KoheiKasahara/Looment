@@ -208,7 +208,7 @@ py -B crates/desktop-host/tests/windows_host.py --host $hostExe --namespace $env
 | `windows_burst_split.py` | `synthetic-test`（WIDE なし） | 連写の分離、イベントの上限、版の競合、再起動と再選別、元のファイルの SHA-256 と更新時刻 |
 | `windows_candidates.py` | `synthetic-test` + `LOOMENT_SYNTHETIC_TEST_WIDE=1` | 48 枠の採用・不採用ページを保存済みの枠と照合。人物優先をオンにして縮小画像の顔検出を2ページ実行し、次の選び直しで検出済みの写真を再処理しないことを確認する。Windows の顔検出が利用できない環境では通常の選出への継続を確認する |
 | `windows_job_history.py` | 旧版と新版の `synthetic-test` | 旧版で保存したジョブを新版で見つけ、中断した書き出しを WPF から再試行（`--old-host`・`--host`・`--desktop-test`・`--encoder`・`--namespace`） |
-| `windows_personal_local.py` | 既定 + `LOOMENT_PERSONAL_TEST_NAMESPACE` | 隣の `encoder\` を使った BGM 入り MP4、複数フォルダーの登録順、再起動直後のサムネイル取得と原本の個別照合、2400×600 px の写真の同寸法での拡大表示、ファイル ID・長さ・更新時刻を保って内容を変えた原本の拒否（`--scratch` に新しいフォルダー） |
+| `windows_personal_local.py` | 既定 + `LOOMENT_PERSONAL_TEST_NAMESPACE` | 隣の `encoder\` を使った BGM 入り MP4 と複数フォルダーの登録順。再起動直後に保存済みサムネイルと2400×600 px の写真の `detail` が同寸法で表示でき、再走査前の書き出しは `source_unavailable` になること。ファイル ID・長さ・更新時刻を保って原本を書き換えると `photo` と `detail` がともに `preview_unavailable` になること（`--scratch` に新しいフォルダー） |
 | `windows_local_source.py` ／ `windows_local_analysis.py` | `local-source-test` | 下の「写真フォルダーの登録と解析」 |
 | `windows_index_scale.py` | `catalog-scale-test` | 下の「5 万件の索引」 |
 
