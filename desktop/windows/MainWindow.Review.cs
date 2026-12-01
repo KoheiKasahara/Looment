@@ -192,7 +192,7 @@ public partial class MainWindow
             string cardSubtitle = $"{Labels.Format(row.Format)} ・ 写真 #{row.MediaId}"
                 + (row.Reason is not null ? $" ・ {Labels.Error(row.Reason)}"
                     : row.PendingAnalysis ? " ・ 読み込み待ち"
-                    : !row.Available ? " ・ 原本の再確認が必要" : "");
+                    : !row.Available ? " ・ 原本は使用時に確認" : "");
             (string badge, bool excluded) = plan is null
                 ? (row.PendingAnalysis ? "読込待ち" : "", false)
                 : CandidateBadge(row);

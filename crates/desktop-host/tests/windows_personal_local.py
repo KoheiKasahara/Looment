@@ -142,7 +142,28 @@ def run(args):
         assert restored["source_id"] == source and not restored["available"]
         assert host.call("thumbnail", asset=key) == thumb
         check_photo_preview(host, key, (80, 64), view="detail")
-        protected_attempt(host, project, revision, args.scratch / "再確認前.mp4", "source_unavailable", "blocked")
+        assert restored["has_analyzed_photos"]
+        disconnected = root.with_name("temporarily-offline")
+        root.rename(disconnected)
+        try:
+            revision, reopened_slots = plan(host, project, revision)
+        finally:
+            disconnected.rename(root)
+        assert [slot["selected"] for slot in reopened_slots] == [slot["selected"] for slot in slots]
+        with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as opened:
+            selected_ids = {slot["selected"]["media_id"] for slot in reopened_slots}
+            unused, = [root / relative.decode("utf-16le") for media, relative in opened.execute(
+                "SELECT media_id,relative FROM locations WHERE source_id=? AND media_id IS NOT NULL", (source,)
+            ) if media not in selected_ids]
+        offline_file = args.scratch / unused.name
+        unused.rename(offline_file)
+        output = args.scratch / "再確認なし.mp4"
+        try:
+            host.wait(host.call("export_start", project_id=project, expected_revision=revision, output_path=str(output)))
+        finally:
+            offline_file.rename(unused)
+        check_mp4(output, encoder)
+        assert not host.call("sources_page", after=None, limit=10)["items"][0]["available"]
         host.wait(host.call("scan_start", source_id=source))
         analysis(host, source)
         refreshed, = host.call("sources_page", after=None, limit=10)["items"]

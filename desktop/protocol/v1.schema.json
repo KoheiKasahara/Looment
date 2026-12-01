@@ -978,6 +978,7 @@
         "pending": {"type":"integer","minimum":0},
         "unsupported": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
         "skipped": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
+        "has_analyzed_photos": {"type":"boolean"},
         "display_name": {"anyOf":[{"type":"string","minLength":1,"maxLength":255},{"type":"null"}]}
       },
       "required": ["source_id","kind","available","guidance","observed","pending","unsupported","skipped"],

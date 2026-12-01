@@ -113,6 +113,7 @@ pub struct SourceRow {
     pub kind: SourceKind,
     pub available: bool,
     pub guidance: SourceGuidance,
+    pub has_analyzed_photos: bool,
     pub observed: u64,
     pub pending: u64,
     pub unsupported: Option<u64>,

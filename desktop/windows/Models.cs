@@ -272,7 +272,8 @@ internal sealed record CatalogRow(
 }
 
 internal sealed record SourceRow(string SourceId, string Kind, bool Available, string Guidance, ulong Observed,
-    ulong Pending, ulong? Unsupported, ulong? Skipped, bool MetadataOnly = false, string? DisplayName = null)
+    ulong Pending, ulong? Unsupported, ulong? Skipped, bool MetadataOnly = false, string? DisplayName = null,
+    bool HasAnalyzedPhotos = false)
 {
     public string Label => MetadataOnly
         ? (string.IsNullOrWhiteSpace(DisplayName) ? "登録した写真フォルダー" : DisplayName)

@@ -600,7 +600,7 @@ public partial class MainWindow : Window
 
         var source = SourcesList.SelectedItem as SourceRow;
         bool sourceReady = source is not null
-            ? source is { Available: true, Observed: > 0, Pending: 0 }
+            ? (source is { Available: true, Observed: > 0, Pending: 0 } || HasSavedPhotos(source))
             : _view?.Plan is { SlotCount: > 0 };
         UiHints.SetStepDone(NavSources, sourceReady);
         if (_personalLocal && _localSources?.SourceId is null && !sourceReady)

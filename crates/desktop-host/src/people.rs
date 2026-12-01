@@ -44,9 +44,8 @@ pub fn pending(
             "SELECT m.id,r.id,g.byte_length,g.sha256,g.byte_variant
              FROM locations l JOIN media m ON m.id=l.media_id
              JOIN revisions r ON r.id=m.current_revision JOIN content_groups g ON g.id=r.group_id
-             JOIN sources s ON s.id=l.source_id
              WHERE l.source_id=?1 AND l.media_id>?2 AND l.verified=1 AND l.missing=0 AND l.issue IS NULL
-               AND s.available=1 AND EXISTS (SELECT 1 FROM cache WHERE revision_id=r.id AND version=?5)
+               AND EXISTS (SELECT 1 FROM cache WHERE revision_id=r.id AND version=?5)
                AND NOT EXISTS (SELECT 1 FROM desktop_people_scores WHERE revision_id=r.id AND version=?3)
              ORDER BY l.media_id LIMIT ?4",
         )?;
