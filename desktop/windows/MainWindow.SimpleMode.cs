@@ -754,9 +754,7 @@ public partial class MainWindow
         if (exporting && _job is not null)
         {
             SimpleExportProgressTitle.Text = "動画（MP4）を作成しています...";
-            SimpleExportProgressDetail.Text = _job.Total is ulong total
-                ? $"進み具合：{_job.Completed.ToString("N0", CultureInfo.CurrentCulture)} / {total.ToString("N0", CultureInfo.CurrentCulture)} 件"
-                : $"処理済み：{_job.Completed.ToString("N0", CultureInfo.CurrentCulture)} 件";
+            SimpleExportProgressDetail.Text = JobProgressText.DescribeCount(_job);
             SimpleExportProgress.IsIndeterminate = _job.Total is null;
             SimpleExportProgress.Value = _job.Total is > 0 ? 100.0 * _job.Completed / _job.Total.Value : 0;
         }

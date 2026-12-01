@@ -31,7 +31,12 @@ internal static partial class Program
         Check(next?.Contains("計算", StringComparison.Ordinal) == true, "a different job restarts the estimate");
         Check(text.Describe(Analysis(956, "succeeded", 8), start.AddSeconds(900)) is null, "finished jobs keep the plain count");
         Check(text.Describe(new JobInfo("scan", 9, "running", 5, null, null), start) is null, "folder listing without a total");
-        Check(text.Describe(new JobInfo("export", 10, "running", 5, 100, null), start) is null, "exports keep the plain count");
+        var export = new JobInfo("export", 10, "running", 2, 3, null);
+        Check(text.Describe(export, start) is null, "exports skip the time estimate");
+        Check(JobProgressText.DescribeCount(export) == "進み具合：2 / 3 件（66%）", "export shows whole percent");
+        Check(JobProgressText.DescribeCount(export with { Completed = 3 }) == "進み具合：3 / 3 件（100%）", "full export count");
+        Check(JobProgressText.DescribeCount(export with { Completed = 0, Total = 0 }) == "進み具合：0 / 0 件", "zero total");
+        Check(JobProgressText.DescribeCount(export with { Total = null }) == "処理済み：2 件", "unknown total");
         Check(JobProgressText.Left(TimeSpan.FromMinutes(61)) == "残り約 1 時間 1 分", "hours past the first");
     }
 

@@ -15,6 +15,18 @@ internal sealed class JobProgressText
     private DateTime _firstSeen;
     private ulong _firstCompleted;
 
+    internal static string DescribeCount(JobInfo job)
+    {
+        if (job.Total is not ulong total)
+        {
+            return $"処理済み：{Format(job.Completed)} 件";
+        }
+        string count = $"進み具合：{Format(job.Completed)} / {Format(total)} 件";
+        return job.Kind == "export" && total > 0
+            ? $"{count}（{decimal.Truncate(100m * job.Completed / total)}%）"
+            : count;
+    }
+
     /// The line to show, or null when this job gets the plain count instead:
     /// it is not a running scan with a total. An export stages and then
     /// encodes at different speeds, so one rate would mislead there.
