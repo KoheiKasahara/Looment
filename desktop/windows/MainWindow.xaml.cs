@@ -689,7 +689,8 @@ public partial class MainWindow : Window
         NextProjectsButton.IsEnabled = active && _projectsNext is not null;
         NextProjectsButton.Visibility = _projectsNext is not null ? Visibility.Visible : Visibility.Collapsed;
 
-        SaveSettingsButton.IsEnabled = SaveAndPlanButton.IsEnabled = SelectAgainButton.IsEnabled = project;
+        SaveSettingsButton.IsEnabled = project;
+        SaveAndPlanButton.IsEnabled = SelectAgainButton.IsEnabled = project && HasMovieFolders;
         GoToTimelineButton.IsEnabled = project && _view?.Plan is { SlotCount: > 0 };
         UndoButton.IsEnabled = TimelineUndoButton.IsEnabled = project && _view!.Project.CanUndo;
         RedoButton.IsEnabled = TimelineRedoButton.IsEnabled = project && _view!.Project.CanRedo;
@@ -795,7 +796,7 @@ public partial class MainWindow : Window
     }
 
     private Task<ProjectView> CreateMovieProjectAsync() => _personalLocal
-        ? CallAsync<ProjectView>("project_create", new { name = (string?)null })
+        ? CallAsync<ProjectView>("project_create", new { select_folders = true })
         : CallAsync<ProjectView>("demo_create", new { });
 
     private async void CreateDemo(object sender, RoutedEventArgs args) =>
@@ -805,13 +806,10 @@ public partial class MainWindow : Window
             SetProject(created);
             await LoadProjectsAsync(null);
             await UpdateHomeCoverAsync();
-            bool hasSources = _personalLocal && _localSources?.All.Count > 0;
             ShowStatus(_personalLocal
-                ? (hasSources
-                    ? "新しいムービーのプロジェクトを作成しました！期間と枚数を決めて写真を自動で選びましょう。"
-                    : "新しいムービーのプロジェクトを作成しました！次は写真が入ったフォルダーを選びましょう。")
+                ? "このムービーで使う写真フォルダーを選びましょう。"
                 : "サンプルプロジェクトを作成しました。「写真一覧を更新」を押して写真を読み込みましょう。");
-            Navigate(hasSources ? Screen.Settings : Screen.Sources);
+            Navigate(Screen.Sources);
         });
 
     private async void RenameProject(object sender, RoutedEventArgs args)

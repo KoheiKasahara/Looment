@@ -61,7 +61,8 @@ internal sealed record ProjectSettings(
     string PhotoFit = "Letterbox", string Motion = "None",
     string SelectionStyle = "Balanced", bool PreferPeople = false,
     bool BeatSync = false, string ExportQuality = "Standard",
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChapterSettings? Chapters = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChapterSettings? Chapters = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<string>? SourceIds = null)
 {
     internal string PeriodLabel => (First, Last) switch
     {
@@ -275,6 +276,8 @@ internal sealed record SourceRow(string SourceId, string Kind, bool Available, s
     ulong Pending, ulong? Unsupported, ulong? Skipped, bool MetadataOnly = false, string? DisplayName = null,
     bool HasAnalyzedPhotos = false)
 {
+    public bool CanChooseForMovie { get; init; }
+    public bool UsedByMovie { get; init; }
     public string Label => MetadataOnly
         ? (string.IsNullOrWhiteSpace(DisplayName) ? "登録した写真フォルダー" : DisplayName)
         : Labels.Source(Kind);

@@ -226,6 +226,28 @@ def run(args):
                                after=None, limit=10, filter="all")["items"]
         candidate_keys = [asset(row) for row in candidates]
         assert asset(changed) in candidate_keys and second_key in candidate_keys
+        movie = host.call("project_create", select_folders=True)["project"]
+        assert movie["settings"]["source_ids"] == []
+        def select_folders(movie, folders):
+            return host.call("project_settings", project_id=movie["project"], expected_revision=movie["revision"],
+                             settings=movie["settings"] | {"source_ids": folders}, reselect=True)
+
+        only_second = select_folders(movie, [second])
+        scoped = host.call("project_candidates_page", project_id=movie["project"],
+                           selection_revision=only_second["plan"]["revision"], after=None, limit=10, filter="all")
+        assert [asset(row) for row in scoped["items"]] == [second_key]
+        assert only_second["plan"]["slot_count"] == 1
+        both_folders = select_folders(only_second["project"], [source, second])
+        scoped = host.call("project_candidates_page", project_id=movie["project"],
+                           selection_revision=both_folders["plan"]["revision"], after=None, limit=10, filter="all")
+        assert [asset(row) for row in scoped["items"]] == candidate_keys
+        first_movie = host.call("project_get", project_id=project)["project"]
+        first_only = select_folders(first_movie, [source])
+        assert second_key not in [asset(row) for row in host.call(
+            "catalog_page", project_id=project, after=None, limit=10)["items"]]
+        without_pin = select_folders(first_only["project"], [second])
+        assert without_pin["plan"]["blocking_notices"] == 0
+        assert without_pin["plan"]["slot_count"] == 1
         child = root / "記念日"
         confirm(host, prepare(host, child), "source_eligibility_unverified")
         host.call("local_source_remove", source_id=source)
@@ -239,6 +261,8 @@ def run(args):
         host.close()
         host = Host(args.host, synchronized_fixture=synchronized)
         assert host.call("local_sources_get") == both
+        assert host.call("project_get", project_id=project)["project"]["settings"]["source_ids"] == [second]
+        assert host.call("project_get", project_id=movie["project"])["project"]["settings"]["source_ids"] == [source, second]
         assert snapshot(root) == before
         print("first-launch bundled BGM export, personal consent, verified MP4, stale-file refusal and multi-folder persistence passed")
     finally:

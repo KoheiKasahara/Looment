@@ -346,6 +346,19 @@ public partial class MainWindow
         UpdateSimpleFolderUi();
     }
 
+    private SourceRow? NextMovieFolder()
+    {
+        var focused = (SimpleSourcesList.SelectedItem ?? SourcesList.SelectedItem) as SourceRow;
+        if (!_personalLocal || SourcesList.ItemsSource is not List<SourceRow> rows)
+            return focused;
+        bool NeedsPreparation(SourceRow row) =>
+            !HasSavedPhotos(row) && row is not { Available: true, Observed: > 0, Pending: 0 };
+        var included = rows.Where(row => row.UsedByMovie);
+        if (focused is { UsedByMovie: true } && NeedsPreparation(focused))
+            return focused;
+        return included.FirstOrDefault(NeedsPreparation) ?? included.FirstOrDefault();
+    }
+
     private void UpdateSimpleFolderUi()
     {
         if (SimpleFolderPrimaryButton is null)
@@ -365,7 +378,7 @@ public partial class MainWindow
             SimpleFolderProgress.Value = _job.Total is > 0 ? 100.0 * _job.Completed / _job.Total.Value : 0;
         }
 
-        var selected = (SimpleSourcesList.SelectedItem ?? SourcesList.SelectedItem) as SourceRow;
+        var selected = NextMovieFolder();
         bool hasSources = _personalLocal
             ? (_localSources?.All.Count ?? 0) > 0
             : SourcesList.Items.Count > 0;
@@ -383,17 +396,24 @@ public partial class MainWindow
             SimpleFolderPrimaryButton.Content = _personalLocal ? "写真フォルダーを選ぶ" : "サンプル写真を準備する";
             SetSimpleFolderIcons("IconFolderPlus", "IconFolder", done: false);
         }
+        else if (!HasMovieFolders)
+        {
+            SimpleFolderTitle.Text = "このムービーで使うフォルダーを選びましょう";
+            SimpleFolderDesc.Text = "下の一覧で、使いたいフォルダーにチェックを入れてください。複数選べます。";
+            SimpleFolderPrimaryButton.Content = "フォルダーを選択してください";
+            SetSimpleFolderIcons(null, "IconFolder", done: false);
+        }
         else if (!scanned)
         {
             SimpleFolderTitle.Text = "フォルダーの中身を調べましょう";
-            SimpleFolderDesc.Text = "下のボタンを押して、入っている写真や動画を確認します。";
+            SimpleFolderDesc.Text = $"下のボタンで「{selected?.Label}」の写真や動画を確認します。";
             SimpleFolderPrimaryButton.Content = "フォルダーの写真を調べる";
             SetSimpleFolderIcons("IconList", "IconFolder", done: false);
         }
         else if (!ready && selected is { Pending: > 0 })
         {
             SimpleFolderTitle.Text = $"写真が見つかりました（{selected.Pending:N0}件）";
-            SimpleFolderDesc.Text = "自動選別のためにサムネイルを読み込みます。";
+            SimpleFolderDesc.Text = $"「{selected.Label}」の写真を自動選別できるように読み込みます。";
             SimpleFolderPrimaryButton.Content = $"写真を読み込む（{selected.Pending:N0}件）";
             SetSimpleFolderIcons("IconImages", "IconImages", done: false);
         }
@@ -407,8 +427,8 @@ public partial class MainWindow
 
         bool canAddMore = _personalLocal && _localSources?.CanAddMore == true && hasSources;
         SimpleAddMoreFolderButton.Visibility = canAddMore ? Visibility.Visible : Visibility.Collapsed;
-        SimpleRefreshFolderButton.Visibility = ready && selected is { Kind: "NativeLocal" } ? Visibility.Visible : Visibility.Collapsed;
-        SimpleRemoveFolderButton.Visibility = _personalLocal && selected is { MetadataOnly: true } ? Visibility.Visible : Visibility.Collapsed;
+        SimpleRefreshFolderButton.Visibility = SimpleSourcesList.SelectedItem is SourceRow { Kind: "NativeLocal", Observed: > 0, Pending: 0 } ? Visibility.Visible : Visibility.Collapsed;
+        SimpleRemoveFolderButton.Visibility = _personalLocal && SimpleSourcesList.SelectedItem is SourceRow { MetadataOnly: true } ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void SimpleFolderPrimaryAction(object sender, RoutedEventArgs args)
@@ -426,7 +446,7 @@ public partial class MainWindow
             }
         }
 
-        var selected = (SimpleSourcesList.SelectedItem ?? SourcesList.SelectedItem) as SourceRow;
+        var selected = NextMovieFolder();
         bool hasSources = _personalLocal
             ? (_localSources?.All.Count ?? 0) > 0
             : SourcesList.Items.Count > 0;
@@ -1034,13 +1054,14 @@ public partial class MainWindow
         bool jobRunning = _job?.Running ?? false;
         SimpleProjectPicker.IsEnabled = active && !jobRunning;
         SimpleNewProjectButton.IsEnabled = active && !jobRunning;
-        SimpleFolderPrimaryButton.IsEnabled = active && !jobRunning;
+        SimpleFolderPrimaryButton.IsEnabled = active && !jobRunning && (HasMovieFolders || _localSources?.All.Count is not > 0);
         SimpleAddMoreFolderButton.IsEnabled = active && !jobRunning && _localSources?.CanAddMore == true;
         SimpleRefreshFolderButton.IsEnabled = active && !jobRunning;
         SimpleRemoveFolderButton.IsEnabled = active && !jobRunning && SimpleSourcesList.SelectedItem is SourceRow { MetadataOnly: true };
+        SimpleSourcesList.IsEnabled = active && !jobRunning;
         SimpleFolderCancelJobButton.IsEnabled = active && _job is { Running: true } && _job.State != "cancelling";
 
-        SimpleCreateMovieButton.IsEnabled = project && !jobRunning;
+        SimpleCreateMovieButton.IsEnabled = project && HasMovieFolders && !jobRunning;
 
         bool exportDurationOk = _view?.Plan is { } exportPlan &&
             _view.Project.Settings.TotalDurationMs(exportPlan.SlotCount, exportPlan.ChapterCount) <= BgmPlanner.MaxExportDurationMs;
@@ -1076,7 +1097,7 @@ public partial class MainWindow
         {
             return;
         }
-        var source = (SimpleSourcesList.SelectedItem ?? SourcesList.SelectedItem) as SourceRow;
+        var source = NextMovieFolder();
         bool sourceReady = source is not null
             ? (source is { Available: true, Observed: > 0, Pending: 0 } || HasSavedPhotos(source))
             : _view?.Plan is { SlotCount: > 0 };

@@ -47,10 +47,15 @@ public partial class MainWindow
             throw new HostFault("protocol_error");
         }
         string? previous = preferSource ?? (SourcesList.SelectedItem as SourceRow)?.SourceId;
-        var rows = page.Items.Select(row => row with { MetadataOnly = metadataSources.Contains(row.SourceId) }).ToList();
+        var rows = page.Items.Select(row => row with
+        {
+            MetadataOnly = metadataSources.Contains(row.SourceId),
+            CanChooseForMovie = _personalLocal && _view is not null,
+            UsedByMovie = _view?.Project.Settings.SourceIds?.Contains(row.SourceId) ?? true
+        }).ToList();
         SourcesList.ItemsSource = rows;
         _sourcesNext = page.NextAfter;
-        SourcesList.SelectedItem = rows.FirstOrDefault(row => row.SourceId == previous) ?? rows.FirstOrDefault();
+        SourcesList.SelectedItem = rows.FirstOrDefault(row => row.SourceId == previous) ?? rows.FirstOrDefault(row => row.UsedByMovie) ?? rows.FirstOrDefault();
         SyncSimpleSourcesList();
         await LoadEntriesAsync(null);
     }

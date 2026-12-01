@@ -16,7 +16,7 @@
     "project_create": {
       "args": {
         "type": "object",
-        "properties": {"name":{"anyOf":[{"type":"string","minLength":1,"maxLength":120},{"type":"null"}]}},
+        "properties": {"select_folders":{"type":"boolean"}, "name":{"anyOf":[{"type":"string","minLength":1,"maxLength":120},{"type":"null"}]}},
         "required": [],
         "additionalProperties": false
       },
@@ -94,6 +94,7 @@
       "args": {
         "type": "object",
         "properties": {
+          "project_id": {"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]},
           "after": {"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]},
           "limit": {"type":"integer","minimum":1,"maximum":100}
         },
@@ -576,6 +577,7 @@
         "per_event": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
         "group_bursts": {"type":"boolean"},
         "selection_style": {"enum":["Balanced","Variety","PhotoCount"],"default":"Balanced"},
+        "source_ids": {"type":"array","uniqueItems":true,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":128}},
         "prefer_people": {"type":"boolean","default":false},
         "output": {"$ref":"#/$defs/Layout"},
         "photo_duration_ms": {"type":"integer","minimum":500,"maximum":10000},

@@ -251,6 +251,8 @@ pub enum SelectionStyle {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_ids: Option<Vec<String>>,
     pub name: String,
     pub first: Option<LocalDay>,
     pub last: Option<LocalDay>,
@@ -300,6 +302,7 @@ pub struct ProjectSettings {
 impl ProjectSettings {
     pub fn new(name: String, first: Option<LocalDay>, last: Option<LocalDay>, target: u32) -> Self {
         Self {
+            source_ids: None,
             name,
             first,
             last,

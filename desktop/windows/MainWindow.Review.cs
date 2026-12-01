@@ -161,7 +161,7 @@ public partial class MainWindow
             CatalogFilter.SelectedIndex = 0;
         }
         Page<CatalogRow> page = plan is null
-            ? await CallAsync<Page<CatalogRow>>("catalog_page", new { after, limit = PageSize })
+            ? await CallAsync<Page<CatalogRow>>("catalog_page", new { project_id = _view?.Project.Project, after, limit = PageSize })
             : await CallAsync<Page<CatalogRow>>("project_candidates_page", new
             {
                 project_id = plan.Project, selection_revision = plan.Revision, after, limit = PageSize, filter

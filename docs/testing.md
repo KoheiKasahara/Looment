@@ -102,7 +102,7 @@ py -3.14 tools/release/check.py --toolchain 1.100.0-x86_64-pc-windows-gnu --enco
 4. 新しい GUID を埋め込んだ合成試験用のホスト（`synthetic-test`）とワーカーを一時フォルダーに入れ、`crates/desktop-host/tests/windows_host.py` で索引・選別・編集・再起動を確かめる
 5. `--encoder-directory` を付けた場合は、さらに次の 2 つを実行する
    - レンダラーの `streaming_acceptance`（動画素材の中央の切り出しと音声の除外、写真のズームとパン、つないだ曲の開始位置とくり返し、動く写真の前の区切りスライド）
-   - 新しい GUID の個人用テストホストの隣に `encoder\` を置き、`windows_personal_local.py` で手動設定なしの BGM 入り MP4 の書き出しと、複数フォルダーの登録・除外・再登録を確かめる
+   - 新しい GUID の個人用テストホストの隣に `encoder\` を置き、`windows_personal_local.py` で手動設定なしの BGM 入り MP4 の書き出しと、複数フォルダーの登録・除外・再登録を確かめる。さらに、2 本のムービーで選択を変え、候補・採用枚数・フォルダーを外したときの固定写真の扱いと、再起動後の選択復元を確かめる
 
 | オプション | 内容 |
 | --- | --- |
