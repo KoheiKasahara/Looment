@@ -111,7 +111,7 @@ fn verify_pages(core: &mut Core, project: ProjectId, revision: Revision) -> Resu
     let expected_raw = [1, 3, 4, 6, 7, 9];
     let mut raw = Vec::new();
     for _ in 0..4 {
-        let rows = core.media_rows(raw.last().copied().map(MediaId), 2)?;
+        let rows = core.media_rows(&core.read_sources(), raw.last().copied().map(MediaId), 2)?;
         raw.extend(rows.into_iter().map(|row| row.media_id.0));
     }
     assert_eq!(raw, expected_raw);

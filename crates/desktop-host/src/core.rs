@@ -57,6 +57,8 @@ pub struct ProjectArgs {
 #[derive(Deserialize)]
 struct CreateProjectArgs {
     #[serde(default)]
+    select_folders: bool,
+    #[serde(default)]
     name: Option<String>,
 }
 
@@ -411,7 +413,7 @@ impl Core {
             return self.project_view(ProjectId(scope.project));
         }
         if self.scope.is_some() {
-            return self.create_project(worker, None);
+            return self.create_project(worker, None, false);
         }
         let settings = self.default_project_settings(None);
         let project = self.init_scope(worker, &settings)?;
@@ -421,8 +423,16 @@ impl Core {
         }))
     }
 
-    fn create_project(&mut self, _worker: &MediaWorker, name: Option<String>) -> Result<Value> {
-        let settings = self.default_project_settings(name.as_deref());
+    fn create_project(
+        &mut self,
+        _worker: &MediaWorker,
+        name: Option<String>,
+        select_folders: bool,
+    ) -> Result<Value> {
+        let mut settings = self.default_project_settings(name.as_deref());
+        if select_folders && self.personal_local() {
+            settings.source_ids = Some(Vec::new());
+        }
         #[cfg(feature = "synthetic-test")]
         if self.scope.is_none() {
             let project = self.init_scope(_worker, &settings)?;
@@ -457,32 +467,34 @@ impl Core {
         self.catalog.project_transaction(|tx| view(tx, id))
     }
 
-    fn current_people_preference(
+    fn current_settings(
         &mut self,
         project: ProjectId,
         expected: Revision,
-    ) -> Result<bool> {
+    ) -> Result<ProjectSettings> {
         self.require_project(project)?;
-        self.catalog.project_transaction(|tx| -> Result<bool> {
-            let state = projects::current_project(tx, project)?;
-            if state.revision != expected {
-                return Err(projects::Error::ProjectChanged {
-                    current: state.revision,
+        self.catalog
+            .project_transaction(|tx| -> Result<ProjectSettings> {
+                let state = projects::current_project(tx, project)?;
+                if state.revision != expected {
+                    return Err(projects::Error::ProjectChanged {
+                        current: state.revision,
+                    }
+                    .into());
                 }
-                .into());
-            }
-            Ok(state.settings.prefer_people)
-        })
+                Ok(state.settings)
+            })
     }
 
     fn prepare_people(&mut self, args: crate::people::PrepareArgs) -> Result<Value> {
-        if !self.current_people_preference(args.project_id, args.expected_revision)? {
+        let settings = self.current_settings(args.project_id, args.expected_revision)?;
+        if !settings.prefer_people {
             return Ok(json!({"processed":0,"next_after":null,"available":true}));
         }
+        let sources = self.project_sources(settings.source_ids.as_deref());
         if args.after.is_none() {
-            self.scoped_members()?; // Enforce the same total scope limit as selection.
+            self.scoped_members(&sources)?; // Enforce the same total scope limit as selection.
         }
-        let sources = self.read_sources();
         let allow_unscanned = self.personal_local();
         let pending = self.catalog.project_transaction(|tx| {
             crate::people::pending(tx, &sources, args.after, allow_unscanned)
@@ -514,14 +526,26 @@ impl Core {
         Ok(rows)
     }
 
-    fn scoped_members(&self) -> Result<BTreeMap<MediaId, (RevisionId, SourceId)>> {
+    fn scoped_members(
+        &self,
+        sources: &[SourceId],
+    ) -> Result<BTreeMap<MediaId, (RevisionId, SourceId)>> {
         let mut members = BTreeMap::new();
-        if !self.personal_local() {
+        if !self.personal_local()
+            && sources
+                .iter()
+                .any(|s| self.scope.as_ref().is_some_and(|scope| scope.source == s.0))
+        {
             members.extend(self.entries()?.into_iter().filter_map(|entry| {
                 Some((entry.media_id?, (entry.revision_id?, entry.source_id)))
             }));
         }
-        for source in self.enrollment.sources() {
+        for source in self
+            .enrollment
+            .sources()
+            .iter()
+            .filter(|s| sources.contains(s))
+        {
             let keys = self.catalog.source_revision_keys(
                 source,
                 MAX_PERSONAL_ITEMS + 1,
@@ -581,10 +605,22 @@ impl Core {
         sources
     }
 
-    fn media_rows(&self, after: Option<MediaId>, limit: u32) -> Result<Vec<MediaRow>> {
+    fn project_sources(&self, selected: Option<&[String]>) -> Vec<SourceId> {
+        self.read_sources()
+            .into_iter()
+            .filter(|source| selected.is_none_or(|ids| ids.contains(&source.0)))
+            .collect()
+    }
+
+    fn media_rows(
+        &self,
+        sources: &[SourceId],
+        after: Option<MediaId>,
+        limit: u32,
+    ) -> Result<Vec<MediaRow>> {
         let mut rows = Vec::new();
-        for source in self.read_sources() {
-            rows.extend(self.catalog.source_media_page(&source, after, limit)?);
+        for source in sources {
+            rows.extend(self.catalog.source_media_page(source, after, limit)?);
         }
         rows.sort_unstable_by_key(|row| row.media_id);
         rows.truncate(limit as usize);
@@ -593,7 +629,13 @@ impl Core {
 
     fn candidate_page(&mut self, args: CandidatePageArgs) -> Result<Value> {
         self.require_project(args.project_id)?;
-        let sources = self.read_sources();
+        let settings = self
+            .catalog
+            .project_transaction(|tx| {
+                projects::get_revision(tx, args.project_id, args.selection_revision)
+            })?
+            .settings;
+        let sources = self.project_sources(settings.source_ids.as_deref());
         let selected = match args.filter {
             CandidateFilter::All => None,
             CandidateFilter::Selected => Some(true),
@@ -671,9 +713,14 @@ impl Core {
         Ok(page(rows, args.limit, |row| row.media.media_id))
     }
 
-    pub fn snapshot(&mut self, prefer_people: bool) -> Result<CatalogSnapshot> {
-        let rows = self.scoped_members()?;
-        let filename_order = self.catalog.undated_filename_order(&self.read_sources())?;
+    fn snapshot(
+        &mut self,
+        settings: &ProjectSettings,
+        score_people: bool,
+    ) -> Result<CatalogSnapshot> {
+        let sources = self.project_sources(settings.source_ids.as_deref());
+        let rows = self.scoped_members(&sources)?;
+        let filename_order = self.catalog.undated_filename_order(&sources)?;
         let mut snapshot = Vec::with_capacity(rows.len());
         for (media, (revision, source)) in rows {
             let Some(row) = self
@@ -697,10 +744,23 @@ impl Core {
             }
             snapshot.push(item);
         }
-        if prefer_people {
+        if score_people && settings.prefer_people {
             crate::people::apply_scores(&mut self.catalog, &mut snapshot)?;
         }
-        Ok(CatalogSnapshot::new(snapshot)?)
+        let mut snapshot = CatalogSnapshot::new(snapshot)?;
+        if let Some(selected) = &settings.source_ids {
+            for source in self
+                .read_sources()
+                .iter()
+                .filter(|source| !selected.contains(&source.0))
+            {
+                let keys =
+                    self.catalog
+                        .source_revision_keys(source, MAX_PERSONAL_ITEMS + 1, true)?;
+                snapshot.exclude_media(keys.into_iter().map(|(media, _)| media.0));
+            }
+        }
+        Ok(snapshot)
     }
 
     fn thumbnail(&mut self, key: AssetKey) -> Result<Value> {
@@ -942,7 +1002,7 @@ impl Core {
             }
             "project_create" => {
                 let args: CreateProjectArgs = request.decode()?;
-                self.create_project(worker, args.name)
+                self.create_project(worker, args.name, args.select_folders)
             }
             "project_duplicate" => {
                 let args: DuplicateProjectArgs = request.decode()?;
@@ -975,7 +1035,7 @@ impl Core {
                 self.require_project(args.project_id)?;
                 let snapshot = args
                     .reselect
-                    .then(|| self.snapshot(args.settings.prefer_people))
+                    .then(|| self.snapshot(&args.settings, true))
                     .transpose()?;
                 self.catalog.project_transaction(|tx| {
                     let state = projects::update_settings(
@@ -991,9 +1051,28 @@ impl Core {
                 })
             }
             "catalog_page" => {
-                let args: PageArgs<i64> = request.decode()?;
+                #[derive(Deserialize)]
+                struct CatalogPageArgs {
+                    project_id: Option<ProjectId>,
+                    #[serde(flatten)]
+                    page: PageArgs<i64>,
+                }
+                let request: CatalogPageArgs = request.decode()?;
+                let settings = if let Some(id) = request.project_id {
+                    self.require_project(id)?;
+                    Some(
+                        self.catalog
+                            .project_transaction(|tx| projects::current_project(tx, id))?
+                            .settings,
+                    )
+                } else {
+                    None
+                };
+                let sources =
+                    self.project_sources(settings.as_ref().and_then(|s| s.source_ids.as_deref()));
+                let args = request.page;
                 let rows = self
-                    .media_rows(args.after.map(MediaId), args.limit + 1)?
+                    .media_rows(&sources, args.after.map(MediaId), args.limit + 1)?
                     .into_iter()
                     .map(CatalogRow::from)
                     .collect();
@@ -1107,9 +1186,8 @@ impl Core {
             "people_prepare" => self.prepare_people(request.decode()?),
             "reselect" => {
                 let args: RevisionArgs = request.decode()?;
-                let prefer_people =
-                    self.current_people_preference(args.project_id, args.expected_revision)?;
-                let snapshot = self.snapshot(prefer_people)?;
+                let settings = self.current_settings(args.project_id, args.expected_revision)?;
+                let snapshot = self.snapshot(&settings, true)?;
                 self.catalog.project_transaction(|tx| {
                     projects::regenerate(tx, args.project_id, args.expected_revision, &snapshot)?;
                     view(tx, args.project_id)
@@ -1117,9 +1195,8 @@ impl Core {
             }
             "apply_edits" => {
                 let args: EditArgs = request.decode()?;
-                let prefer_people =
-                    self.current_people_preference(args.project_id, args.expected_revision)?;
-                let snapshot = self.snapshot(args.reselect && prefer_people)?;
+                let settings = self.current_settings(args.project_id, args.expected_revision)?;
+                let snapshot = self.snapshot(&settings, args.reselect)?;
                 self.catalog.project_transaction(|tx| {
                     let state = projects::apply_edits(
                         tx,
@@ -1136,11 +1213,10 @@ impl Core {
             }
             "undo" | "redo" => {
                 let args: HistoryArgs = request.decode()?;
-                let prefer_people =
-                    self.current_people_preference(args.project_id, args.expected_revision)?;
+                let settings = self.current_settings(args.project_id, args.expected_revision)?;
                 let snapshot = args
                     .reselect
-                    .then(|| self.snapshot(prefer_people))
+                    .then(|| self.snapshot(&settings, true))
                     .transpose()?;
                 self.catalog.project_transaction(|tx| {
                     let operation = if request.op == "undo" {

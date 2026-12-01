@@ -890,6 +890,7 @@
                                                     </Border>
                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap"/>
+                                                        <CheckBox Content="このムービーで使う" Click="ToggleMovieFolder" Visibility="{Binding CanChooseForMovie, Converter={StaticResource BoolToVis}}" IsChecked="{Binding UsedByMovie, Mode=OneWay}"/>
                                                         <TextBlock Text="{Binding Status}" Style="{StaticResource Caption}" Margin="0,1,0,0"/>
                                                         <TextBlock Text="{Binding Counts}" Style="{StaticResource Caption}" FontSize="11"
                                                                    Visibility="{Binding HasIssueCounts, Converter={StaticResource BoolToVis}}"/>
@@ -904,7 +905,7 @@
                                         <Button x:Name="ReconnectLocalSourceButton" Content="フォルダーを再指定" Click="ReconnectLocalSource"
                                                 local:UiHints.Icon="{StaticResource IconLink}"
                                                 ToolTip="フォルダーの名前を変えたり移動したときに選び直します" AutomationProperties.Name="選んだ保存元を再接続"/>
-                                        <Button x:Name="RemoveLocalSourceButton" Content="このフォルダーを外す" Style="{StaticResource GhostButton}"
+                                        <Button x:Name="RemoveLocalSourceButton" Content="共有一覧から外す" Style="{StaticResource GhostButton}"
                                                 Click="RemoveLocalSource" Visibility="Collapsed"
                                                 ToolTip="選んだフォルダーを一覧から外します（写真のファイルは削除されません）"
                                                 AutomationProperties.Name="選んだ保存元を一覧から外す"/>
@@ -2387,7 +2388,7 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="登録済みの写真フォルダー" Style="{StaticResource SubSection}" Margin="0" VerticalAlignment="Center"/>
-                                        <Button x:Name="SimpleRemoveFolderButton" Grid.Column="1" Content="選んだフォルダーを外す"
+                                        <Button x:Name="SimpleRemoveFolderButton" Grid.Column="1" Content="共有一覧から外す"
                                                 Style="{StaticResource GhostButton}" MinHeight="28" Padding="8,2" Margin="0"
                                                 Visibility="Collapsed" Click="SimpleRemoveSelectedSource"/>
                                     </Grid>
@@ -2410,6 +2411,7 @@
                                                     </Border>
                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="14"/>
+                                                        <CheckBox Content="このムービーで使う" Click="ToggleMovieFolder" Visibility="{Binding CanChooseForMovie, Converter={StaticResource BoolToVis}}" IsChecked="{Binding UsedByMovie, Mode=OneWay}"/>
                                                         <TextBlock Text="{Binding Counts}" Style="{StaticResource Caption}" FontSize="11"
                                                                    Visibility="{Binding HasIssueCounts, Converter={StaticResource BoolToVis}}"/>
                                                     </StackPanel>

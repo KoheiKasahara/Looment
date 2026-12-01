@@ -130,6 +130,7 @@ impl CatalogItem {
 /// previously identified offline entries. No paths are accepted here.
 pub struct CatalogSnapshot {
     items: BTreeMap<i64, CatalogItem>,
+    outside_selection: BTreeSet<i64>,
 }
 
 impl CatalogSnapshot {
@@ -147,7 +148,15 @@ impl CatalogSnapshot {
                 return Err(Error::DuplicateAsset(media));
             }
         }
-        Ok(Self { items })
+        Ok(Self {
+            items,
+            outside_selection: BTreeSet::new(),
+        })
+    }
+
+    /// Suspend edits for folders the movie deliberately left out.
+    pub fn exclude_media(&mut self, ids: impl Iterator<Item = i64>) {
+        self.outside_selection.extend(ids);
     }
 
     pub(crate) fn get(&self, id: i64) -> Option<&CatalogItem> {
@@ -181,7 +190,10 @@ pub fn regenerate(
     mutate(tx, project, expected, |version, next| {
         let settings = &version.state.settings;
         let engine_settings = settings.to_engine()?;
-        let active = active_edits(tx, project, version.heads.edit)?;
+        let mut active = active_edits(tx, project, version.heads.edit)?;
+        active
+            .media
+            .retain(|edit| !snapshot.outside_selection.contains(&edit.base.media_id));
         let mut input = prepare(snapshot, &active);
         let plan = engine::plan(&input.candidates, &input.adjustments, &engine_settings)
             .map_err(|_| Error::CorruptData)?;

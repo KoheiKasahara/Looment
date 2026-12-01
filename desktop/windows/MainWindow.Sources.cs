@@ -87,7 +87,7 @@ public partial class MainWindow
         AddLocalSourceButton.Style = !stepADone && AddLocalSourceButton.IsEnabled ? primaryStyle : defaultStyle;
         ScanButton.Style = stepADone && !stepBDone ? primaryStyle : defaultStyle;
         AnalyzeSourceButton.Style = stepBDone && !stepCDone ? primaryStyle : defaultStyle;
-        GoToSettingsFromSourcesButton.Visibility = stepCDone && _view is not null ? Visibility.Visible : Visibility.Collapsed;
+        GoToSettingsFromSourcesButton.Visibility = stepCDone && HasMovieFolders && _view is not null ? Visibility.Visible : Visibility.Collapsed;
         GoToSettingsFromSourcesButton.Style = stepCDone ? primaryStyle : (Style)FindResource("SoftButton");
     }
 
@@ -110,6 +110,33 @@ public partial class MainWindow
         {
             await ChooseLocalSourceAsync(selected.SourceId);
         }
+    }
+
+    private bool HasMovieFolders => _view?.Project.Settings.SourceIds is not { } ids ||
+        _localSources?.All.Any(ids.Contains) == true;
+
+    private Task<ProjectView> SaveMovieFoldersAsync(ProjectInfo project, List<string> ids) =>
+        CallAsync<ProjectView>("project_settings", new
+        {
+            project_id = project.Project, expected_revision = project.Revision,
+            settings = project.Settings with { SourceIds = ids }
+        });
+
+    private async void ToggleMovieFolder(object sender, RoutedEventArgs args)
+    {
+        if (sender is not CheckBox { DataContext: SourceRow row } box || _view is null || _localSources is null)
+            return;
+        bool include = box.IsChecked == true;
+        box.SetCurrentValue(CheckBox.IsCheckedProperty, row.UsedByMovie);
+        var project = _view.Project;
+        await RunAsync(async () =>
+        {
+            var ids = _localSources.All.Where(id => id == row.SourceId ? include :
+                project.Settings.SourceIds?.Contains(id) ?? true).ToList();
+            SetProject(await SaveMovieFoldersAsync(project, ids));
+            await LoadSourcesAsync(null, row.SourceId);
+            ShowStatus("このムービーで使うフォルダーを保存しました。");
+        });
     }
 
     private async Task ChooseLocalSourceAsync(string? sourceId)
@@ -150,6 +177,11 @@ public partial class MainWindow
             {
                 throw new HostFault("protocol_error");
             }
+            if (!reconnecting && _personalLocal && _view.Project.Settings.SourceIds is { } ids && !ids.Contains(result.SourceId))
+            {
+                var selected = state.All.Where(ids.Contains).Append(result.SourceId).ToList();
+                SetProject(await SaveMovieFoldersAsync(_view.Project, selected));
+            }
             await LoadSourcesAsync(null, preferSource: result.SourceId);
             if (_localSources?.All.Contains(result.SourceId) != true)
             {
@@ -172,7 +204,7 @@ public partial class MainWindow
         MessageBoxResult answer = RunNativeDialog(() => ThemedDialog.Ask(this, "フォルダーを一覧から外す",
             $"{name}を Looment の一覧から外しますか？",
             ["フォルダーの中の写真や動画は削除されません（元のファイルはそのままです）。",
-             "外したフォルダーの写真は、次に「写真を選ぶ」ときから使われなくなります。",
+             "このフォルダーを使っているすべてのムービーで、次の写真選びから対象外になります。",
              "同じフォルダーをもう一度追加すると、読み込み済みの情報を引き継げます。"],
             "question",
             [new("キャンセル", MessageBoxResult.No, "GhostButton"), new("一覧から外す", MessageBoxResult.Yes, "DangerSubtleButton")],
