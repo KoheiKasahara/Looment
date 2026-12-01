@@ -37,6 +37,7 @@ pub fn pending(
     tx: &Transaction<'_>,
     sources: &[SourceId],
     after: Option<i64>,
+    allow_unscanned: bool,
 ) -> Result<Vec<Pending>> {
     let thumbnail_version = Catalog::thumbnail_version();
     let version = score_version(&thumbnail_version);
@@ -44,7 +45,8 @@ pub fn pending(
             "SELECT m.id,r.id,g.byte_length,g.sha256,g.byte_variant
              FROM locations l JOIN media m ON m.id=l.media_id
              JOIN revisions r ON r.id=m.current_revision JOIN content_groups g ON g.id=r.group_id
-             WHERE l.source_id=?1 AND l.media_id>?2 AND l.verified=1 AND l.missing=0 AND l.issue IS NULL
+             JOIN sources s ON s.id=l.source_id
+             WHERE (s.available=1 OR ?6) AND l.source_id=?1 AND l.media_id>?2 AND l.verified=1 AND l.missing=0 AND l.issue IS NULL
                AND EXISTS (SELECT 1 FROM cache WHERE revision_id=r.id AND version=?5)
                AND NOT EXISTS (SELECT 1 FROM desktop_people_scores WHERE revision_id=r.id AND version=?3)
              ORDER BY l.media_id LIMIT ?4",
@@ -57,7 +59,8 @@ pub fn pending(
                 after.unwrap_or(0),
                 version,
                 (PAGE + 1) as i64,
-                thumbnail_version
+                thumbnail_version,
+                allow_unscanned
             ],
             |r| {
                 Ok(Pending {
@@ -231,23 +234,26 @@ mod tests {
             tx.execute("INSERT INTO cache(revision_id,version,key,bytes,sha256,last_used) VALUES(?1,?2,?3,10,zeroblob(32),1)", params![id,version,key])?;
         }
         let sources = [SourceId("active".into())];
-        let first = pending(&tx, &sources, None)?;
+        let first = pending(&tx, &sources, None, false)?;
         assert_eq!(first.len(), PAGE + 1);
         let analyzed: Vec<_> = first[..PAGE].iter().map(|row| (row.revision, 0)).collect();
         store_scores(&tx, &analyzed)?;
-        let tail = pending(&tx, &sources, Some(first[PAGE - 1].media_id))?;
+        let tail = pending(&tx, &sources, Some(first[PAGE - 1].media_id), false)?;
         assert_eq!(
             tail.iter().map(|row| row.media_id).collect::<Vec<_>>(),
             [33, 34, 35]
         );
-        assert_eq!(pending(&tx, &sources, None)?.len(), 3); // Zero scores also survive retry.
+        assert_eq!(pending(&tx, &sources, None, false)?.len(), 3); // Zero scores also survive retry.
         tx.execute(
             "UPDATE desktop_people_scores SET version='old' WHERE revision_id=1",
             [],
         )?;
         tx.execute("UPDATE sources SET available=0 WHERE id='other'", [])?;
-        assert_eq!(pending(&tx, &sources, None)?[0].media_id, 1);
-        assert!(pending(&tx, &[SourceId("other".into())], None)?.is_empty());
+        assert_eq!(pending(&tx, &sources, None, false)?[0].media_id, 1);
+        let offline = [SourceId("other".into())];
+        assert!(pending(&tx, &offline, None, false)?.is_empty());
+        let cached = pending(&tx, &offline, None, true)?;
+        assert_eq!(cached.iter().map(|row| row.media_id).collect::<Vec<_>>(), [36]);
         Ok(())
     }
 

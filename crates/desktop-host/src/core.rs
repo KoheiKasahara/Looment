@@ -483,9 +483,10 @@ impl Core {
             self.scoped_members()?; // Enforce the same total scope limit as selection.
         }
         let sources = self.read_sources();
-        let pending = self
-            .catalog
-            .project_transaction(|tx| crate::people::pending(tx, &sources, args.after))?;
+        let allow_unscanned = self.personal_local();
+        let pending = self.catalog.project_transaction(|tx| {
+            crate::people::pending(tx, &sources, args.after, allow_unscanned)
+        })?;
         for row in &pending {
             if !self.content_allowed(Some(&row.source), row.content) {
                 return Err(Fault::new("demo_scope_invalid"));
