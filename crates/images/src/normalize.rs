@@ -7,10 +7,10 @@ use std::ops::Range;
 
 use crate::Skip;
 
-pub const NORMALIZATION_VERSION: &str = "looment-srgb8-fit256-v1";
+pub const NORMALIZATION_VERSION: &str = "looment-srgb8-fit256-v3";
 pub const HASH_VERSION: &str = "looment-image-hash64-v1";
 pub const RENDER_NORMALIZATION_VERSION: &str = "looment-srgb8-fit1080-area-v2";
-const THUMBNAIL_SIDE: u32 = 256;
+pub(crate) const THUMBNAIL_SIDE: u32 = 256;
 
 pub(crate) fn oriented_dimensions((width, height): (u32, u32), orientation: u8) -> (u32, u32) {
     if orientation >= 5 {
@@ -109,23 +109,27 @@ impl<'a> Sampler<'a> {
     }
 }
 
-pub(crate) fn thumbnail(
-    source: &DynamicImage,
-    orientation: u8,
-    dimensions: (u32, u32),
-) -> RgbImage {
+pub(crate) fn thumbnail(source: &DynamicImage, orientation: u8) -> RgbImage {
+    let dimensions = oriented_dimensions(source.dimensions(), orientation);
     thumbnail_at_size(source, orientation, dimensions, THUMBNAIL_SIDE)
+}
+
+pub(crate) fn fitted_dimensions((width, height): (u32, u32), side_limit: u32) -> (u32, u32) {
+    let dominant = width.max(height);
+    (
+        fit(width, dominant, side_limit),
+        fit(height, dominant, side_limit),
+    )
 }
 
 pub(crate) fn thumbnail_at_size(
     source: &DynamicImage,
     orientation: u8,
-    (width, height): (u32, u32),
+    original_dimensions: (u32, u32),
     side_limit: u32,
 ) -> RgbImage {
-    let dominant = width.max(height);
-    let thumbnail_width = fit(width, dominant, side_limit);
-    let thumbnail_height = fit(height, dominant, side_limit);
+    let (thumbnail_width, thumbnail_height) = fitted_dimensions(original_dimensions, side_limit);
+    let (width, height) = oriented_dimensions(source.dimensions(), orientation);
     let sampler = Sampler::new(source, orientation);
 
     RgbImage::from_fn(thumbnail_width, thumbnail_height, |x, y| {
@@ -538,7 +542,7 @@ mod tests {
         let image = images().swap_remove(0);
         for orientation in 1..=8 {
             let oriented = oriented_dimensions(image.dimensions(), orientation);
-            let fitted = thumbnail(&image, orientation, oriented);
+            let fitted = thumbnail(&image, orientation);
             let (width, height) = (oriented.0, oriented.1);
             let expected = RgbImage::from_fn(width, height, |x, y| {
                 let sums = reference_sum(

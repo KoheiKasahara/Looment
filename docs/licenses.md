@@ -38,7 +38,7 @@ WPF のアプリは NuGet パッケージを使っていません。
 | 部品 | 扱い |
 | --- | --- |
 | .NET 10 Desktop Runtime | Microsoft が配布するランタイム。利用者が Microsoft から入手し、Looment は再配布しない |
-| HEIF 画像拡張機能・HEVC ビデオ拡張機能 | Microsoft Store の Windows の部品。HEIC と動画の解析に使う（任意） |
+| HEIF 画像拡張機能・HEVC ビデオ拡張機能 | Microsoft Store で配布される Windows の部品。HEIC の写真の解析に使う。HEVC で記録した動画の読み込みにも HEVC デコーダーが必要 |
 | Windows Media Foundation、WIC、GDI | Windows の部品。H.264・AAC のエンコード、HEIC と動画フレームのデコード、文字の描画に使う |
 | Windows.Media.FaceAnalysis | Windows の顔検出機能。「一緒に写った写真を優先」の選出用スコアを計算する |
 

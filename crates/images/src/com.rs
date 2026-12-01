@@ -36,7 +36,10 @@ mod tests {
     };
 
     fn fail_decodes() {
-        assert!(crate::wic::decode_rgb(b"unrecognized image").is_err());
+        assert!(
+            crate::wic::decode_source(b"unrecognized image", (1, 1), crate::wic::Source::FullFrame)
+                .is_err()
+        );
         assert!(crate::mf::decode_frame(Path::new(""), 0).is_err());
     }
 

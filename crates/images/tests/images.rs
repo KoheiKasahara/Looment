@@ -336,6 +336,40 @@ fn normalizes_jpeg_icc_and_rejects_unsupported_png_color() {
 }
 
 #[test]
+fn reduced_jpeg_uses_the_original_aspect_ratio_exif_and_color_profile() {
+    let files = Scratch::new();
+    let budget = WorkerBudget::default();
+    let photo = RgbImage::from_fn(2051, 1203, |x, _| {
+        if x < 1000 {
+            image::Rgb([190, 75, 50])
+        } else {
+            image::Rgb([20, 60, 210])
+        }
+    });
+    let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    let tiff = exif(6, None, None);
+    let plain = files.write(
+        "rotated.jpg",
+        &with_jpeg_exif(rgb_jpeg(&photo, None), &tiff),
+    );
+    let tagged = files.write(
+        "rotated-p3.jpg",
+        &with_jpeg_exif(rgb_jpeg(&photo, Some(&profile)), &tiff),
+    );
+    let tagged = analyze(&tagged, &budget).unwrap();
+    assert_eq!(tagged.oriented_dimensions, (1203, 2051));
+    assert_eq!(tagged.thumbnail_dimensions, (150, 256));
+    let thumbnail = image::load_from_memory(tagged.thumbnail_png())
+        .unwrap()
+        .to_rgb8();
+    assert!(thumbnail.get_pixel(75, 10)[0] > thumbnail.get_pixel(75, 245)[0]);
+    assert_ne!(
+        tagged.thumbnail_png(),
+        analyze(&plain, &budget).unwrap().thumbnail_png()
+    );
+}
+
+#[test]
 fn jpeg_mpf_decodes_only_the_primary_image() {
     let files = Scratch::new();
     let budget = WorkerBudget::default();
@@ -552,7 +586,7 @@ fn versioned_hash_goldens() {
         .collect();
     assert_eq!(
         looment_images::NORMALIZATION_VERSION,
-        "looment-srgb8-fit256-v1"
+        "looment-srgb8-fit256-v3"
     );
     assert_eq!(looment_images::HASH_VERSION, "looment-image-hash64-v1");
     let dhash = [255, 125, 119, 219, 218, 173, 85, 82];

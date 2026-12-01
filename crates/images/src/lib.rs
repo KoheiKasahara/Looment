@@ -244,14 +244,19 @@ pub fn analyze<'a>(path: &Path, budget: &'a WorkerBudget) -> Result<Analysis<'a>
     let DecodedFile {
         header,
         pixels,
+        frame_dimensions: encoded_dimensions,
         metadata,
         sha256,
         reservation,
-    } = decode_open_file(source::open_source(path)?, budget, None)?;
-    let encoded_dimensions = (pixels.width(), pixels.height());
+    } = decode_open_file(source::open_source(path)?, budget, DecodePurpose::Analysis)?;
     let oriented_dimensions =
         normalize::oriented_dimensions(encoded_dimensions, metadata.orientation);
-    let thumbnail = normalize::thumbnail(&pixels, metadata.orientation, oriented_dimensions);
+    let thumbnail = normalize::thumbnail_at_size(
+        &pixels,
+        metadata.orientation,
+        oriented_dimensions,
+        normalize::THUMBNAIL_SIDE,
+    );
     drop(pixels);
     let thumbnail_dimensions = thumbnail.dimensions();
     let thumbnail_luma = normalize::luma(&thumbnail);
@@ -310,7 +315,7 @@ pub fn analyze_video<'a>(
     };
     let encoded_dimensions = (width, height);
     let oriented_dimensions = normalize::oriented_dimensions(encoded_dimensions, orientation);
-    let thumbnail = normalize::thumbnail(&frame, orientation, oriented_dimensions);
+    let thumbnail = normalize::thumbnail(&frame, orientation);
     drop(frame);
     let thumbnail_dimensions = thumbnail.dimensions();
     let thumbnail_luma = normalize::luma(&thumbnail);
@@ -486,12 +491,14 @@ pub fn decode_verified_file<'a>(
 ) -> Result<VerifiedImage<'a>, Skip> {
     file.rewind().map_err(|_| Skip::ReadFailed)?;
     Ok(VerifiedImage {
-        decoded: decode_open_file(file, budget, Some(sha256))?,
+        decoded: decode_open_file(file, budget, DecodePurpose::Render(sha256))?,
     })
 }
 
 struct DecodedFile<'a> {
     header: Header,
+    /// Full dimensions as delivered by the codec, before the remaining EXIF transform.
+    frame_dimensions: (u32, u32),
     pixels: DynamicImage,
     metadata: metadata::Metadata,
     sha256: [u8; 32],
@@ -501,10 +508,16 @@ struct DecodedFile<'a> {
 // Covers the fitted RGB frame and downstream PNG encoding scratch once per worker.
 const RENDER_SCRATCH: u64 = 32 * MIB;
 
+#[derive(Clone, Copy)]
+enum DecodePurpose {
+    Analysis,
+    Render([u8; 32]),
+}
+
 fn decode_open_file<'a>(
     file: File,
     budget: &'a WorkerBudget,
-    expected: Option<[u8; 32]>,
+    purpose: DecodePurpose,
 ) -> Result<DecodedFile<'a>, Skip> {
     let before = file.metadata().map_err(|_| Skip::ReadFailed)?;
     if !before.is_file() || source::redirected(&before) {
@@ -516,8 +529,13 @@ fn decode_open_file<'a>(
     }
     let modified = before.modified().ok();
     let mut input = BufReader::new(file);
-    let estimate =
-        |header: &Header| estimate_bytes(size, header) + expected.map_or(0, |_| RENDER_SCRATCH);
+    let estimate = |header: &Header| {
+        estimate_bytes(size, header)
+            + match purpose {
+                DecodePurpose::Analysis => 0,
+                DecodePurpose::Render(_) => RENDER_SCRATCH,
+            }
+    };
     // JPEG and PNG dimensions can be checked before allocating their snapshot.
     // HEIF needs the whole container; read it once and admit pixel buffers once
     // its dimensions are known. Keep the encoded bytes charged throughout.
@@ -562,21 +580,29 @@ fn decode_open_file<'a>(
     };
     let primary_end = validate_container(&snapshot, &owned_header)?;
     let sha256 = Sha256::digest(&snapshot).into();
-    if expected.is_some_and(|hash| hash != sha256) {
+    if matches!(purpose, DecodePurpose::Render(expected) if expected != sha256) {
         return Err(Skip::SourceChanged);
     }
     let decoded = catch_unwind(AssertUnwindSafe(|| {
         let mut metadata = metadata::read(&snapshot, &owned_header, modified)?;
-        let (pixels, orientation) = decode(&snapshot[..primary_end], &owned_header)?;
-        if let Some(orientation) = orientation {
-            metadata.orientation = orientation;
-        }
-        Ok::<_, Skip>((pixels, metadata))
+        let (pixels, frame_dimensions) = if let Some(info) = &owned_header.heif {
+            let decoded = os_decode_heif(&snapshot, (info.width, info.height), purpose)?;
+            metadata.orientation = remaining_heif_orientation(info, &decoded);
+            let dimensions = decoded.frame_dimensions;
+            (heif_pixels(&snapshot, info, decoded)?, dimensions)
+        } else {
+            (
+                decode_jpeg_png(&snapshot[..primary_end], &owned_header, purpose)?,
+                (owned_header.width, owned_header.height),
+            )
+        };
+        Ok::<_, Skip>((pixels, frame_dimensions, metadata))
     }))
     .map_err(|_| Skip::DecoderPanic)??;
-    let (pixels, metadata) = decoded;
+    let (pixels, frame_dimensions, metadata) = decoded;
     Ok(DecodedFile {
         header: owned_header,
+        frame_dimensions,
         pixels,
         metadata,
         sha256,
@@ -615,9 +641,11 @@ fn validate_container(snapshot: &[u8], header: &Header) -> Result<usize, Skip> {
     }
 }
 
-/// Decode the primary image. For HEIC this also returns the orientation
-/// still to apply, which depends on what the operating system's codec did.
-fn decode(snapshot: &[u8], header: &Header) -> Result<(DynamicImage, Option<u8>), Skip> {
+fn decode_jpeg_png(
+    snapshot: &[u8],
+    header: &Header,
+    _purpose: DecodePurpose,
+) -> Result<DynamicImage, Skip> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(header.width);
     limits.max_image_height = Some(header.height);
@@ -637,18 +665,31 @@ fn decode(snapshot: &[u8], header: &Header) -> Result<(DynamicImage, Option<u8>)
             } else {
                 None
             };
-            let mut pixels = decode_checked(decoder, header)?;
+            #[cfg(windows)]
+            let reduced = if matches!(_purpose, DecodePurpose::Analysis)
+                && decoder.dimensions() == (header.width, header.height)
+                && decoder.color_type() == image::ColorType::Rgb8
+            {
+                wic::reduced_jpeg(snapshot, decoder.dimensions())
+            } else {
+                None
+            };
+            #[cfg(not(windows))]
+            let reduced = None;
+            let mut pixels = match reduced {
+                Some(rgb) => DynamicImage::ImageRgb8(rgb),
+                None => decode_checked(decoder, header)?,
+            };
             if let Some(profile) = profile {
                 normalize_jpeg_color(&mut pixels, &profile)?;
             }
-            Ok((pixels, None))
+            Ok(pixels)
         }
         Format::Png => {
             let decoder = PngDecoder::with_limits(cursor, limits).map_err(|_| Skip::Malformed)?;
-            Ok((decode_checked(decoder, header)?, None))
+            decode_checked(decoder, header)
         }
-        Format::Heic => decode_heif(snapshot, header),
-        Format::Video => Err(Skip::UnsupportedFormat),
+        _ => Err(Skip::UnsupportedFormat),
     }
 }
 
@@ -656,19 +697,9 @@ fn decode(snapshot: &[u8], header: &Header) -> Result<(DynamicImage, Option<u8>)
 /// reports for them (`None` when it reports none).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) struct OsDecoded {
-    pub width: u32,
-    pub height: u32,
-    pub rgb: Vec<u8>,
+    pub frame_dimensions: (u32, u32),
+    pub pixels: image::RgbImage,
     pub reported_orientation: Option<u8>,
-}
-
-/// Decode HEIC with the operating system and bring it to sRGB, returning the
-/// orientation still to apply (see `remaining_heif_orientation`).
-fn decode_heif(snapshot: &[u8], header: &Header) -> Result<(DynamicImage, Option<u8>), Skip> {
-    let info = header.heif.as_ref().ok_or(Skip::Malformed)?;
-    let decoded = os_decode_heif(snapshot)?;
-    let orientation = remaining_heif_orientation(info, &decoded);
-    Ok((heif_pixels(snapshot, info, decoded)?, Some(orientation)))
 }
 
 /// The display transform still to apply to a codec's HEIF pixels, so the
@@ -679,7 +710,7 @@ fn decode_heif(snapshot: &[u8], header: &Header) -> Result<(DynamicImage, Option
 /// mirror keeps the size, so only the codec's report can tell them apart.
 fn remaining_heif_orientation(info: &heif::HeifInfo, decoded: &OsDecoded) -> u8 {
     let stored = info.orientation();
-    let swapped = (decoded.width, decoded.height) == (info.height, info.width);
+    let swapped = decoded.frame_dimensions == (info.height, info.width);
     match stored {
         1 => 1,
         5..=8 if info.width != info.height => {
@@ -697,17 +728,9 @@ fn remaining_heif_orientation(info: &heif::HeifInfo, decoded: &OsDecoded) -> u8 
 fn heif_pixels(
     snapshot: &[u8],
     info: &heif::HeifInfo,
-    OsDecoded {
-        width, height, rgb, ..
-    }: OsDecoded,
+    decoded: OsDecoded,
 ) -> Result<DynamicImage, Skip> {
-    if (width, height) != (info.width, info.height) && (height, width) != (info.width, info.height)
-    {
-        return Err(Skip::Malformed);
-    }
-    let mut pixels = DynamicImage::ImageRgb8(
-        image::RgbImage::from_raw(width, height, rgb).ok_or(Skip::Malformed)?,
-    );
+    let mut pixels = DynamicImage::ImageRgb8(decoded.pixels);
     match &info.color {
         heif::HeifColor::Unspecified | heif::HeifColor::Primaries(1 | 2) => {}
         heif::HeifColor::Primaries(12) => {
@@ -726,13 +749,25 @@ fn heif_pixels(
 }
 
 #[cfg(windows)]
-fn os_decode_heif(snapshot: &[u8]) -> Result<OsDecoded, Skip> {
-    wic::decode_rgb(snapshot)
+fn os_decode_heif(
+    snapshot: &[u8],
+    dimensions: (u32, u32),
+    purpose: DecodePurpose,
+) -> Result<OsDecoded, Skip> {
+    let source = match purpose {
+        DecodePurpose::Analysis => wic::Source::Analysis,
+        DecodePurpose::Render(_) => wic::Source::FullFrame,
+    };
+    wic::decode_source(snapshot, dimensions, source)
 }
 
 /// Only Windows provides a HEIC decoder to this crate.
 #[cfg(not(windows))]
-fn os_decode_heif(_snapshot: &[u8]) -> Result<OsDecoded, Skip> {
+fn os_decode_heif(
+    _snapshot: &[u8],
+    _dimensions: (u32, u32),
+    _purpose: DecodePurpose,
+) -> Result<OsDecoded, Skip> {
     Err(Skip::CodecUnavailable)
 }
 
@@ -844,7 +879,12 @@ mod tests {
         assert_eq!(metadata.orientation, 6);
         #[cfg(not(windows))]
         assert_eq!(
-            decode_heif(&file, &header).err(),
+            os_decode_heif(
+                &file,
+                (header.width, header.height),
+                DecodePurpose::Analysis
+            )
+            .err(),
             Some(Skip::CodecUnavailable)
         );
     }
@@ -860,9 +900,8 @@ mod tests {
             exif: None,
         };
         let decoded = |width, height, reported_orientation| OsDecoded {
-            width,
-            height,
-            rgb: Vec::new(),
+            frame_dimensions: (width, height),
+            pixels: image::RgbImage::new(256, 192),
             reported_orientation,
         };
         let remaining = |rotation, width, height, reported| {

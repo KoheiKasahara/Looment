@@ -1246,6 +1246,30 @@ impl Catalog {
                 processed(done as u64);
                 continue;
             }
+            if let Some((revision, digest)) = remaining[0].cached {
+                let item = &remaining[0];
+                let finished = match self.reuse_cached(
+                    worker, root, job, item, revision, digest, timeout, cancelled,
+                ) {
+                    Ok(reused) => reused,
+                    Err(CatalogError::ContentChanged) if root.metadata.is_some() => {
+                        self.skip_pending(job, item, MediaIssue::SourceChanged)?;
+                        true
+                    }
+                    Err(error) => return Err(error),
+                };
+                if finished {
+                    done += 1;
+                    processed(done as u64);
+                    continue;
+                }
+            }
+            // Leave the next reusable item for its own content verification.
+            let count = 1 + remaining[1..]
+                .iter()
+                .take_while(|item| item.cached.is_none())
+                .count();
+            let remaining = &remaining[..count];
             let parallel = done >= single_until
                 && remaining.len() >= 2
                 && remaining[..2].iter().all(|item| {
@@ -1331,6 +1355,52 @@ impl Catalog {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn reuse_cached(
+        &mut self,
+        worker: &MediaWorker,
+        root: &SourceRef,
+        job: JobId,
+        item: &Pending,
+        revision: RevisionId,
+        digest: [u8; 32],
+        timeout: Duration,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<bool> {
+        let work = Work::create(&self.work)?;
+        let request = Request::VerifyCached(root.clone(), item.observation.clone(), digest);
+        let mut equal = None;
+        worker.run(
+            work.path(),
+            &request,
+            timeout,
+            cancelled,
+            |reply| match reply {
+                Response::Equal(value) if equal.replace(value).is_none() => Ok(()),
+                _ => Err(CatalogError::WorkerFailed),
+            },
+        )?;
+        if cancelled() {
+            return Err(CatalogError::Cancelled);
+        }
+        if !equal.ok_or(CatalogError::WorkerFailed)? {
+            return Ok(false);
+        }
+        let tx = self.db.transaction()?;
+        let reusable = self.cache.read_in(&tx, revision, &version_key())?.is_some();
+        if reusable {
+            tx.execute(
+                "UPDATE locations SET pending=0,verified=1,issue=NULL WHERE id=?1",
+                [item.id],
+            )?;
+            tx.execute("UPDATE jobs SET processed=processed+1 WHERE id=?1", [job.0])?;
+        }
+        // read_in also discards a missing or corrupt thumbnail so that a
+        // normal decode can publish its replacement.
+        tx.commit()?;
+        Ok(reusable)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn finish_pending(
         &mut self,
         worker: &MediaWorker,
@@ -1374,10 +1444,17 @@ impl Catalog {
 
     fn pending_batch(&self, id: &SourceId, limit: u32) -> Result<Vec<Pending>> {
         let mut query = self.db.prepare_cached(
-            "SELECT id,media_id,relative,identity,byte_size,mtime,format FROM locations
-            WHERE source_id=?1 AND missing=0 AND pending=1 ORDER BY id LIMIT ?2",
+            "SELECT l.id,l.media_id,l.relative,l.identity,l.byte_size,l.mtime,l.format,r.id,
+                CASE WHEN g.byte_length=l.byte_size AND r.decoded_format=l.format
+                    AND EXISTS(SELECT 1 FROM features WHERE revision_id=r.id AND version=?3)
+                    AND EXISTS(SELECT 1 FROM cache WHERE revision_id=r.id AND version=?3)
+                THEN g.sha256 END
+            FROM locations l LEFT JOIN media m ON m.id=l.media_id
+            LEFT JOIN revisions r ON r.id=m.current_revision
+            LEFT JOIN content_groups g ON g.id=r.group_id
+            WHERE l.source_id=?1 AND l.missing=0 AND l.pending=1 ORDER BY l.id LIMIT ?2",
         )?;
-        let rows = query.query_map(params![id.0, limit], |r| {
+        let rows = query.query_map(params![id.0, limit, version_key()], |r| {
             Ok((
                 r.get(0)?,
                 r.get::<_, Option<i64>>(1)?,
@@ -1386,13 +1463,16 @@ impl Catalog {
                 r.get(4)?,
                 r.get(5)?,
                 r.get::<_, String>(6)?,
+                r.get::<_, Option<i64>>(7)?,
+                r.get::<_, Option<[u8; 32]>>(8)?,
             ))
         })?;
         rows.map(|row| {
-            let (id, media, relative, identity, bytes, mtime, format) = row?;
+            let (id, media, relative, identity, bytes, mtime, format, revision, digest) = row?;
             Ok(Pending {
                 id,
                 media: media.map(MediaId),
+                cached: revision.map(RevisionId).zip(digest),
                 observation: Observation {
                     relative,
                     identity: identity.try_into().map_err(|_| CatalogError::Corrupt)?,
@@ -2034,6 +2114,7 @@ impl Catalog {
 struct Pending {
     id: i64,
     media: Option<MediaId>,
+    cached: Option<(RevisionId, [u8; 32])>,
     observation: Observation,
 }
 
