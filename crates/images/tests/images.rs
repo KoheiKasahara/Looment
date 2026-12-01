@@ -552,7 +552,7 @@ fn versioned_hash_goldens() {
         .collect();
     assert_eq!(
         looment_images::NORMALIZATION_VERSION,
-        "looment-srgb8-fit256-v1"
+        "looment-srgb8-fit256-v2"
     );
     assert_eq!(looment_images::HASH_VERSION, "looment-image-hash64-v1");
     let dhash = [255, 125, 119, 219, 218, 173, 85, 82];

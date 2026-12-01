@@ -9,15 +9,20 @@
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
+use image::RgbImage;
 use windows_sys::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows_sys::core::{GUID, HRESULT};
 
-use crate::{OsDecoded, Skip, com::Apartment};
+use crate::{OsDecoded, Skip, com::Apartment, normalize};
 
 const CLSID_WIC_IMAGING_FACTORY: GUID = GUID::from_u128(0xcacaf262_9370_4615_a13b_9f5539da4c0a);
 const IID_IWIC_IMAGING_FACTORY: GUID = GUID::from_u128(0xec5ec8a9_c395_4314_9c77_54d7a935ff70);
 const GUID_WIC_PIXEL_FORMAT_24BPP_RGB: GUID =
     GUID::from_u128(0x6fddc324_4e03_4bfe_b185_3d77768dc90d);
+const GUID_WIC_PIXEL_FORMAT_32BPP_BGR: GUID =
+    GUID::from_u128(0x6fddc324_4e03_4bfe_b185_3d77768dc90e);
+const IID_IWIC_BITMAP_SOURCE_TRANSFORM: GUID =
+    GUID::from_u128(0x3b16811b_6a43_4ec9_b713_3d5a0c13b940);
 /// PROPVARIANT's type tag for an unsigned 16-bit integer.
 const VT_UI2: u16 = 18;
 /// The codec is missing: WINCODEC_ERR_COMPONENTNOTFOUND.
@@ -99,6 +104,26 @@ struct SourceVtbl {
     copy_pixels: unsafe extern "system" fn(Unknown, *const c_void, u32, u32, *mut u8) -> HRESULT,
 }
 
+/// IWICBitmapSourceTransform, slots 0..=6.
+#[repr(C)]
+struct SourceTransformVtbl {
+    base: UnknownVtbl,
+    copy_pixels: unsafe extern "system" fn(
+        Unknown,
+        *const c_void,
+        u32,
+        u32,
+        *const GUID,
+        u32,
+        u32,
+        u32,
+        *mut u8,
+    ) -> HRESULT,
+    get_closest_size: unsafe extern "system" fn(Unknown, *mut u32, *mut u32) -> HRESULT,
+    get_closest_pixel_format: unsafe extern "system" fn(Unknown, *mut GUID) -> HRESULT,
+    does_support_transform: unsafe extern "system" fn(Unknown, u32, *mut i32) -> HRESULT,
+}
+
 /// IWICBitmapFrameDecode: IWICBitmapSource plus slots 8..=10.
 #[repr(C)]
 struct FrameVtbl {
@@ -167,22 +192,17 @@ fn check(result: HRESULT) -> Result<(), Skip> {
     }
 }
 
-/// Decode the first frame of an in-memory HEIF file to packed RGB8, with
-/// the orientation the codec reports for those pixels. The Windows HEIF
-/// codec applies the file's `irot`/`imir` itself and then reports 1.
-pub(crate) fn decode_rgb(bytes: &[u8]) -> Result<OsDecoded, Skip> {
-    decode_source(bytes, None)
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    FullFrame,
+    Analysis,
+    EmbeddedThumbnail,
 }
 
-/// Ask for the small image belonging to this frame. A codec without this
-/// facility may decline; never substitute a decode of the main frame here.
-pub(crate) fn decode_thumbnail(bytes: &[u8], dimensions: (u32, u32)) -> Result<OsDecoded, Skip> {
-    decode_source(bytes, Some(dimensions))
-}
-
-fn decode_source(
+pub(crate) fn decode_source(
     bytes: &[u8],
-    thumbnail_dimensions: Option<(u32, u32)>,
+    expected: (u32, u32),
+    request: Source,
 ) -> Result<OsDecoded, Skip> {
     let length = u32::try_from(bytes.len()).map_err(|_| Skip::EncodedLimit)?;
     let _apartment = Apartment::enter()?;
@@ -234,30 +254,44 @@ fn decode_source(
         let frame = Com(raw);
         let thumbnail;
         // The frame's metadata describes the frame, not its thumbnail.
-        let reported_orientation = match thumbnail_dimensions {
-            None => reported_orientation(&frame),
-            Some(_) => None,
+        let reported_orientation = match request {
+            Source::FullFrame | Source::Analysis => reported_orientation(&frame),
+            Source::EmbeddedThumbnail => None,
         };
-        let source = if let Some(expected) = thumbnail_dimensions {
+        let source = if request == Source::EmbeddedThumbnail {
             let mut raw = null_mut();
             check((frame.vtbl::<FrameVtbl>().get_thumbnail)(frame.0, &mut raw))?;
             if raw.is_null() {
                 return Err(Skip::Malformed);
             }
             thumbnail = Com(raw);
-            let (mut width, mut height) = (0, 0);
-            check((thumbnail.vtbl::<SourceVtbl>().get_size)(
-                thumbnail.0,
-                &mut width,
-                &mut height,
-            ))?;
-            if (width, height) != expected && (height, width) != expected {
-                return Err(Skip::Malformed);
-            }
             &thumbnail
         } else {
             &frame
         };
+        let (mut width, mut height) = (0, 0);
+        check((source.vtbl::<SourceVtbl>().get_size)(
+            source.0,
+            &mut width,
+            &mut height,
+        ))?;
+        if (width, height) != expected && (height, width) != expected {
+            return Err(Skip::Malformed);
+        }
+        let frame_dimensions = (width, height);
+        let pixel_count = u64::from(width) * u64::from(height);
+        if pixel_count == 0 || pixel_count > crate::MAX_PIXELS {
+            return Err(Skip::PixelLimit);
+        }
+        if request == Source::Analysis
+            && let Some(pixels) = reduced_rgb(&frame, frame_dimensions)
+        {
+            return Ok(OsDecoded {
+                frame_dimensions,
+                pixels,
+                reported_orientation,
+            });
+        }
         let mut raw = null_mut();
         check((factory.vtbl::<FactoryVtbl>().create_format_converter)(
             factory.0, &mut raw,
@@ -273,15 +307,13 @@ fn decode_source(
             0.0,
             0,
         ))?;
-        let (mut width, mut height) = (0, 0);
         check((converter.vtbl::<SourceVtbl>().get_size)(
             converter.0,
             &mut width,
             &mut height,
         ))?;
-        let pixels = u64::from(width) * u64::from(height);
-        if pixels == 0 || pixels > crate::MAX_PIXELS {
-            return Err(Skip::PixelLimit);
+        if (width, height) != frame_dimensions {
+            return Err(Skip::Malformed);
         }
         let stride = width.checked_mul(3).ok_or(Skip::PixelLimit)?;
         let size = stride.checked_mul(height).ok_or(Skip::PixelLimit)?;
@@ -298,11 +330,97 @@ fn decode_source(
             buffer.as_mut_ptr(),
         ))?;
         Ok(OsDecoded {
-            width,
-            height,
-            rgb: buffer,
+            frame_dimensions,
+            pixels: RgbImage::from_raw(width, height, buffer).ok_or(Skip::Malformed)?,
             reported_orientation,
         })
+    }
+}
+
+fn same_guid(left: &GUID, right: &GUID) -> bool {
+    left.data1 == right.data1
+        && left.data2 == right.data2
+        && left.data3 == right.data3
+        && left.data4 == right.data4
+}
+
+/// Ask the primary frame for exactly the catalog thumbnail size. WIC codecs
+/// may decline the interface, dimensions, pixel format or copy independently.
+/// In each case the caller can still read the full frame from the same decoder.
+fn reduced_rgb(frame: &Com, dimensions: (u32, u32)) -> Option<RgbImage> {
+    let target = normalize::fitted_dimensions(dimensions, normalize::THUMBNAIL_SIDE);
+    if target == dimensions {
+        return None;
+    }
+    unsafe {
+        let mut raw = null_mut();
+        check((frame.vtbl::<UnknownVtbl>().query_interface)(
+            frame.0,
+            &IID_IWIC_BITMAP_SOURCE_TRANSFORM,
+            &mut raw,
+        ))
+        .ok()?;
+        if raw.is_null() {
+            return None;
+        }
+        let transform = Com(raw);
+        let vtbl = transform.vtbl::<SourceTransformVtbl>();
+        let (mut width, mut height) = target;
+        check((vtbl.get_closest_size)(
+            transform.0,
+            &mut width,
+            &mut height,
+        ))
+        .ok()?;
+        if (width, height) != target {
+            return None;
+        }
+        let mut supported = 0;
+        check((vtbl.does_support_transform)(
+            transform.0,
+            0,
+            &mut supported,
+        ))
+        .ok()?;
+        if supported == 0 {
+            return None;
+        }
+        let mut format = GUID_WIC_PIXEL_FORMAT_24BPP_RGB;
+        check((vtbl.get_closest_pixel_format)(transform.0, &mut format)).ok()?;
+        let channels = if same_guid(&format, &GUID_WIC_PIXEL_FORMAT_24BPP_RGB) {
+            3
+        } else if same_guid(&format, &GUID_WIC_PIXEL_FORMAT_32BPP_BGR) {
+            4
+        } else {
+            return None;
+        };
+        // Both negotiated dimensions equal target and are at most 256.
+        let stride = width * channels;
+        let size = stride * height;
+        let mut buffer = vec![0; size as usize];
+        check((vtbl.copy_pixels)(
+            transform.0,
+            std::ptr::null(),
+            width,
+            height,
+            &format,
+            0,
+            stride,
+            size,
+            buffer.as_mut_ptr(),
+        ))
+        .ok()?;
+        if channels == 4 {
+            let rgb = buffer
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|&[b, g, r, _]| [r, g, b])
+                .collect();
+            RgbImage::from_raw(width, height, rgb)
+        } else {
+            RgbImage::from_raw(width, height, buffer)
+        }
     }
 }
 
@@ -338,5 +456,30 @@ unsafe fn reported_orientation(frame: &Com) -> Option<u8> {
         orientation
             .filter(|orientation| (1..=8).contains(orientation))
             .map(|orientation| orientation as u8)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn analysis_falls_back_to_full_pixels_when_the_codec_cannot_downscale() {
+        // Windows' PNG decoder has no native downscaling. Exercise the same
+        // WIC frame/format converter fallback used by older HEIF codecs.
+        let original = RgbImage::from_fn(720, 120, |x, y| image::Rgb([x as u8, y as u8, 173]));
+        let mut encoded = Cursor::new(Vec::new());
+        original
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
+        let frame =
+            decode_source(encoded.get_ref(), original.dimensions(), Source::Analysis).unwrap();
+        assert_eq!(frame.frame_dimensions, original.dimensions());
+        assert_eq!(frame.pixels, original);
+        assert!(matches!(
+            decode_source(encoded.get_ref(), (360, 60), Source::Analysis),
+            Err(Skip::Malformed)
+        ));
     }
 }

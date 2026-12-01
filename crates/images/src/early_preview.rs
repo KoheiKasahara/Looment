@@ -26,14 +26,17 @@ pub fn embedded_heic_preview(bytes: &[u8]) -> Result<Vec<u8>, Skip> {
         // be inferred from its shape. The regular catalog image will follow.
         return Err(Skip::UnsupportedFormat);
     }
-    let decoded = wic::decode_thumbnail(bytes, (thumb.width, thumb.height))?;
-    let orientation = if thumb.width != thumb.height
-        && (decoded.width, decoded.height) == (thumb.height, thumb.width)
-    {
-        1
-    } else {
-        thumb.orientation()
-    };
+    let decoded = wic::decode_source(
+        bytes,
+        (thumb.width, thumb.height),
+        wic::Source::EmbeddedThumbnail,
+    )?;
+    let orientation =
+        if thumb.width != thumb.height && decoded.frame_dimensions == (thumb.height, thumb.width) {
+            1
+        } else {
+            thumb.orientation()
+        };
     let pixels = heif_pixels(bytes, &thumb, decoded)?;
     list_png(&pixels, orientation)
 }

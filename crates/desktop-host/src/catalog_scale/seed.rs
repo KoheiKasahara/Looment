@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 const ROWS: i64 = 50_000;
 const PICKS: [i64; 3] = [4, 25_000, 49_999];
-const NORMALIZATION: &str = "looment-srgb8-fit256-v1";
+const NORMALIZATION: &str = "looment-srgb8-fit256-v2";
 const HASH: &str = "looment-image-hash64-v1";
 const METRICS: &str = "looment-selection-metrics-v2";
 
