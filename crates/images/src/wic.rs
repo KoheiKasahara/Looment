@@ -1,4 +1,4 @@
-//! HEIF pixel decoding through the Windows Imaging Component (WIC).
+//! HEIF pixel decoding and JPEG native scaling through Windows Imaging Component.
 //!
 //! Windows decodes HEIC with the "HEIF Image Extensions" and "HEVC Video
 //! Extensions" from the Microsoft Store. The bytes are decoded from memory, so
@@ -19,6 +19,8 @@ const CLSID_WIC_IMAGING_FACTORY: GUID = GUID::from_u128(0xcacaf262_9370_4615_a13
 const IID_IWIC_IMAGING_FACTORY: GUID = GUID::from_u128(0xec5ec8a9_c395_4314_9c77_54d7a935ff70);
 const GUID_WIC_PIXEL_FORMAT_24BPP_RGB: GUID =
     GUID::from_u128(0x6fddc324_4e03_4bfe_b185_3d77768dc90d);
+const GUID_WIC_PIXEL_FORMAT_24BPP_BGR: GUID =
+    GUID::from_u128(0x6fddc324_4e03_4bfe_b185_3d77768dc90c);
 const GUID_WIC_PIXEL_FORMAT_32BPP_BGR: GUID =
     GUID::from_u128(0x6fddc324_4e03_4bfe_b185_3d77768dc90e);
 const IID_IWIC_BITMAP_SOURCE_TRANSFORM: GUID =
@@ -197,6 +199,21 @@ pub(crate) enum Source {
     FullFrame,
     Analysis,
     EmbeddedThumbnail,
+    ReducedJpeg((u32, u32)),
+}
+
+pub(crate) fn reduced_jpeg(bytes: &[u8], dimensions: (u32, u32)) -> Option<RgbImage> {
+    let (width, height) = dimensions;
+    // Keep twice the final long side for the area average: scaling directly
+    // to the thumbnail loses fine texture used by selection.
+    let target = normalize::fitted_dimensions(dimensions, 2 * normalize::THUMBNAIL_SIDE);
+    let size = [8, 4, 2]
+        .map(|divisor| (width.div_ceil(divisor), height.div_ceil(divisor)))
+        .into_iter()
+        .find(|&(w, h)| w >= target.0 && h >= target.1 && (w, h) != dimensions)?;
+    decode_source(bytes, dimensions, Source::ReducedJpeg(size))
+        .ok()
+        .map(|frame| frame.pixels)
 }
 
 pub(crate) fn decode_source(
@@ -256,7 +273,7 @@ pub(crate) fn decode_source(
         // The frame's metadata describes the frame, not its thumbnail.
         let reported_orientation = match request {
             Source::FullFrame | Source::Analysis => reported_orientation(&frame),
-            Source::EmbeddedThumbnail => None,
+            Source::EmbeddedThumbnail | Source::ReducedJpeg(_) => None,
         };
         let source = if request == Source::EmbeddedThumbnail {
             let mut raw = null_mut();
@@ -283,8 +300,20 @@ pub(crate) fn decode_source(
         if pixel_count == 0 || pixel_count > crate::MAX_PIXELS {
             return Err(Skip::PixelLimit);
         }
+        if let Source::ReducedJpeg(size) = request {
+            if frame_dimensions != expected {
+                return Err(Skip::Malformed);
+            }
+            return Ok(OsDecoded {
+                pixels: reduced_rgb(&frame, size).ok_or(Skip::UnsupportedFormat)?,
+                frame_dimensions,
+                reported_orientation: None,
+            });
+        }
+        let target = normalize::fitted_dimensions(frame_dimensions, normalize::THUMBNAIL_SIDE);
         if request == Source::Analysis
-            && let Some(pixels) = reduced_rgb(&frame, frame_dimensions)
+            && target != frame_dimensions
+            && let Some(pixels) = reduced_rgb(&frame, target)
         {
             return Ok(OsDecoded {
                 frame_dimensions,
@@ -344,14 +373,10 @@ fn same_guid(left: &GUID, right: &GUID) -> bool {
         && left.data4 == right.data4
 }
 
-/// Ask the primary frame for exactly the catalog thumbnail size. WIC codecs
+/// Ask the primary frame for an exact reduced size. WIC codecs
 /// may decline the interface, dimensions, pixel format or copy independently.
 /// In each case the caller can still read the full frame from the same decoder.
-fn reduced_rgb(frame: &Com, dimensions: (u32, u32)) -> Option<RgbImage> {
-    let target = normalize::fitted_dimensions(dimensions, normalize::THUMBNAIL_SIDE);
-    if target == dimensions {
-        return None;
-    }
+fn reduced_rgb(frame: &Com, target: (u32, u32)) -> Option<RgbImage> {
     unsafe {
         let mut raw = null_mut();
         check((frame.vtbl::<UnknownVtbl>().query_interface)(
@@ -387,16 +412,16 @@ fn reduced_rgb(frame: &Com, dimensions: (u32, u32)) -> Option<RgbImage> {
         }
         let mut format = GUID_WIC_PIXEL_FORMAT_24BPP_RGB;
         check((vtbl.get_closest_pixel_format)(transform.0, &mut format)).ok()?;
-        let channels = if same_guid(&format, &GUID_WIC_PIXEL_FORMAT_24BPP_RGB) {
+        let bgr24 = same_guid(&format, &GUID_WIC_PIXEL_FORMAT_24BPP_BGR);
+        let channels = if bgr24 || same_guid(&format, &GUID_WIC_PIXEL_FORMAT_24BPP_RGB) {
             3
         } else if same_guid(&format, &GUID_WIC_PIXEL_FORMAT_32BPP_BGR) {
             4
         } else {
             return None;
         };
-        // Both negotiated dimensions equal target and are at most 256.
-        let stride = width * channels;
-        let size = stride * height;
+        let stride = width.checked_mul(channels)?;
+        let size = stride.checked_mul(height)?;
         let mut buffer = vec![0; size as usize];
         check((vtbl.copy_pixels)(
             transform.0,
@@ -419,6 +444,11 @@ fn reduced_rgb(frame: &Com, dimensions: (u32, u32)) -> Option<RgbImage> {
                 .collect();
             RgbImage::from_raw(width, height, rgb)
         } else {
+            if bgr24 {
+                for pixel in buffer.as_chunks_mut::<3>().0 {
+                    pixel.swap(0, 2);
+                }
+            }
             RgbImage::from_raw(width, height, buffer)
         }
     }
@@ -463,6 +493,19 @@ unsafe fn reported_orientation(frame: &Com) -> Option<u8> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn jpeg_uses_native_dct_scale_and_preserves_rgb_order() {
+        let original = RgbImage::from_pixel(2051, 1203, image::Rgb([217, 43, 16]));
+        let mut encoded = Cursor::new(Vec::new());
+        original
+            .write_to(&mut encoded, image::ImageFormat::Jpeg)
+            .unwrap();
+        let reduced = reduced_jpeg(encoded.get_ref(), original.dimensions()).unwrap();
+        assert_eq!(reduced.dimensions(), (513, 301));
+        let [r, g, b] = reduced.get_pixel(100, 50).0;
+        assert!(r.abs_diff(217) < 4 && g.abs_diff(43) < 4 && b.abs_diff(16) < 4);
+    }
 
     #[test]
     fn analysis_falls_back_to_full_pixels_when_the_codec_cannot_downscale() {

@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use crate::Skip;
 
-pub const NORMALIZATION_VERSION: &str = "looment-srgb8-fit256-v2";
+pub const NORMALIZATION_VERSION: &str = "looment-srgb8-fit256-v3";
 pub const HASH_VERSION: &str = "looment-image-hash64-v1";
 pub const RENDER_NORMALIZATION_VERSION: &str = "looment-srgb8-fit1080-area-v2";
 pub(crate) const THUMBNAIL_SIDE: u32 = 256;
@@ -125,10 +125,11 @@ pub(crate) fn fitted_dimensions((width, height): (u32, u32), side_limit: u32) ->
 pub(crate) fn thumbnail_at_size(
     source: &DynamicImage,
     orientation: u8,
-    (width, height): (u32, u32),
+    original_dimensions: (u32, u32),
     side_limit: u32,
 ) -> RgbImage {
-    let (thumbnail_width, thumbnail_height) = fitted_dimensions((width, height), side_limit);
+    let (thumbnail_width, thumbnail_height) = fitted_dimensions(original_dimensions, side_limit);
+    let (width, height) = oriented_dimensions(source.dimensions(), orientation);
     let sampler = Sampler::new(source, orientation);
 
     RgbImage::from_fn(thumbnail_width, thumbnail_height, |x, y| {

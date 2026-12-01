@@ -145,12 +145,7 @@ impl Cache {
         let source = work.path().join(THUMBNAIL);
         let thumbnail = read_checked(&source, bytes)?;
         let sha: [u8; 32] = Sha256::digest(&thumbnail).into();
-        let already: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM cache WHERE revision_id=?1 AND version=?2)",
-            params![revision.0, version],
-            |row| row.get(0),
-        )?;
-        if already || !self.make_room(db, bytes)? {
+        if self.verified_entry(db, revision, version)?.is_some() || !self.make_room(db, bytes)? {
             return Ok(());
         }
         let key = windows::new_id()?;
@@ -199,6 +194,34 @@ impl Cache {
         revision: RevisionId,
         version: &str,
     ) -> Result<Option<Vec<u8>>> {
+        let tx = db.transaction()?;
+        let data = self.read_in(&tx, revision, version)?;
+        tx.commit()?;
+        Ok(data)
+    }
+
+    pub(crate) fn read_in(
+        &self,
+        db: &rusqlite::Transaction<'_>,
+        revision: RevisionId,
+        version: &str,
+    ) -> Result<Option<Vec<u8>>> {
+        let Some((id, data)) = self.verified_entry(db, revision, version)? else {
+            return Ok(None);
+        };
+        db.execute(
+            "UPDATE cache SET last_used=?2 WHERE id=?1",
+            params![id, next_tick(db)?],
+        )?;
+        Ok(Some(data))
+    }
+
+    fn verified_entry(
+        &self,
+        db: &Connection,
+        revision: RevisionId,
+        version: &str,
+    ) -> Result<Option<(i64, Vec<u8>)>> {
         let row = db
             .query_row(
                 "SELECT id,key,bytes,sha256 FROM cache WHERE revision_id=?1 AND version=?2",
@@ -228,13 +251,7 @@ impl Cache {
             }
             Err(error) => return Err(error),
         };
-        let transaction = db.transaction()?;
-        transaction.execute(
-            "UPDATE cache SET last_used=?2 WHERE id=?1",
-            params![id, next_tick(&transaction)?],
-        )?;
-        transaction.commit()?;
-        Ok(Some(data))
+        Ok(Some((id, data)))
     }
 }
 

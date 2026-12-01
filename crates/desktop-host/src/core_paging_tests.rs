@@ -57,7 +57,7 @@ fn candidate(id: i64) -> CatalogItem {
             offset_minutes: None,
         }),
         features: Some(FeatureRecord {
-            normalization_version: "looment-srgb8-fit256-v2".into(),
+            normalization_version: "looment-srgb8-fit256-v3".into(),
             image_hash_version: "looment-image-hash64-v1".into(),
             feature_version: "looment-selection-metrics-v2".into(),
             configuration_version: 1,

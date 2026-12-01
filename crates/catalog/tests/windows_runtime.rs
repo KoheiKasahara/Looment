@@ -235,6 +235,72 @@ fn personal_limit_counts_existing_assets_and_keeps_missing_history() -> Test {
 }
 
 #[test]
+fn rescan_reuses_verified_png_and_rebuilds_damaged_or_outdated_results() -> Test {
+    let (_, folder, mut catalog, worker) = setup()?;
+    fs::write(
+        folder.join("one.png"),
+        include_bytes!("fixtures/synthetic.png"),
+    )?;
+    let source = catalog.register_source(&worker, SourceKind::NativeLocal, &folder)?;
+    scan(&mut catalog, &worker, &source, true)?;
+    analyze(&mut catalog, &worker, &source)?;
+    let revision = catalog.selection_page(None, 1)?[0].revision_id;
+    let info = |catalog: &mut Catalog| {
+        catalog.project_transaction::<_, rusqlite::Error>(|tx| {
+            tx.query_row(
+                "SELECT file,key,last_used FROM pragma_database_list,cache
+                 WHERE name='main' AND revision_id=?1 ORDER BY last_used DESC LIMIT 1",
+                [revision.0],
+                |r| {
+                    Ok((
+                        PathBuf::from(r.get::<_, String>(0)?),
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+        })
+    };
+    let (database, key, tick) = info(&mut catalog)?;
+    let path = database
+        .parent()
+        .unwrap()
+        .join("thumbnails")
+        .join(format!("cache-{key}.png"));
+    let original = fs::read(&path)?;
+    scan(&mut catalog, &worker, &source, true)?;
+    assert_eq!(analyze(&mut catalog, &worker, &source)?.processed, 1);
+    let (_, reused, new_tick) = info(&mut catalog)?;
+    assert_eq!(key, reused);
+    assert!(new_tick > tick);
+
+    let mut damaged = original.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(&path, damaged)?;
+    scan(&mut catalog, &worker, &source, true)?;
+    analyze(&mut catalog, &worker, &source)?;
+    assert_eq!(catalog.thumbnail(revision)?, Some(original.clone()));
+    assert_ne!(info(&mut catalog)?.1, key);
+
+    catalog.project_transaction::<_, rusqlite::Error>(|tx| {
+        tx.execute(
+            "UPDATE features SET version='previous-version' WHERE revision_id=?1",
+            [revision.0],
+        )?;
+        tx.execute(
+            "UPDATE cache SET version='previous-version' WHERE revision_id=?1",
+            [revision.0],
+        )?;
+        Ok(())
+    })?;
+    scan(&mut catalog, &worker, &source, true)?;
+    analyze(&mut catalog, &worker, &source)?;
+    assert_eq!(catalog.thumbnail(revision)?, Some(original));
+    assert!(catalog.selection_page(None, 1)?[0].features.is_some());
+    Ok(())
+}
+
+#[test]
 fn exact_copies_have_independent_media_and_revisions_survive_rename() -> Test {
     let (_, folder, mut catalog, worker) = setup()?;
     let nested = folder.join("写".repeat(100)).join("真".repeat(100));

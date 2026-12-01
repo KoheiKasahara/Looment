@@ -82,6 +82,8 @@ pub(crate) enum Request {
     Scan(SourceRef),
     #[serde(rename = "analyze_v4")]
     Analyze(SourceRef, Observation),
+    #[serde(rename = "verify_cached_v1")]
+    VerifyCached(SourceRef, Observation, [u8; 32]),
     #[serde(rename = "analyze_heic_batch_v1")]
     AnalyzeHeicBatch(SourceRef, Vec<(String, Observation)>),
     #[serde(rename = "embedded_previews_v1")]
@@ -694,16 +696,12 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
                 if source.permits.is_some() || source.only_file.is_some() {
                     return Err(Error::IneligibleSource);
                 }
-                if let Some(files) = &scope.files {
-                    Some(
-                        files
-                            .iter()
-                            .map(|p| (p.identity, p.bytes))
-                            .collect::<HashMap<_, _>>(),
-                    )
-                } else {
-                    None
-                }
+                scope.files.as_ref().map(|files| {
+                    files
+                        .iter()
+                        .map(|p| (p.identity, p.bytes))
+                        .collect::<HashMap<_, _>>()
+                })
             } else {
                 None
             };
@@ -821,6 +819,11 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
                 &source, &item, &work.path,
             )?))?;
         }
+        Request::VerifyCached(source, item, cached) => {
+            let _work = verify_work_directory()?;
+            let digest = copy_verified_source(&source, &item, io::sink())?;
+            send(&Response::Equal(digest == cached))?;
+        }
         Request::AnalyzeHeicBatch(source, items) => {
             if !(2..=HEIC_BATCH_LIMIT).contains(&items.len()) {
                 return Err(Error::InvalidRequest);
@@ -889,6 +892,23 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
 }
 
 fn analyze_observation(source: &SourceRef, item: &Observation, work: &Path) -> Result<Analysis> {
+    let snapshot = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(work.join(SNAPSHOT))?;
+    let digest = copy_verified_source(source, item, snapshot)?;
+    if item.format == MediaFormat::Video {
+        analyze_video_snapshot(digest, item.mtime, work)
+    } else {
+        analyze_snapshot(digest, item.mtime, work)
+    }
+}
+
+fn copy_verified_source(
+    source: &SourceRef,
+    item: &Observation,
+    mut destination: impl Write,
+) -> Result<[u8; 32]> {
     if !item.format.supports_analysis() {
         return Err(Error::IneligibleSource);
     }
@@ -899,10 +919,6 @@ fn analyze_observation(source: &SourceRef, item: &Observation, work: &Path) -> R
     let permit = permit_for(source, item)?;
     let expected = approved_digest(source, item)?;
     let (_parent, mut source) = open_observation(source, item)?;
-    let mut snapshot = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(work.join(SNAPSHOT))?;
     let mut sha = Sha256::new();
     let mut scratch = [0u8; 64 * 1024];
     let mut copied = 0;
@@ -915,15 +931,12 @@ fn analyze_observation(source: &SourceRef, item: &Observation, work: &Path) -> R
         if copied > byte_size {
             return Err(Error::Unavailable);
         }
-        snapshot.write_all(&scratch[..count])?;
+        destination.write_all(&scratch[..count])?;
         sha.update(&scratch[..count]);
     }
     if copied != byte_size || !matches_observation(&source, item)? {
         return Err(Error::Unavailable);
     }
-    // No flush to disk: the snapshot is scratch, deleted with this work
-    // directory, and later readers see it through the file cache.
-    drop(snapshot);
     let digest = sha.finalize().into();
     if let Some(permit) = permit {
         permit.verify_hash(digest)?;
@@ -931,11 +944,7 @@ fn analyze_observation(source: &SourceRef, item: &Observation, work: &Path) -> R
     if expected.is_some_and(|expected| expected != digest) {
         return Err(Error::ContentChanged);
     }
-    if item.format == MediaFormat::Video {
-        analyze_video_snapshot(digest, item.mtime, work)
-    } else {
-        analyze_snapshot(digest, item.mtime, work)
-    }
+    Ok(digest)
 }
 
 fn verify_work_directory() -> Result<Root> {

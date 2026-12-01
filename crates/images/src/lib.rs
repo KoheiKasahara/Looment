@@ -251,7 +251,12 @@ pub fn analyze<'a>(path: &Path, budget: &'a WorkerBudget) -> Result<Analysis<'a>
     } = decode_open_file(source::open_source(path)?, budget, DecodePurpose::Analysis)?;
     let oriented_dimensions =
         normalize::oriented_dimensions(encoded_dimensions, metadata.orientation);
-    let thumbnail = normalize::thumbnail(&pixels, metadata.orientation);
+    let thumbnail = normalize::thumbnail_at_size(
+        &pixels,
+        metadata.orientation,
+        oriented_dimensions,
+        normalize::THUMBNAIL_SIDE,
+    );
     drop(pixels);
     let thumbnail_dimensions = thumbnail.dimensions();
     let thumbnail_luma = normalize::luma(&thumbnail);
@@ -587,7 +592,7 @@ fn decode_open_file<'a>(
             (heif_pixels(&snapshot, info, decoded)?, dimensions)
         } else {
             (
-                decode_jpeg_png(&snapshot[..primary_end], &owned_header)?,
+                decode_jpeg_png(&snapshot[..primary_end], &owned_header, purpose)?,
                 (owned_header.width, owned_header.height),
             )
         };
@@ -636,7 +641,11 @@ fn validate_container(snapshot: &[u8], header: &Header) -> Result<usize, Skip> {
     }
 }
 
-fn decode_jpeg_png(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Skip> {
+fn decode_jpeg_png(
+    snapshot: &[u8],
+    header: &Header,
+    _purpose: DecodePurpose,
+) -> Result<DynamicImage, Skip> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(header.width);
     limits.max_image_height = Some(header.height);
@@ -656,7 +665,21 @@ fn decode_jpeg_png(snapshot: &[u8], header: &Header) -> Result<DynamicImage, Ski
             } else {
                 None
             };
-            let mut pixels = decode_checked(decoder, header)?;
+            #[cfg(windows)]
+            let reduced = if matches!(_purpose, DecodePurpose::Analysis)
+                && decoder.dimensions() == (header.width, header.height)
+                && decoder.color_type() == image::ColorType::Rgb8
+            {
+                wic::reduced_jpeg(snapshot, decoder.dimensions())
+            } else {
+                None
+            };
+            #[cfg(not(windows))]
+            let reduced = None;
+            let mut pixels = match reduced {
+                Some(rgb) => DynamicImage::ImageRgb8(rgb),
+                None => decode_checked(decoder, header)?,
+            };
             if let Some(profile) = profile {
                 normalize_jpeg_color(&mut pixels, &profile)?;
             }
