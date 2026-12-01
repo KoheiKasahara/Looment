@@ -430,12 +430,14 @@ fn day_queues(
             },
         ));
         let active = active_timeline(&mut samples);
-        let order = spread(&samples, settings.prefer_people);
+        let mut order: Vec<_> = spread(&samples, settings.prefer_people).collect();
+        prefer_clear_neighbors(&mut order, &slots, &samples, settings.prefer_people);
         queues.insert(
             event,
             EventQueue {
                 weight: weight(settings.style, slots.len(), active),
                 slots: order
+                    .into_iter()
                     .take(settings.target as usize)
                     .map(|i| slots[i])
                     .collect(),
@@ -457,6 +459,57 @@ fn day_queues(
     DayQueue {
         events: queues,
         turns,
+    }
+}
+
+/// Keep the timeline allocation, but allow a clearer shot of the same moment
+/// to take a soft shot's turn. Only automatic entries appear in `order`.
+fn prefer_clear_neighbors(
+    order: &mut [usize],
+    slots: &[Slot],
+    samples: &[Sample<'_>],
+    people: bool,
+) {
+    let mut ranks = vec![usize::MAX; slots.len()];
+    for (rank, &index) in order.iter().enumerate() {
+        ranks[index] = rank;
+    }
+    for rank in 0..order.len() {
+        let index = order[rank];
+        let photo = samples[index].photo;
+        let quality = photo.features.quality;
+        let texture = photo.features.texture;
+        // Flat or low-contrast scenes naturally have little fine detail.
+        if quality.sharpness > 350
+            || quality.high_frequency > 8
+            || texture.interdecile_range < 80
+            || texture.edge_permille < 250
+        {
+            continue;
+        }
+        let time = slots[index].capture.unwrap().millis();
+        let start = index.saturating_sub(8);
+        let end = (index + 9).min(slots.len());
+        let replacement = (start..end)
+            .filter(|&i| {
+                let other = samples[i].photo;
+                let clearer = other.features.quality;
+                ranks[i] != usize::MAX
+                    && ranks[i] > rank
+                    && time.abs_diff(slots[i].capture.unwrap().millis()) <= 30_000
+                    && clearer.sharpness >= quality.sharpness + 40
+                    && clearer.high_frequency >= 12
+                    // Avoid trading a little extra detail for a badly exposed
+                    // or much lower resolution frame (quality is out of 100,000).
+                    && clearer.weighted() + 5_000 >= quality.weighted()
+                    && !clearer.shaken(clearer.sharpness)
+                    && (!people || other.people_score >= photo.people_score)
+            })
+            .min_by_key(|&i| ranks[i]);
+        if let Some(i) = replacement {
+            order.swap(rank, ranks[i]);
+            ranks.swap(index, i);
+        }
     }
 }
 

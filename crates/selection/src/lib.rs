@@ -22,7 +22,7 @@ pub use group::{
 pub use place::GeoPoint;
 pub use time::{Capture, CivilTime, Day, Period};
 
-pub const SELECTION_VERSION: &str = "looment-selection-v6";
+pub const SELECTION_VERSION: &str = "looment-selection-v7";
 pub const IMAGE_NORMALIZATION_VERSION: &str = looment_images::NORMALIZATION_VERSION;
 pub const IMAGE_HASH_VERSION: &str = looment_images::HASH_VERSION;
 

@@ -787,6 +787,45 @@ fn heavily_shaken_photo_yields_to_a_steadier_alternative_but_still_fills_alone()
 }
 
 #[test]
+fn soft_focus_yields_only_to_a_clearer_nearby_automatic_choice() {
+    let date = day(3, 3);
+    let settings = config(date, 1);
+    for (sharpness, high_frequency) in [(199, 6), (339, 8)] {
+        let mut photos = [photo(1, date, 10, 0), photo(2, date, 20, u64::MAX)];
+        photos[0].features.quality = Metrics {
+            high_frequency,
+            ..quality(sharpness, 1000, 180)
+        };
+        photos[0].features.texture.interdecile_range = 130;
+        photos[1].features.quality = Metrics {
+            high_frequency: 12,
+            ..quality(sharpness + 60, 850, 100)
+        };
+        let first = |photos: &[Candidate], edits: &[Adjustment], settings: &Settings| {
+            plan(photos, edits, settings).unwrap().slots[0].key
+        };
+        assert_eq!(first(&photos, &[], &settings), photos[1].key);
+        photos[1].features.quality.exposure = 200;
+        assert_eq!(first(&photos, &[], &settings), photos[0].key);
+        photos[1].features.quality.exposure = 850;
+        assert_eq!(first(&photos[..1], &[], &settings), photos[0].key);
+        let pin = [adjust(&photos[0], ManualDecision::Pin, None)];
+        assert_eq!(first(&photos, &pin, &settings), photos[0].key);
+        photos[0].people_score = 500;
+        let people = Settings {
+            prefer_people: true,
+            ..settings
+        };
+        assert_eq!(first(&photos, &[], &people), photos[0].key);
+        photos[0].features.texture.interdecile_range = 40;
+        assert_eq!(first(&photos, &[], &settings), photos[0].key);
+        photos[0].features.texture.interdecile_range = 130;
+        photos[1].capture = Capture::Trusted(when(date, 41, None));
+        assert_eq!(first(&photos, &[], &settings), photos[0].key);
+    }
+}
+
+#[test]
 fn soft_streaked_undated_photo_is_ranked_after_steady_ones() {
     let date = day(3, 3);
     let mut photos = [photo(1, date, 0, 1), photo(2, date, 0, 2)];
