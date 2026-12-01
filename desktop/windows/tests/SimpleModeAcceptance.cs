@@ -205,6 +205,31 @@ internal static partial class Program
 
                 // 6. Verify all-photos view distinguishes selected vs unselected and allows both exclude and re-include.
                 var simpleList = Element<ListBox>(window, "SimpleSlotsList");
+                await UntilAsync(() => ((PhotoCard)simpleList.Items[1]).Thumbnail is not null);
+                simpleList.SelectedIndex = 0;
+                var checkZoom = window.Dispatcher.InvokeAsync(() =>
+                {
+                    Window zoom = window.OwnedWindows.Cast<Window>().Single();
+                    try
+                    {
+                        Image photo = GalleryChildren<Image>(zoom).Single();
+                        photo.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                            { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+                        Check(zoom.IsVisible, "releasing the opening double-click keeps the zoom visible");
+                        photo.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                            { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+                        photo.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                            { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+                        Check(!zoom.IsVisible, "a new click on the enlarged photo closes the zoom");
+                    }
+                    finally
+                    {
+                        if (zoom.IsVisible) zoom.Close();
+                    }
+                }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                simpleList.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                    { RoutedEvent = Control.MouseDoubleClickEvent });
+                await checkZoom;
                 var includeBtn = Element<Button>(window, "SimpleIncludePhotoButton");
                 var excludeBtn = Element<Button>(window, "SimpleExcludePhotoButton");
                 var resetBtn = Element<Button>(window, "SimpleResetPhotoButton");

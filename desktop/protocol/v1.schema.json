@@ -3,7 +3,7 @@
   "title": "Looment desktop protocol v1",
   "description": "Single local JSON-lines record. Validate successful response data against x-operations[op].reply.",
   "oneOf": [{"$ref":"#/$defs/Request"},{"$ref":"#/$defs/Response"}],
-  "x-limits": {"request_bytes":65536,"reply_bytes":1048576,"page_items":100,"thumbnail_png_bytes":524288},
+  "x-limits": {"request_bytes":65536,"reply_bytes":1048576,"detail_reply_bytes":6291456,"page_items":100,"thumbnail_png_bytes":524288},
   "x-operations": {
     "hello": {
       "args": {"type":"object","properties":{},"required":[],"additionalProperties":false},
@@ -127,7 +127,7 @@
       "reply": {"$ref":"#/$defs/Thumbnail"}
     },
     "preview_frame": {
-      "args": {"type":"object","properties":{"asset":{"$ref":"#/$defs/AssetKey"},"output":{"$ref":"#/$defs/Layout"},"photo_fit":{"$ref":"#/$defs/PhotoFit"},"view":{"enum":["standard","movie","photo"]}},"required":["asset","output"],"additionalProperties":false},
+      "args": {"type":"object","properties":{"asset":{"$ref":"#/$defs/AssetKey"},"output":{"$ref":"#/$defs/Layout"},"photo_fit":{"$ref":"#/$defs/PhotoFit"},"view":{"enum":["standard","movie","photo","detail"]}},"required":["asset","output"],"additionalProperties":false},
       "reply": {"$ref":"#/$defs/PreviewFrame"}
     },
     "plan_page": {
@@ -1054,9 +1054,9 @@
       "properties": {
         "asset": {"$ref":"#/$defs/AssetKey"},
         "mime": {"const":"image/jpeg"},
-        "width": {"type":"integer","minimum":1,"maximum":1600},
-        "height": {"type":"integer","minimum":1,"maximum":1600},
-        "bytes": {"type":"string","contentEncoding":"base64","maxLength":1000000,"minLength":1}
+        "width": {"type":"integer","minimum":1,"maximum":3200},
+        "height": {"type":"integer","minimum":1,"maximum":3200},
+        "bytes": {"type":"string","contentEncoding":"base64","maxLength":6000000,"minLength":1}
       },
       "required": ["asset","mime","width","height","bytes"],
       "additionalProperties": false

@@ -190,11 +190,11 @@ public partial class MainWindow
             string cardSubtitle = $"{Labels.Format(row.Format)} ・ 写真 #{row.MediaId}"
                 + (row.Reason is not null ? $" ・ {Labels.Error(row.Reason)}"
                     : row.PendingAnalysis ? " ・ 読み込み待ち"
-                    : !row.Available ? " ・ 利用できません" : "");
+                    : !row.Available ? " ・ 原本の再確認が必要" : "");
             (string badge, bool excluded) = plan is null
                 ? (row.PendingAnalysis ? "読込待ち" : "", false)
                 : CandidateBadge(row);
-            return new PhotoCard(asset, row.Available && row.ThumbnailReady ? asset : null,
+            return new PhotoCard(asset, row.ThumbnailReady ? asset : null,
                 $"写真 #{row.MediaId}", caption, selectionSlot: row.Slot, selected: row.Selected == true,
                 cardTitle: cardTitle, cardSubtitle: cardSubtitle, badgeText: badge,
                 excluded: excluded, hasSelectionState: plan is not null, hasManualEdit: row.HasManualEdit,
@@ -868,7 +868,7 @@ public partial class MainWindow
         {
             return;
         }
-        using var closing = CancellationTokenSource.CreateLinkedTokenSource(_imageGeneration.Token);
+        using var closing = new CancellationTokenSource();
         CancellationToken token = closing.Token;
         var dialog = new Window
         {
@@ -892,12 +892,24 @@ public partial class MainWindow
         var img = new Image { Source = thumbnail ?? _thumbnailCache.GetValueOrDefault(key), Stretch = Stretch.Uniform, Margin = new Thickness(18) };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
         UiHints.SetClipRadius(img, 8);
-        img.MouseLeftButtonUp += (_, _) => dialog.Close();
+        // The opening double-click can release its button over this image.
+        // Only a new press inside the zoom window should dismiss it.
+        bool pressedOnPhoto = false;
+        img.MouseLeftButtonDown += (_, _) => pressedOnPhoto = true;
+        img.MouseLeave += (_, _) => pressedOnPhoto = false;
+        img.MouseLeftButtonUp += (_, _) =>
+        {
+            if (pressedOnPhoto)
+            {
+                dialog.Close();
+            }
+        };
         var status = new TextBlock
         {
-            Text = "写真を読み込み中…", Foreground = Brushes.White,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            Visibility = img.Source is null ? Visibility.Visible : Visibility.Collapsed
+            Text = isVideo ? "読み込み中…" : "元の写真を読み込み中…", Foreground = Brushes.White,
+            Background = Brushes.Black, IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+            Visibility = !isVideo || img.Source is null ? Visibility.Visible : Visibility.Collapsed
         };
         var content = new Grid();
         content.Children.Add(img);
@@ -912,19 +924,24 @@ public partial class MainWindow
                 {
                     img.Source = await TryThumbnailAsync(key, token, foreground: true);
                     token.ThrowIfCancellationRequested();
-                    if (img.Source is not null)
+                    if (isVideo && img.Source is not null)
                     {
                         status.Visibility = Visibility.Collapsed;
                     }
                 }
                 if (!isVideo)
                 {
-                    img.Source = await ReadPreviewFrameAsync(key, "Landscape1080p", "Letterbox", "photo", token);
+                    img.Source = await ReadPreviewFrameAsync(key, "Landscape1080p", "Letterbox", "detail", token);
                 }
             }
             catch (HostFault)
             {
-                // Keep the visible thumbnail when the original is unavailable.
+                if (img.Source is not null)
+                {
+                    status.Text = "元の写真を開けないため、サムネイルを表示しています";
+                    status.Visibility = Visibility.Visible;
+                    return;
+                }
             }
             catch (OperationCanceledException)
             {

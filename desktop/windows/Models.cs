@@ -346,12 +346,15 @@ internal sealed record JobInfo(string Kind, long JobId, string State, ulong Comp
     public string HistoryLabel => $"{Label}　{Labels.Job(State)}";
 }
 
+internal sealed record PreviewFrameRequest(AssetKey Asset, string Output, string PhotoFit, string View);
+
 internal sealed record PreviewFrameReply(AssetKey Asset, string Mime, int Width, int Height, string Bytes)
 {
-    internal BitmapSource Decode(AssetKey expected)
+    internal BitmapSource Decode(AssetKey expected, bool detail = false)
     {
-        if (Asset != expected || Mime != "image/jpeg" || Width is < 1 or > 1600 || Height is < 1 or > 1600 ||
-            Bytes.Length > 1_000_000)
+        int edge = detail ? 3200 : 1600;
+        if (Asset != expected || Mime != "image/jpeg" || Width < 1 || Width > edge || Height < 1 || Height > edge ||
+            Bytes.Length > (detail ? 6_000_000 : 1_000_000))
         {
             throw new HostFault("preview_invalid");
         }

@@ -181,7 +181,7 @@ public partial class MainWindow
     {
         // Go straight to the single host command queue, ahead of queued grid thumbnails.
         PreviewFrameReply reply = await CallAsync<PreviewFrameReply>("preview_frame",
-            new { asset = key, output, photo_fit = fit, view }, cancellation);
-        return await Task.Run(() => reply.Decode(key), cancellation);
+            new PreviewFrameRequest(key, output, fit, view), cancellation);
+        return await Task.Run(() => reply.Decode(key, view == "detail"), cancellation);
     }
 }

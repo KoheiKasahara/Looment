@@ -431,7 +431,7 @@ impl<'a> VerifiedImage<'a> {
         movie: Option<((u32, u32), Fit)>,
         long_side: u32,
     ) -> Result<RenderPixels<'a>, Skip> {
-        if !(1..=1600).contains(&long_side) {
+        if !(1..=3200).contains(&long_side) {
             return Err(Skip::PixelLimit);
         }
         let (dimensions, fit) = match movie {

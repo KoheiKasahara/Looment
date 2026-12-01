@@ -5,7 +5,7 @@ WPF の画面（`Looment.Desktop.exe`）と Rust のホスト（`looment-desktop
 ## 伝送
 
 - ホストの標準入力と標準出力を使います。UTF-8（BOM なし）で、1 行に 1 レコード、区切りは LF です（CRLF も受け付けます）。
-- 1 行の上限は改行を除いて、要求 64 KiB、応答 1 MiB です。
+- 1 行の上限は改行を除いて、要求 64 KiB、応答 1 MiB（`preview_frame` の `detail` のみ 6 MiB） です。
 - 要求の ID は、実行中の要求と重ならないようにします。ホストは要求ごとに、同じ ID の応答を 1 件返します。
 - 画面は非同期で送受信し、ジョブの完了は `job_get` で確かめます。
 - 想定外の版、ID の不一致、不正な UTF-8、上限の超過、途中の EOF を受け取った側は、読み込みをやめて接続し直します。
@@ -39,7 +39,7 @@ WPF は、期待するモードのホストであることを確かめてから�
 | 走査と解析 | `scan_start`、`local_source_analysis_prepare`、`local_source_analysis_confirm` | 写真一覧の読み取り、件数を確認したうえでの解析の開始 |
 | 人物優先 | `people_prepare` | 人物優先を指定したとき、選別前に保存済みの縮小画像から顔の指標を準備する。1 回最大 32 件。`after:null` で開始し、`next_after` がある間は続ける。`available:false` の場合も、ほかの条件で選別を続ける |
 | 一覧 | `sources_page`、`source_entries_page`、`catalog_page` | フォルダーの状態、フォルダー内の項目（形式と読み取り状態）、解析済みの素材 |
-| 画像 | `thumbnail`、`preview_frame` | 承認済みの素材のサムネイル（PNG、512 KiB まで）。プレビューの `view` が `photo` の場合は元の縦横比で長辺最大 1600 px、`movie` は指定レイアウトで長辺最大 1280 px、省略時は従来の長辺最大 960 px。JPEG の Base64 は 100 万文字以内 |
+| 画像 | `thumbnail`、`preview_frame` | 承認済みの素材のサムネイル（PNG、512 KiB まで）。プレビューの `view` が `photo` の場合は元の縦横比で長辺最大 1600 px、`movie` は指定レイアウトで長辺最大 1280 px、省略時は従来の長辺最大 960 px。`detail` は原本から長辺最大 3200 px、JPEG の Base64 は 600 万文字以内。他のビューは 100 万文字以内 |
 | 選別結果 | `reselect`、`plan_page`、`notices_page`、`project_candidates_page`、`burst_members_page` | 選別し直す。採用順（選んだ理由を含む）・確認が必要な項目・候補（すべて・採用・不採用）・同じ連写や似た構図の写真を、版を指定して読む |
 | 編集 | `apply_edits`、`undo`、`redo` | 手動編集（キャプション、連写の分離を含む）と履歴。`reselect:true` で選別し直すところまで 1 回で保存する |
 | エンコーダー | `encoder_get`、`encoder_configure` | FFmpeg 一式の状態（`soundtrack:true` は BGM を付けられる一式、`extended:true` はズーム・ビートに合わせた切り替え・動画素材も書き出せる一式）。通常版は同梱の `encoder\` を使い、`encoder_configure` は現在の状態を返すだけ |

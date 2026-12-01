@@ -750,6 +750,7 @@ impl Core {
         &self,
         worker: &MediaWorker,
         key: AssetKey,
+        detail: bool,
     ) -> Result<(ExactContent, looment_catalog::ApprovedRenderSource)> {
         let media = MediaId(key.media_id);
         let mut member = None;
@@ -779,10 +780,14 @@ impl Core {
             .and_then(|row| row.exact_content)
             .filter(|evidence| self.content_allowed(Some(&source), *evidence))
             .ok_or_else(|| Fault::new("preview_unavailable"))?;
-        let approved = self
-            .catalog
-            .approve_render_source(worker, media, revision, evidence)
-            .map_err(|_| Fault::new("preview_unavailable"))?;
+        let approved = if detail && self.personal_local() {
+            self.catalog
+                .approve_photo_source(worker, media, revision, evidence)
+        } else {
+            self.catalog
+                .approve_render_source(worker, media, revision, evidence)
+        }
+        .map_err(|_| Fault::new("preview_unavailable"))?;
         if !self.content_allowed(Some(&approved.source_id), evidence) {
             return Err(Fault::new("preview_unavailable"));
         }
@@ -790,7 +795,11 @@ impl Core {
     }
 
     fn preview(&mut self, worker: &MediaWorker, args: PreviewArgs) -> Result<Value> {
-        let (evidence, approved) = self.approved_location(worker, args.asset)?;
+        let (evidence, approved) = self.approved_location(
+            worker,
+            args.asset,
+            matches!(args.view, looment_renderer::PreviewView::Detail),
+        )?;
         let _lease = match &self.scope {
             Some(scope) if approved.source_id.0 == scope.source => Some(
                 self.workspace
@@ -817,12 +826,16 @@ impl Core {
             projects::PhotoFit::BlurredBackground => looment_renderer::PhotoFit::BlurredBackground,
             projects::PhotoFit::Fill => looment_renderer::PhotoFit::Fill,
         };
-        let frame = if matches!(args.view, looment_renderer::PreviewView::Photo) {
+        let frame = if matches!(
+            args.view,
+            looment_renderer::PreviewView::Photo | looment_renderer::PreviewView::Detail
+        ) {
             self.photo_previews.photo(
                 self.workspace.render_path(),
                 &location,
                 evidence.byte_length,
                 evidence.sha256,
+                args.view,
             )
         } else {
             looment_renderer::preview_frame(

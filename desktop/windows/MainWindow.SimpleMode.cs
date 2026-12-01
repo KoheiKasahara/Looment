@@ -836,12 +836,12 @@ public partial class MainWindow
             string cardSubtitle = $"{Labels.Format(row.Format)} ・ #{row.MediaId}"
                 + (row.Reason is not null ? $" ・ {Labels.Error(row.Reason)}"
                     : row.PendingAnalysis ? " ・ 読込待ち"
-                    : !row.Available ? " ・ 利用不可" : "");
+                    : !row.Available ? " ・ 原本の再確認が必要" : "");
             bool isSelected = row.Selected == true && row.Slot.HasValue;
             (string badge, bool excluded) = CandidateBadge(row);
             return new PhotoCard(
                 asset,
-                row.Available && row.ThumbnailReady ? asset : null,
+                row.ThumbnailReady ? asset : null,
                 $"写真 #{row.MediaId}",
                 cardSubtitle,
                 selected: isSelected,

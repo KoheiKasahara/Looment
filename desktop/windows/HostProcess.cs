@@ -180,7 +180,8 @@ internal sealed class HostProcess : IHostSession
                 // caller mid-record would desynchronize the following response ID.
                 await _requests.WriteAsync(request, deadline.Token).ConfigureAwait(false);
                 await _requests.FlushAsync(deadline.Token).ConfigureAwait(false);
-                byte[] reply = await _replies.ReadAsync(deadline.Token).ConfigureAwait(false);
+                byte[] reply = await _replies.ReadAsync(deadline.Token,
+                    operation == "preview_frame" && arguments is PreviewFrameRequest { View: "detail" } ? Protocol.DetailReplyBytes : null).ConfigureAwait(false);
                 T result = Protocol.Decode<T>(reply, id);
                 cancellation.ThrowIfCancellationRequested();
                 return result;
