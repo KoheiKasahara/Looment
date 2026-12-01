@@ -833,9 +833,7 @@ public partial class MainWindow
         JobOutputLocation.Text = published ?? "";
         JobOutputPanel.Visibility = published is null ? Visibility.Collapsed : Visibility.Visible;
         JobTitle.Text = job.HistoryLabel;
-        JobDetail.Text = _jobProgressText.Describe(job, DateTime.UtcNow) ?? (job.Total is ulong count
-            ? $"進み具合：{job.Completed.ToString("N0", CultureInfo.CurrentCulture)} / {count.ToString("N0", CultureInfo.CurrentCulture)} 件"
-            : $"処理済み：{job.Completed.ToString("N0", CultureInfo.CurrentCulture)} 件");
+        JobDetail.Text = _jobProgressText.Describe(job, DateTime.UtcNow) ?? JobProgressText.DescribeCount(job);
         if (job.Code is not null)
         {
             JobDetail.Text += $"　{Labels.Error(job.Code)}";
