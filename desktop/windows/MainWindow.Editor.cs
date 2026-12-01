@@ -200,10 +200,12 @@ public partial class MainWindow
         if (KenBurnsHint is not null && KenBurnsCheck is not null)
         {
             bool extended = _encoder is { State: "verified", Extended: true };
-            KenBurnsHint.Text = KenBurnsCheck.IsChecked == true && !extended
-                ? "※ いまの動画作成ツールでは書き出せません。拡張機能に対応したパッケージが必要です（プレビューでは動きを確認できます）。"
-                : "止まった写真に動きがついて、ムービーらしくなります。書き出しには拡張版の動画作成ツールが必要です。";
-            KenBurnsHint.Foreground = (Brush)FindResource(KenBurnsCheck.IsChecked == true && !extended ? "WarningInk" : "Muted");
+            bool warn = KenBurnsCheck.IsChecked == true && !extended;
+            KenBurnsHint.Text = warn
+                ? "※ いまの動画作成ツールでは書き出せません（プレビューでは動きを確認できます）。"
+                : "";
+            KenBurnsHint.Visibility = warn ? Visibility.Visible : Visibility.Collapsed;
+            KenBurnsHint.Foreground = (Brush)FindResource(warn ? "WarningInk" : "Muted");
         }
         OpeningSlideFields.Visibility = OpeningSlideCheck.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         EndingSlideFields.Visibility = EndingSlideCheck.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -659,6 +661,7 @@ public partial class MainWindow
         }
         SelectionSlot? slot = CurrentSlot();
         SlotCaptionBox.Text = slot?.Caption ?? "";
+        UpdateSlotEditorDrawerHeaders();
     }
 
     private async void SaveSlotCaption(object sender, RoutedEventArgs args)

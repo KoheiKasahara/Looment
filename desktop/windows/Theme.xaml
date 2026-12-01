@@ -507,6 +507,71 @@
         </Setter>
     </Style>
 
+    <!-- "?" Help badge: opens a ClearType popover on hover and pins on click -->
+    <Style TargetType="local:HelpTip">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource PillFocusRing}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Margin" Value="6,0,0,0"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="local:HelpTip">
+                    <Grid Width="20" Height="20" Background="Transparent">
+                        <Border x:Name="Badge" Width="18" Height="18" CornerRadius="9"
+                                Background="{StaticResource SurfaceHover}"
+                                BorderBrush="{StaticResource LineStrong}" BorderThickness="1"
+                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock x:Name="QuestionGlyph" Text="?" FontSize="11" FontWeight="Bold"
+                                       Foreground="{StaticResource Muted}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Margin="0,-0.5,0,0"/>
+                        </Border>
+                        <Popup x:Name="PART_Popup" AllowsTransparency="True" Focusable="False"
+                               IsOpen="{Binding IsOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                               Placement="Bottom" HorizontalOffset="-8" VerticalOffset="2"
+                               PopupAnimation="Fade">
+                            <Grid Margin="10,4,10,16" MaxWidth="336">
+                                <Border CornerRadius="{StaticResource RadiusInset}" Background="{StaticResource Paper}"
+                                        Effect="{StaticResource PopupShadow}" IsHitTestVisible="False"/>
+                                <Border Background="{StaticResource Paper}"
+                                        BorderBrush="{StaticResource LineStrong}" BorderThickness="1"
+                                        CornerRadius="{StaticResource RadiusInset}" Padding="13,10">
+                                    <StackPanel>
+                                        <TextBlock x:Name="TipTitle" Text="{TemplateBinding Title}"
+                                                   FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Ink}"
+                                                   TextWrapping="Wrap" Margin="0,0,0,4" Visibility="Collapsed"/>
+                                        <TextBlock Text="{TemplateBinding Text}"
+                                                   FontSize="12" LineHeight="18" Foreground="{StaticResource InkSecondary}"
+                                                   TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="HasTitle" Value="True">
+                            <Setter TargetName="TipTitle" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Badge" Property="Background" Value="{StaticResource SoftMoss}"/>
+                            <Setter TargetName="Badge" Property="BorderBrush" Value="{StaticResource Moss}"/>
+                            <Setter TargetName="QuestionGlyph" Property="Foreground" Value="{StaticResource Moss}"/>
+                        </Trigger>
+                        <Trigger Property="IsOpen" Value="True">
+                            <Setter TargetName="Badge" Property="Background" Value="{StaticResource SoftMoss}"/>
+                            <Setter TargetName="Badge" Property="BorderBrush" Value="{StaticResource Moss}"/>
+                            <Setter TargetName="QuestionGlyph" Property="Foreground" Value="{StaticResource Moss}"/>
+                        </Trigger>
+                        <Trigger Property="IsPinned" Value="True">
+                            <Setter TargetName="Badge" Property="Background" Value="{StaticResource Moss}"/>
+                            <Setter TargetName="Badge" Property="BorderBrush" Value="{StaticResource Moss}"/>
+                            <Setter TargetName="QuestionGlyph" Property="Foreground" Value="#FFFFFF"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- ============================================================ -->
     <!-- Buttons: one template, variants only change colours            -->
     <!-- ============================================================ -->
@@ -1571,8 +1636,8 @@
 
     <Style TargetType="ListBoxItem">
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-        <Setter Property="Padding" Value="10,8"/>
-        <Setter Property="Margin" Value="0,2"/>
+        <Setter Property="Padding" Value="8,5"/>
+        <Setter Property="Margin" Value="0,1"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="Template">
@@ -1620,7 +1685,7 @@
     <Style x:Key="TileItem" TargetType="ListBoxItem">
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Padding" Value="0"/>
-        <Setter Property="Margin" Value="5,4,5,10"/>
+        <Setter Property="Margin" Value="4,3,4,7"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="Template">

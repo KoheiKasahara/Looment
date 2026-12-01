@@ -27,6 +27,8 @@ public partial class MainWindow
     private int? _timelineSlot;
     private (AssetKey Asset, Capture Capture)? _correctionBase;
     private bool _catalogGridView;
+    private bool _timelineGridView = true;
+    private string _timelineDrawerTab = "";
     private Point? _timelineDragStart;
     private SelectionSlot? _timelineDragSlot;
     private string CatalogFilterValue => CatalogFilter.SelectedIndex switch
@@ -57,9 +59,9 @@ public partial class MainWindow
         if (_view?.Plan is not { } plan)
         {
             NoticesTab.Header = "確認が必要";
-            TimelineSummary.Text = "まだ写真が選ばれていません。「③ 期間と枚数」から自動で選んでみましょう。";
+            TimelineSummary.Text = "未選出（「③ 期間と枚数」で自動選出）";
             NoticeSummary.Text = "「③ 期間と枚数」で写真を自動で選ぶと、確認が必要な項目がここに表示されます。";
-            ExportExplanation.Text = "まずは「③ 期間と枚数」から写真を自動で選んでください。";
+            ExportExplanation.Text = "「③ 期間と枚数」から写真を自動で選んでください。";
             OpenNoticesButton.Visibility = Visibility.Collapsed;
             UiHints.SetTone(ExportReadinessCard, "neutral");
             return;
@@ -67,8 +69,8 @@ public partial class MainWindow
 
         ulong totalMs = settings?.TotalDurationMs(plan.SlotCount, plan.ChapterCount) ?? (ulong)plan.SlotCount * 1000;
         NoticesTab.Header = plan.BlockingNotices > 0 ? $"確認が必要 ({plan.BlockingNotices})" : "確認が必要";
-        TimelineSummary.Text = $"全 {plan.SlotCount} 枚 ・ {DurationFormatting.Span(totalMs)}のムービー"
-            + (plan.Unfilled == 0 ? "" : $"　（目標より {plan.Unfilled} 枚少なめ）");
+        TimelineSummary.Text = $"{plan.SlotCount} 枚 ・ {DurationFormatting.Span(totalMs)}"
+            + (plan.Unfilled == 0 ? "" : $"（目標 −{plan.Unfilled} 枚）");
 
         if (plan.BlockingNotices == 0 && plan.Unfilled == 0 && plan.UnresolvedDates == 0 &&
             plan.Unavailable == 0 && plan.PendingFeatures == 0)
@@ -86,29 +88,29 @@ public partial class MainWindow
         OpenNoticesButton.Visibility = hasBlocking ? Visibility.Visible : Visibility.Collapsed;
         if (hasBlocking)
         {
-            ExportExplanation.Text = $"書き出す前に、確認が必要な項目が {plan.BlockingNotices} 件あります。";
+            ExportExplanation.Text = $"書き出す前に確認が必要な項目が {plan.BlockingNotices} 件あります。";
             UiHints.SetTone(ExportReadinessCard, "warning");
         }
         else if (plan.SlotCount == 0)
         {
-            ExportExplanation.Text = "設定した期間に選べる写真がありません。「③ 期間と枚数」を見直してみてください。";
+            ExportExplanation.Text = "対象期間に選べる写真がありません。「③ 期間と枚数」を見直してください。";
             UiHints.SetTone(ExportReadinessCard, "warning");
         }
         else if (totalMs > BgmPlanner.MaxExportDurationMs)
         {
-            ExportExplanation.Text = "動画の合計時間が上限（10分）を超えています。枚数や1枚の表示秒数を調整してください。";
+            ExportExplanation.Text = "合計時間が上限（10分）を超えています。枚数や秒数を調整してください。";
             UiHints.SetTone(ExportReadinessCard, "warning");
         }
         else if (_encoder is not null && _encoder.State != "verified")
         {
             ExportExplanation.Text = _personalLocal
-                ? "同梱の動画作成ツールを確認できません。パッケージ一式を入れ直してください。"
+                ? "同梱の動画作成ツールを確認できません。パッケージを入れ直してください。"
                 : "テスト用の動画作成ツールを指定してください。";
             UiHints.SetTone(ExportReadinessCard, "warning");
         }
         else
         {
-            ExportExplanation.Text = "準備OK！順番を確認したら、下のボタンから動画（MP4）を保存できます。既存ファイルは上書きしません。";
+            ExportExplanation.Text = "準備OK！下のボタンから動画（MP4）を保存できます。";
             UiHints.SetTone(ExportReadinessCard, "success");
         }
         UpdateSimpleSaveUi();
@@ -280,21 +282,29 @@ public partial class MainWindow
         List<PhotoCard> slotCards = _slots.Select(slot =>
         {
             ulong startMs = SlotStartMs(settings, slot);
-            string subtitle = string.IsNullOrWhiteSpace(slot.Caption)
-                ? $"{Labels.Reason(slot.Reason)} ・ {slot.Quality.Label}"
-                : $"文字「{slot.Caption}」 ・ {Labels.Reason(slot.Reason)}";
+            string subtitle = !string.IsNullOrWhiteSpace(slot.Caption)
+                ? $"文字「{slot.Caption}」"
+                : !string.IsNullOrEmpty(slot.Insight)
+                    ? slot.Insight
+                    : Labels.Reason(slot.Reason);
             string pinPrefix = slot.Manual?.Decision == "Pin" ? "★ " : "";
             string insight = slot.Insight;
+            string detailTip = string.IsNullOrEmpty(insight)
+                ? $"{slot.Description}\n{slot.Quality.Label}"
+                : $"{slot.Description}\n選んだ理由：{insight}\n{slot.Quality.Label}";
+            if (slot.Chapter is { } div)
+            {
+                detailTip = $"{ChapterBandText(div)}\n{detailTip}";
+            }
             return new PhotoCard(slot.Selected, slot.Source,
-                slot.Label, string.IsNullOrEmpty(insight)
-                    ? $"{slot.Description}\n{slot.Quality.Label}"
-                    : $"{slot.Description}\n選んだ理由：{insight}\n{slot.Quality.Label}",
+                slot.Label, detailTip,
                 selected: true, slot.Quality,
                 cardTitle: slot.Capture?.ShortLabel ?? slot.Selected.Label,
                 cardSubtitle: subtitle,
                 badgeText: $"{pinPrefix}#{slot.Slot + 1} ({DurationFormatting.Clock(startMs)})",
-                isVideo: slot.IsVideo, insight: insight,
-                chapterText: slot.Chapter is { } chapter ? ChapterBandText(chapter) : null);
+                isVideo: slot.IsVideo, insight: string.IsNullOrWhiteSpace(slot.Caption) ? "" : Labels.Reason(slot.Reason),
+                chapterText: slot.Chapter is { } chapter ? ChapterBandText(chapter) : null,
+                captionText: slot.Caption);
         }).ToList();
         TimelineList.ItemsSource = slotCards;
         TimelineList.SelectedIndex = _slots.Count > 0 ? 0 : -1;
@@ -794,11 +804,23 @@ public partial class MainWindow
         if (slot is null)
         {
             TimelineSelectedPreview.Source = null;
-            TimelineSelectedInfo.Text = "選んだ写真にひとこと文字を入れる（任意・ドラッグで順番入替も可）";
+            TimelineSelectedInfo.Text = "写真を選ぶと「ひとこと文字」や「区切りスライド」を設定できます";
+            UpdateSlotEditorDrawerHeaders();
             return;
         }
         string kindTag = slot.IsVideo ? "動画 ・ " : "";
-        TimelineSelectedInfo.Text = $"#{slot.Slot + 1}　{kindTag}{slot.Capture?.ShortLabel ?? slot.Selected.Label}　—　ひとこと文字（任意）";
+        var notes = new List<string>();
+        if (!string.IsNullOrWhiteSpace(slot.Caption))
+        {
+            notes.Add($"文字「{slot.Caption}」");
+        }
+        if (slot.Chapter is { } ch)
+        {
+            notes.Add($"区切り「{ch.Title}」");
+        }
+        string suffix = notes.Count > 0 ? $"　・　{string.Join(" ／ ", notes)}" : "";
+        TimelineSelectedInfo.Text = $"#{slot.Slot + 1}　{kindTag}{slot.Capture?.ShortLabel ?? slot.Selected.Label}{suffix}";
+        UpdateSlotEditorDrawerHeaders();
         TimelineSelectedPreview.Source = (TimelineList.SelectedItem as PhotoCard)?.Thumbnail;
         if (_ready)
         {
@@ -807,6 +829,54 @@ public partial class MainWindow
             {
                 TimelineSelectedPreview.Source = image;
             }
+        }
+    }
+
+    private void ToggleTimelineCaptionTab(object sender, RoutedEventArgs args) =>
+        SetTimelineDrawerTab(_timelineDrawerTab == "caption" ? "" : "caption");
+
+    private void ToggleTimelineChapterTab(object sender, RoutedEventArgs args) =>
+        SetTimelineDrawerTab(_timelineDrawerTab == "chapter" ? "" : "chapter");
+
+    private void CollapseTimelineSlotEditor(object sender, RoutedEventArgs args) =>
+        SetTimelineDrawerTab("");
+
+    private void SetTimelineDrawerTab(string tab)
+    {
+        _timelineDrawerTab = tab;
+        if (TimelineSlotEditorBody is not null)
+        {
+            TimelineSlotEditorBody.Visibility = string.IsNullOrEmpty(tab) ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (TimelineCaptionEditorPanel is not null)
+        {
+            TimelineCaptionEditorPanel.Visibility = tab == "caption" ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (TimelineChapterEditorPanel is not null)
+        {
+            TimelineChapterEditorPanel.Visibility = tab == "chapter" ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (CollapseSlotEditorButton is not null)
+        {
+            CollapseSlotEditorButton.Visibility = string.IsNullOrEmpty(tab) ? Visibility.Collapsed : Visibility.Visible;
+        }
+        UpdateSlotEditorDrawerHeaders();
+    }
+
+    private void UpdateSlotEditorDrawerHeaders()
+    {
+        SelectionSlot? slot = CurrentSlot();
+        if (ToggleCaptionDrawerButton is not null)
+        {
+            bool hasCaption = !string.IsNullOrWhiteSpace(slot?.Caption);
+            ToggleCaptionDrawerButton.Content = hasCaption ? "ひとこと文字 ●" : "ひとこと文字";
+            UiHints.SetIsActive(ToggleCaptionDrawerButton, _timelineDrawerTab == "caption");
+        }
+        if (ToggleChapterDrawerButton is not null)
+        {
+            bool hasChapter = slot?.Chapter is not null;
+            ToggleChapterDrawerButton.Content = hasChapter ? "区切りスライド ●" : "区切りスライド";
+            UiHints.SetIsActive(ToggleChapterDrawerButton, _timelineDrawerTab == "chapter");
         }
     }
 
@@ -841,6 +911,50 @@ public partial class MainWindow
             {
                 _preferences.Save(current with { CatalogGridView = grid });
             }
+        }
+    }
+
+    private void ToggleTimelineViewMode(object sender, RoutedEventArgs args) =>
+        ApplyTimelineViewMode(!_timelineGridView, save: true);
+
+    private void ApplyTimelineViewMode(bool grid, bool save)
+    {
+        _timelineGridView = grid;
+        if (TimelineList is not null)
+        {
+            TimelineList.ItemTemplate = (DataTemplate)FindResource(grid ? "PhotoGridTemplate" : "PhotoTemplate");
+            var panelFactory = grid
+                ? new FrameworkElementFactory(typeof(TileWrapPanel))
+                : new FrameworkElementFactory(typeof(VirtualizingStackPanel));
+            if (grid)
+            {
+                panelFactory.SetValue(TileWrapPanel.MinItemWidthProperty, 124.0);
+            }
+            TimelineList.ItemsPanel = new ItemsPanelTemplate(panelFactory);
+            TimelineList.ItemContainerStyle = grid ? (Style)FindResource("TileItem") : null;
+        }
+        if (TimelineViewModeButton is not null)
+        {
+            TimelineViewModeButton.Content = grid ? "リスト" : "グリッド";
+            UiHints.SetIcon(TimelineViewModeButton, (Geometry)FindResource(grid ? "IconList" : "IconGrid"));
+        }
+        if (save)
+        {
+            UiPreferencesData current = _preferences.Load();
+            if (current.TimelineGridView != grid)
+            {
+                _preferences.Save(current with { TimelineGridView = grid });
+            }
+        }
+    }
+
+    private void TimelineListDoubleClicked(object sender, MouseButtonEventArgs args)
+    {
+        if (CurrentSlot() is SelectionSlot slot)
+        {
+            ShowPhotoZoom(slot.Source, $"#{slot.Slot + 1}　{slot.Capture?.ShortLabel ?? slot.Selected.Label}",
+                (TimelineList.SelectedItem as PhotoCard)?.Thumbnail ?? TimelineSelectedPreview?.Source as BitmapSource,
+                slot.IsVideo);
         }
     }
 

@@ -284,6 +284,7 @@ internal sealed record SourceRow(string SourceId, string Kind, bool Available, s
         (Unsupported is > 0 || Skipped is > 0)
             ? $"非対応 {Labels.Count(Unsupported)} ・ 対象外 {Labels.Count(Skipped)}"
             : "写真（JPEG・PNG・HEIC）と動画（MP4・MOV）を読み取れます";
+    public bool HasIssueCounts => Unsupported is > 0 || Skipped is > 0;
 }
 
 internal sealed record LocalSourcesState(string State, string? SourceId, List<string>? SourceIds = null, int MaxSources = 1)
@@ -434,7 +435,7 @@ internal sealed class PhotoCard(
     bool selected = false, Quality? quality = null, int? selectionSlot = null,
     string? cardTitle = null, string? cardSubtitle = null, string? badgeText = null,
     bool excluded = false, bool hasSelectionState = false, bool? hasManualEdit = null, bool isVideo = false,
-    string? insight = null, string? chapterText = null) : INotifyPropertyChanged
+    string? insight = null, string? chapterText = null, string? captionText = null) : INotifyPropertyChanged
 {
     private BitmapSource? _thumbnail;
     internal AssetKey? Asset { get; } = asset;
@@ -449,6 +450,7 @@ internal sealed class PhotoCard(
     public string Description { get; } = description;
     public string CardTitle { get; } = cardTitle ?? label;
     public string CardSubtitle { get; } = cardSubtitle ?? description;
+    public bool HasSubtitle => !string.IsNullOrEmpty(CardSubtitle);
     public string BadgeText { get; } = badgeText ?? "";
     public bool HasBadge => !string.IsNullOrEmpty(BadgeText);
     public string Insight { get; } = insight ?? "";
@@ -460,6 +462,8 @@ internal sealed class PhotoCard(
     /// A divider shown before this photo in the play order.
     public string ChapterText { get; } = chapterText ?? "";
     public bool HasChapter => !string.IsNullOrEmpty(ChapterText);
+    public string CaptionText { get; } = captionText ?? "";
+    public bool HasCaption => !string.IsNullOrEmpty(CaptionText);
     public BitmapSource? Thumbnail
     {
         get => _thumbnail;
