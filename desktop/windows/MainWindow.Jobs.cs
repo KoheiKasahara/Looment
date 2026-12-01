@@ -590,6 +590,25 @@ public partial class MainWindow
         return string.IsNullOrEmpty(cleaned) ? "Looment.mp4" : $"{cleaned}.mp4";
     }
 
+    internal static string AvailableExportPath(string requested)
+    {
+        if (!Path.Exists(requested))
+        {
+            return requested;
+        }
+        string directory = Path.GetDirectoryName(requested)!;
+        string stem = Path.GetFileNameWithoutExtension(requested);
+        string extension = Path.GetExtension(requested);
+        for (int number = 2; ; number++)
+        {
+            string candidate = Path.Combine(directory, $"{stem} ({number}){extension}");
+            if (!Path.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+    }
+
     private string? ChooseExportDestination()
     {
         SaveFileDialog dialog = new()
@@ -610,7 +629,7 @@ public partial class MainWindow
         {
             return null;
         }
-        string destination = dialog.FileName;
+        string destination = AvailableExportPath(dialog.FileName);
         bool knownOneDrive = IsUnderKnownOneDrive(destination, [
             Environment.GetEnvironmentVariable("OneDrive"),
             Environment.GetEnvironmentVariable("OneDriveConsumer"),
@@ -630,10 +649,10 @@ public partial class MainWindow
             string edit = $"長さ：{total}（写真 {plan.SlotCount}枚 × {DurationFormatting.Seconds(settings.PhotoDurationMs)}・切替：{Labels.Transition(settings.Transition)}）";
             music = $"{edit}\n{music}";
         }
-        return ConfirmExportDialog(destination, music, OutputVolumeSpace(destination), sync) ? destination : null;
+        return ConfirmExportDialog(destination, destination != dialog.FileName, music, OutputVolumeSpace(destination), sync) ? destination : null;
     }
 
-    private bool ConfirmExportDialog(string destination, string music, string space, string sync)
+    private bool ConfirmExportDialog(string destination, bool numbered, string music, string space, string sync)
     {
         var dialog = new Window
         {
@@ -669,6 +688,12 @@ public partial class MainWindow
                 {
                     new TextBlock { Text = "保存先", Style = (Style)FindResource("Caption"), FontWeight = FontWeights.SemiBold },
                     new TextBlock { Text = destination, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 8), FontSize = 13 },
+                    new TextBlock
+                    {
+                        Text = "同じ名前が使われているため、ファイル名の末尾に番号を付けました。",
+                        Style = (Style)FindResource("Caption"), TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 0, 0, 8), Visibility = numbered ? Visibility.Visible : Visibility.Collapsed
+                    },
                     new TextBlock { Text = $"{music}　／　{space}", Style = (Style)FindResource("Caption"), TextWrapping = TextWrapping.Wrap }
                 }
             }

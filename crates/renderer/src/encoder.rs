@@ -524,6 +524,8 @@ impl VerifiedEncoder {
                 "file",
                 "-f",
                 "mov",
+                "-threads:v",
+                "0",
                 "-show_streams",
                 "-show_format",
                 "-show_chapters",
