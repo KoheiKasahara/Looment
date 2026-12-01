@@ -30,11 +30,16 @@ MEDIA_TESTS = (
 )
 
 
-def test_counts(stdout, stderr):
+def rust_counts(stdout):
     # Publish only counts; the underlying tools can also print local paths and fixtures.
     rust = re.findall(r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored;", stdout, re.M)
     if rust:
-        passed, failed, ignored = (sum(map(int, column)) for column in zip(*rust))
+        return tuple(sum(map(int, column)) for column in zip(*rust))
+
+
+def test_counts(stdout, stderr):
+    if counts := rust_counts(stdout):
+        passed, failed, ignored = counts
         return f"成功 {passed} 件、失敗 {failed} 件、スキップ {ignored} 件"
     if match := re.search(r"^Ran (\d+) tests? in [\d.]+s$", stderr, re.M):
         return f"テスト {match[1]} 件"
@@ -50,6 +55,8 @@ class Checks:
         self.timeout = timeout
         self.failures = []
         self.hosted = hosted
+        self.details = []
+        self.rust_totals = [0, 0, 0]
 
     def summary(self, line):
         if self.hosted and (path := os.environ.get("GITHUB_STEP_SUMMARY")):
@@ -65,6 +72,10 @@ class Checks:
                          environment={"PYTHONOPTIMIZE": None, **(environment or {})})
             missing = set(expected_lines).difference(result.stdout.splitlines())
             counts = test_counts(result.stdout, result.stderr)
+            if totals := rust_counts(result.stdout):
+                self.rust_totals = [a + b for a, b in zip(self.rust_totals, totals)]
+            elif counts:
+                self.details.append(counts)
             passed = result.returncode == 0 and not missing
             if missing:
                 print("確認できなかったテスト結果: " + ", ".join(sorted(missing)), file=sys.stderr)
@@ -296,6 +307,16 @@ def main(argv=None):
         print(message, file=sys.stderr)
         checks.summary(message)
         return 1
+    finally:
+        if checks.hosted and args.ci_suite in ("desktop", "rust", "host") and (output := os.getenv("GITHUB_OUTPUT")):
+            details = checks.details
+            if args.ci_suite == "rust" and any(checks.rust_totals):
+                passed, failed, skipped = checks.rust_totals
+                details = [f"成功 {passed} 件・失敗 {failed} 件・スキップ {skipped} 件"]
+            if checks.failures:
+                details = ["失敗工程 " + "、".join(checks.failures), *details]
+            with Path(output).open("a", encoding="utf-8") as report:
+                print(f"{args.ci_suite}={' / '.join(details)}", file=report)
     if checks.failures:
         print("失敗した検査: " + "、".join(checks.failures), file=sys.stderr)
     return int(bool(checks.failures))
