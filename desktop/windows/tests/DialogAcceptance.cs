@@ -7,6 +7,28 @@ namespace Looment.Desktop.Tests;
 
 internal static partial class Program
 {
+    private static void CheckExportFileNames()
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("LoomentExportNames-");
+        try
+        {
+            string requested = Path.Combine(directory.FullName, "運動会.秋.MP4");
+            string second = Path.Combine(directory.FullName, "運動会.秋 (2).MP4");
+            string third = Path.Combine(directory.FullName, "運動会.秋 (3).MP4");
+            Check(MainWindow.AvailableExportPath(requested) == requested, "unused export name");
+            File.WriteAllText(requested, "existing video");
+            File.WriteAllText(Path.Combine(directory.FullName, "運動会.秋 (4).MP4"), "");
+            Check(MainWindow.AvailableExportPath(requested) == second, "first available export number");
+            Directory.CreateDirectory(second);
+            Check(MainWindow.AvailableExportPath(requested) == third, "skip occupied export names");
+            Check(File.ReadAllText(requested) == "existing video" && !Path.Exists(third), "choosing a name leaves files untouched");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static int RunDialogAcceptance(string encoderDirectory)
     {
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
