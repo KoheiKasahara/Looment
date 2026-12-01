@@ -777,6 +777,35 @@ fn unsupported_and_skipped_media_are_paged_without_repeated_decode() -> Test {
 }
 
 #[test]
+fn short_videos_are_skipped_without_stopping_folder_analysis() -> Test {
+    let (_, folder, mut catalog, worker) = setup()?;
+    fs::write(folder.join("empty.mp4"), [])?;
+    fs::write(folder.join("truncated.mov"), b"\0\0\0\x18ftypqt ")?;
+    fs::write(folder.join("valid.jpg"), JPEG)?;
+    let source = catalog.register_source(&worker, SourceKind::NativeLocal, &folder)?;
+    scan(&mut catalog, &worker, &source, false)?;
+    let job = analyze(&mut catalog, &worker, &source)?;
+    assert_eq!((job.state, job.processed), (JobState::Succeeded, 3));
+
+    let entries = catalog.source_entries_page(&source, None, 10)?;
+    assert_eq!(entries.len(), 3);
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|row| {
+                row.format == MediaFormat::Video
+                    && row.status == EntryStatus::Skipped
+                    && row.reason == Some(MediaIssue::Malformed)
+            })
+            .count(),
+        2
+    );
+    assert!(entries.iter().any(|row| row.status == EntryStatus::Ready));
+    assert_eq!(catalog.sources_page(None, 1)?[0].pending, 0);
+    Ok(())
+}
+
+#[test]
 fn digitized_exif_is_visible_without_becoming_trusted_capture() -> Test {
     let (_, folder, mut catalog, worker) = setup()?;
     // Little-endian TIFF with one ExifIFD pointer and one ASCII DateTimeDigitized tag.
