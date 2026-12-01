@@ -253,7 +253,10 @@ mod tests {
         let offline = [SourceId("other".into())];
         assert!(pending(&tx, &offline, None, false)?.is_empty());
         let cached = pending(&tx, &offline, None, true)?;
-        assert_eq!(cached.iter().map(|row| row.media_id).collect::<Vec<_>>(), [36]);
+        assert_eq!(
+            cached.iter().map(|row| row.media_id).collect::<Vec<_>>(),
+            [36]
+        );
         Ok(())
     }
 
