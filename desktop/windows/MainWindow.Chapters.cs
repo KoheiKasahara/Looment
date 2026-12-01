@@ -79,14 +79,18 @@ public partial class MainWindow
             return;
         }
         string mode = ChapterModeCodeFromIndex(ChapterModeCombo.SelectedIndex);
-        string hint = ChapterModeHintFor(mode);
         if (_view is { Plan: { } plan, Project.Settings: { } saved } && mode == saved.ChapterMode)
         {
-            hint += plan.ChapterCount > 0
-                ? $"\nいまの再生順には区切りが {plan.ChapterCount} 枚入っています（手で入れた区切りを含む）。"
-                : "\nいまの再生順には区切りがありません。";
+            ChapterModeHint.Text = plan.ChapterCount > 0
+                ? $"現在の再生順の区切り：{plan.ChapterCount} 枚（手動分を含む）"
+                : "現在の再生順に区切りはありません";
+            ChapterModeHint.Visibility = Visibility.Visible;
         }
-        ChapterModeHint.Text = hint;
+        else
+        {
+            ChapterModeHint.Text = "";
+            ChapterModeHint.Visibility = Visibility.Collapsed;
+        }
         (string title, string subtitle) = FirstChapterOnPage(mode) ?? ChapterSampleFor(mode);
         ApplySlidePreviewStyle(ChapterPreviewCard, ChapterPreviewTitle, ChapterPreviewBar, ChapterPreviewSubtitle,
             title, subtitle, ThemeCodeFromIndex(ChapterThemeCombo.SelectedIndex));
@@ -169,27 +173,27 @@ public partial class MainWindow
         bool project = _view?.Project is not null && !_busy;
         if (slot is null)
         {
-            ChapterStatusText.Text = "写真を選ぶと、その前に区切りスライドを入れられます";
+            ChapterStatusText.Text = "写真を選ぶと直前に区切りを入れられます";
             ChapterStatusText.Foreground = (Brush)FindResource("Muted");
         }
         else if (slot.Chapter is { Auto: true } auto)
         {
-            ChapterStatusText.Text = $"この写真の前に自動の区切り「{auto.Title}」が入ります（文字を変えて保存すると上書きできます）";
+            ChapterStatusText.Text = $"自動区切り「{auto.Title}」（編集して上書き可）";
             ChapterStatusText.Foreground = (Brush)FindResource("Moss");
         }
         else if (slot.Chapter is { } manual)
         {
-            ChapterStatusText.Text = $"この写真の前に区切り「{manual.Title}」を入れています";
+            ChapterStatusText.Text = $"手動区切り「{manual.Title}」";
             ChapterStatusText.Foreground = (Brush)FindResource("Moss");
         }
         else if (slot.ChapterHidden)
         {
-            ChapterStatusText.Text = "この写真の前の自動の区切りを外しています";
+            ChapterStatusText.Text = "自動の区切りを非表示中";
             ChapterStatusText.Foreground = (Brush)FindResource("Muted");
         }
         else
         {
-            ChapterStatusText.Text = "この写真の前に区切りはありません。タイトルを入れると区切りスライドになります";
+            ChapterStatusText.Text = "区切りなし";
             ChapterStatusText.Foreground = (Brush)FindResource("Muted");
         }
 
@@ -203,6 +207,7 @@ public partial class MainWindow
         SaveChapterButton.IsEnabled = project && changed && title.Length is > 0 and <= 80 && subtitle.Length <= 120;
         RemoveChapterButton.IsEnabled = project && slot?.Chapter is not null;
         AutoChapterButton.IsEnabled = project && slot?.ChapterOverridden == true;
+        UpdateSlotEditorDrawerHeaders();
     }
 
     private void FillChapterWithDate(object sender, RoutedEventArgs args)

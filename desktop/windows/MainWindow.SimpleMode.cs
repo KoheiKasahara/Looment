@@ -378,29 +378,29 @@ public partial class MainWindow
                 ? "写真が入っているフォルダーを選んでください"
                 : "サンプル写真でお試しいただけます";
             SimpleFolderDesc.Text = _personalLocal
-                ? "PC本体や外付けドライブの写真フォルダーを選ぶと、写真や動画を自動で読み込みます。元のファイルが変更・削除されることはありません。"
-                : "サンプル写真を読み込んで、かんたん3ステップのムービー作成を体験できます。";
+                ? "PC本体や外付けドライブの写真フォルダーを自動で読み込みます。"
+                : "サンプル写真を読み込んで、3ステップのムービー作成を体験できます。";
             SimpleFolderPrimaryButton.Content = _personalLocal ? "写真フォルダーを選ぶ" : "サンプル写真を準備する";
             SetSimpleFolderIcons("IconFolderPlus", "IconFolder", done: false);
         }
         else if (!scanned)
         {
             SimpleFolderTitle.Text = "フォルダーの中身を調べましょう";
-            SimpleFolderDesc.Text = "フォルダーを登録しました！下のボタンを押して、入っている写真や動画を確認します。";
+            SimpleFolderDesc.Text = "下のボタンを押して、入っている写真や動画を確認します。";
             SimpleFolderPrimaryButton.Content = "フォルダーの写真を調べる";
             SetSimpleFolderIcons("IconList", "IconFolder", done: false);
         }
         else if (!ready && selected is { Pending: > 0 })
         {
             SimpleFolderTitle.Text = $"写真が見つかりました（{selected.Pending:N0}件）";
-            SimpleFolderDesc.Text = "自動選別のために写真を読み込みます。読み込みが終わったら、期間と枚数を決めるステップへ進めます。";
+            SimpleFolderDesc.Text = "自動選別のためにサムネイルを読み込みます。";
             SimpleFolderPrimaryButton.Content = $"写真を読み込む（{selected.Pending:N0}件）";
             SetSimpleFolderIcons("IconImages", "IconImages", done: false);
         }
         else
         {
             SimpleFolderTitle.Text = $"写真の準備ができました！（{selected?.Observed ?? 0:N0}件）";
-            SimpleFolderDesc.Text = "このまま「次へ：期間と枚数を決める」へ進んで、ムービーを作成しましょう。";
+            SimpleFolderDesc.Text = "「次へ：期間と枚数を決める」へ進んでムービーを作成しましょう。";
             SimpleFolderPrimaryButton.Content = "次へ：期間と枚数を決める →";
             SetSimpleFolderIcons(null, "IconCheck", done: true);
         }
@@ -644,7 +644,7 @@ public partial class MainWindow
         SimpleClearMusicButton.Visibility = _music is not null ? Visibility.Visible : Visibility.Collapsed;
         string durationTag = _firstMusicInfo is { } info ? $"（{DurationFormatting.Span(info.DurationMs)}）" : "";
         SimpleMusicInfoText.Text = _music is null
-            ? "音楽ファイル（MP3・M4A・WAV 等）を選ぶと、BGM付きのムービーになります。"
+            ? "未選択（MP3・M4A・WAV・FLAC に対応）"
             : $"選択中：♪ {Path.GetFileName(_music)}{durationTag}";
         SimpleAutoMatchBgmCheck.Visibility = _musicInfo is not null ? Visibility.Visible : Visibility.Collapsed;
         if (_simpleMode && _musicInfo is not null && SimpleAutoMatchBgmCheck.IsChecked == true)
@@ -946,7 +946,7 @@ public partial class MainWindow
         }
         else
         {
-            SimpleSelectedPhotoText.Text = "写真を選ぶと、動画に入れる・外す・大きく見るができます。";
+            SimpleSelectedPhotoText.Text = "写真を選ぶと入れ替え・拡大確認ができます";
         }
     }
 

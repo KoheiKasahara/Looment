@@ -67,19 +67,19 @@ public partial class MainWindow
         if (SourcesList.SelectedItem is not SourceRow source)
         {
             SourceGuidance.Text = _personalLocal
-                ? "左の「写真フォルダーを選ぶ」ボタンから、写真が入ったPC内のフォルダーを選んでください。"
-                : "登録済みのフォルダーがありません。「① はじめに」からサンプルを作成してください。";
+                ? "左の「写真フォルダーを選ぶ」からフォルダーを選んでください。"
+                : "「① はじめに」からサンプルを作成してください。";
             return;
         }
         SourceGuidance.Text = source switch
         {
             { Available: false, Observed: 0 } when source.MetadataOnly =>
-                "フォルダーを登録しました！下の「写真一覧を読み取る」を押して、中の写真を調べましょう。",
+                "下の「写真一覧を読み取る」を押して中身を確認しましょう。",
             { Available: false } => Labels.Guidance(source.Guidance),
-            { Observed: 0 } => "まだ写真一覧が読み込まれていません。下の「写真一覧を更新」を押してください。",
+            { Observed: 0 } => "下の「写真一覧を更新」を押してください。",
             { MetadataOnly: true, Pending: > 0 } =>
-                $"写真が見つかりました！下の「写真を読み込む（{source.Pending:N0}件）」を押すとサムネイルが作られ、自動選別できるようになります。",
-            _ => "写真の準備が完了しています！下の「次へ：期間と枚数を決める →」へ進みましょう。（元の写真は読み取り専用で安全に扱われます）"
+                $"下の「写真を読み込む（{source.Pending:N0}件）」を押すと準備が完了します。",
+            _ => "準備完了！「次へ：期間と枚数を決める →」へ進めます。"
         };
         Page<SourceEntry> page = await CallAsync<Page<SourceEntry>>("source_entries_page", new
         {
@@ -154,6 +154,7 @@ public partial class MainWindow
         }
         EncoderButton.Content = verified ? "変更" : "フォルダー指定";
         UiHints.SetTone(EncoderCard, verified ? "neutral" : "warning");
+        EncoderCard.Visibility = _personalLocal && verified ? Visibility.Collapsed : Visibility.Visible;
         RenderPlanSummary();
         UpdateVideoEditorUi();
     }
@@ -464,20 +465,23 @@ public partial class MainWindow
         SettingsClearMusicButton.IsEnabled = project && _music is not null && idle;
         SettingsClearMusicButton.Visibility = _music is not null ? Visibility.Visible : Visibility.Collapsed;
         SettingsMusicInfoText.Text = _music is null
-            ? "音楽ファイルを選ぶと、曲の長さと1枚の表示秒数からちょうどよい枚数を自動で計算します。"
+            ? "未選択（選ぶと曲の長さに合わせて枚数を自動計算）"
             : $"選択中：♪ {Path.GetFileName(_music)}{durationTag}";
 
         if (soundtrack)
         {
-            MusicExplanation.Text = "MP3・M4A・FLAC・WAV に対応。複数の曲を続けて流すこともできます。最後の2秒は自然に小さくなります。";
+            MusicExplanation.Text = "";
+            MusicExplanation.Visibility = Visibility.Collapsed;
         }
         else if (_music is not null)
         {
-            MusicExplanation.Text = "枚数計算に使用中です。このパッケージでの書き出しは無音になります。";
+            MusicExplanation.Text = "枚数計算に使用中（この環境での書き出しは無音になります）";
+            MusicExplanation.Visibility = Visibility.Visible;
         }
         else
         {
-            MusicExplanation.Text = "BGM の長さに合わせて枚数を決められます。このパッケージでの書き出しは無音です。";
+            MusicExplanation.Text = "この環境での書き出しは無音です";
+            MusicExplanation.Visibility = Visibility.Visible;
         }
 
         bool showFit = false;

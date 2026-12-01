@@ -234,9 +234,7 @@
                         <StackPanel Grid.Column="1">
                             <TextBlock Text="かんたん 3 ステップ ／ 詳細 5 ステップ" FontSize="13" FontWeight="SemiBold"
                                        Style="{StaticResource ToneText}" Margin="0,0,0,3"/>
-                            <TextBlock Text="左メニュー上部の「かんたん / 詳細」ボタンから、いつでもモードを切り替えられます。作成したプロジェクトはそのまま引き継がれます。"
-                                       Style="{StaticResource ToneText}" TextWrapping="Wrap" FontSize="12" LineHeight="17" Margin="0,0,0,2"/>
-                            <TextBlock Text="左下の「使い方ガイド」ボタンから、いつでもこの案内を開き直せます。"
+                            <TextBlock Text="左メニュー上部の「かんたん / 詳細」でいつでも切り替えられます（プロジェクトは共通）。画面内の「?」にマウスを合わせるかクリックすると詳しい説明を確認でき、左下の「使い方ガイド」からこの案内も開き直せます。"
                                        Style="{StaticResource ToneText}" TextWrapping="Wrap" FontSize="12" LineHeight="17"/>
                         </StackPanel>
                     </Grid>

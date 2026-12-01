@@ -402,6 +402,20 @@ internal static partial class Program
                 navigation.SelectedIndex = 4;
                 await UntilAsync(() => Element<ListBox>(window, "TimelineList").Items.Count > 0 &&
                     Element<Button>(window, "SaveCaptionButton").IsEnabled);
+                var timelineViewBtn = Element<Button>(window, "TimelineViewModeButton");
+                Check((string)timelineViewBtn.Content == "リスト", "timeline defaults to grid view");
+                Click(window, "TimelineViewModeButton");
+                Check((string)timelineViewBtn.Content == "グリッド", "timeline toggles to compact list view");
+                Click(window, "TimelineViewModeButton");
+                Check((string)timelineViewBtn.Content == "リスト", "timeline toggles back to grid view");
+
+                var drawerBody = Element<FrameworkElement>(window, "TimelineSlotEditorBody");
+                var captionPanel = Element<FrameworkElement>(window, "TimelineCaptionEditorPanel");
+                var chapterPanel = Element<FrameworkElement>(window, "TimelineChapterEditorPanel");
+                Check(drawerBody.Visibility == Visibility.Collapsed, "timeline slot editor starts collapsed");
+                Click(window, "ToggleCaptionDrawerButton");
+                Check(drawerBody.Visibility == Visibility.Visible && captionPanel.Visibility == Visibility.Visible &&
+                    chapterPanel.Visibility == Visibility.Collapsed, "caption drawer opens");
                 fixtureHost.LastEdits = null;
                 Element<TextBox>(window, "SlotCaptionBox").Text = "はじめての海！";
                 Click(window, "SaveCaptionButton");
@@ -410,6 +424,11 @@ internal static partial class Program
                 Check(capEdits.Count == 1 &&
                     capEdits[0]!["Media"]!["change"]!["Caption"]!.GetValue<string>() == "はじめての海！",
                     "caption edit sends typed Caption change");
+                Click(window, "ToggleChapterDrawerButton");
+                Check(drawerBody.Visibility == Visibility.Visible && chapterPanel.Visibility == Visibility.Visible &&
+                    captionPanel.Visibility == Visibility.Collapsed, "chapter drawer switches in");
+                Click(window, "ToggleChapterDrawerButton");
+                Check(drawerBody.Visibility == Visibility.Collapsed, "re-clicking active drawer tab collapses body");
 
                 Element<TabControl>(window, "TimelineTabs").SelectedIndex = 1;
                 await UntilAsync(() => Element<Button>(window, "SaveVideoEditButton").IsEnabled);

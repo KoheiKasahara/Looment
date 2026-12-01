@@ -78,32 +78,32 @@
 
             <!-- Photo row for Catalog, Burst, Timeline -->
             <DataTemplate x:Key="PhotoTemplate">
-                <StackPanel>
+                <StackPanel ToolTip="{Binding Description}">
                 <!-- Divider slide shown before this photo in the play order -->
                 <Border Visibility="{Binding HasChapter, Converter={StaticResource BoolToVis}}"
                         Background="{StaticResource SoftMoss}" BorderBrush="{StaticResource SoftMossBorder}" BorderThickness="1"
-                        CornerRadius="{StaticResource RadiusSm}" Padding="8,3" Margin="0,2,0,4">
+                        CornerRadius="{StaticResource RadiusSm}" Padding="7,2" Margin="0,1,0,3">
                     <StackPanel Orientation="Horizontal" TextElement.Foreground="{StaticResource Moss}">
-                        <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                        <Viewbox Width="11" Height="11" Margin="0,0,5,0" VerticalAlignment="Center">
                             <Path Style="{StaticResource IconPath}" Data="{StaticResource IconBook}"/>
                         </Viewbox>
-                        <TextBlock Text="{Binding ChapterText}" FontSize="12" FontWeight="SemiBold"
+                        <TextBlock Text="{Binding ChapterText}" FontSize="11.5" FontWeight="SemiBold"
                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Border>
-                <Grid Margin="0,1">
+                <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="84"/>
+                        <ColumnDefinition Width="74"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <Grid Width="74" Height="54" HorizontalAlignment="Left">
+                    <Grid Width="64" Height="44" HorizontalAlignment="Left">
                         <Border CornerRadius="{StaticResource RadiusSm}" Background="{StaticResource ImageWell}"/>
                         <Image Style="{StaticResource Thumb}" Source="{Binding Thumbnail}" local:UiHints.ClipRadius="6"
                                Loaded="ThumbnailLoaded" DataContextChanged="ThumbnailRebound" IsVisibleChanged="ThumbnailRebound"/>
                         <Border CornerRadius="{StaticResource RadiusSm}" BorderBrush="#14000000" BorderThickness="1" IsHitTestVisible="False"/>
-                        <Border Style="{StaticResource VideoMark}" Margin="3" Padding="4,1.5"
+                        <Border Style="{StaticResource VideoMark}" Margin="2" Padding="3.5,1"
                                 Visibility="{Binding IsVideo, Converter={StaticResource BoolToVis}}">
-                            <Viewbox Width="11" Height="11">
+                            <Viewbox Width="10" Height="10">
                                 <Path Style="{StaticResource IconPath}" Data="{StaticResource IconPlay}" StrokeThickness="3"/>
                             </Viewbox>
                         </Border>
@@ -112,16 +112,15 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{Binding CardTitle}" FontWeight="SemiBold" FontSize="14"
+                            <TextBlock Text="{Binding CardTitle}" FontWeight="SemiBold" FontSize="13.5"
                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                            <Border x:Name="BadgePill" Grid.Column="1" Margin="8,0,0,0" Padding="8,2" local:UiHints.AutoPill="True"
+                            <Border x:Name="BadgePill" Grid.Column="1" Margin="8,0,0,0" Padding="7,1.5" local:UiHints.AutoPill="True"
                                     VerticalAlignment="Center"
                                     Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}"
                                     Background="{StaticResource SurfaceHover}" BorderBrush="{StaticResource Line}" BorderThickness="1">
@@ -129,12 +128,18 @@
                                            Foreground="{StaticResource Muted}"/>
                             </Border>
                         </Grid>
-                        <TextBlock Grid.Row="1" Text="{Binding CardSubtitle}" Style="{StaticResource Caption}"
-                                   TextWrapping="NoWrap" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Grid.Row="2" Text="{Binding Insight}" FontSize="11" Foreground="{StaticResource Moss}"
-                                   TextWrapping="NoWrap" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
-                                   ToolTip="{Binding Insight}" AutomationProperties.Name="選んだ理由"
-                                   Visibility="{Binding HasInsight, Converter={StaticResource BoolToVis}}"/>
+                        <Grid Grid.Row="1" Margin="0,1.5,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding CardSubtitle}" Style="{StaticResource Caption}" FontSize="11.5"
+                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Insight}" FontSize="11" Foreground="{StaticResource Moss}"
+                                       TextWrapping="NoWrap" Margin="8,0,0,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                       ToolTip="{Binding Insight}" AutomationProperties.Name="選んだ理由"
+                                       Visibility="{Binding HasInsight, Converter={StaticResource BoolToVis}}"/>
+                        </Grid>
                     </Grid>
                 </Grid>
                 </StackPanel>
@@ -154,18 +159,29 @@
 
             <!-- Photo tile for grids: fills the column TileWrapPanel gives it. -->
             <DataTemplate x:Key="PhotoGridTemplate">
-                <StackPanel x:Name="GridTileRoot">
-                    <Grid Height="92">
+                <StackPanel x:Name="GridTileRoot" ToolTip="{Binding Description}">
+                    <Grid Height="84">
                         <Border CornerRadius="{StaticResource RadiusMd}" Background="{StaticResource ImageWell}"/>
                         <Image x:Name="GridThumbImage" Style="{StaticResource Thumb}" Source="{Binding Thumbnail}" local:UiHints.ClipRadius="8"
                                Loaded="ThumbnailLoaded" DataContextChanged="ThumbnailRebound" IsVisibleChanged="ThumbnailRebound"/>
                         <Border x:Name="GridImageFrame" CornerRadius="{StaticResource RadiusMd}" BorderBrush="#14000000"
                                 BorderThickness="1" IsHitTestVisible="False"/>
+                        <Border HorizontalAlignment="Left" VerticalAlignment="Top"
+                                Margin="5,5,0,0" Padding="5,1.5" local:UiHints.AutoPill="True"
+                                Visibility="{Binding HasChapter, Converter={StaticResource BoolToVis}}"
+                                Background="{StaticResource OverlayMoss}" ToolTip="{Binding ChapterText}">
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="9" Height="9" Margin="0,0,3,0">
+                                    <Path Style="{StaticResource IconPath}" Data="{StaticResource IconBook}" Stroke="#FFFFFF" StrokeThickness="2.8"/>
+                                </Viewbox>
+                                <TextBlock Text="区切り" FontSize="10" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                            </StackPanel>
+                        </Border>
                         <Border x:Name="GridBadgePill" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                Margin="0,5,5,0" Padding="7,1.5" local:UiHints.AutoPill="True"
+                                Margin="0,5,5,0" Padding="6,1.5" local:UiHints.AutoPill="True"
                                 Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}"
                                 Background="{StaticResource Overlay}">
-                            <TextBlock x:Name="GridBadgeLabel" Text="{Binding BadgeText}" FontSize="11"
+                            <TextBlock x:Name="GridBadgeLabel" Text="{Binding BadgeText}" FontSize="10.5"
                                        FontWeight="SemiBold" Foreground="#FFFFFF"/>
                         </Border>
                         <Border Style="{StaticResource VideoMark}" Visibility="{Binding IsVideo, Converter={StaticResource BoolToVis}}">
@@ -173,14 +189,15 @@
                                 <Viewbox Width="10" Height="10" Margin="0,0,3,0">
                                     <Path Style="{StaticResource IconPath}" Data="{StaticResource IconPlay}" StrokeThickness="3"/>
                                 </Viewbox>
-                                <TextBlock Text="動画" FontSize="11" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                                <TextBlock Text="動画" FontSize="10.5" FontWeight="SemiBold" Foreground="#FFFFFF"/>
                             </StackPanel>
                         </Border>
                     </Grid>
-                    <TextBlock x:Name="GridTitleText" Text="{Binding CardTitle}" FontSize="12" FontWeight="SemiBold"
-                               TextTrimming="CharacterEllipsis" Margin="2,6,2,0"/>
-                    <TextBlock Text="{Binding CardSubtitle}" Style="{StaticResource Caption}" FontSize="11"
-                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="2,1,2,0"/>
+                    <TextBlock x:Name="GridTitleText" Text="{Binding CardTitle}" FontSize="11.5" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" Margin="2,4,2,0"/>
+                    <TextBlock Text="{Binding CardSubtitle}" Style="{StaticResource Caption}" FontSize="10.5"
+                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="2,0.5,2,0"
+                               Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>
                 <DataTemplate.Triggers>
                     <DataTrigger Binding="{Binding IsSelectedBadge}" Value="True">
@@ -561,21 +578,22 @@
                         </Grid.RowDefinitions>
 
                         <!-- Welcome Hero Card -->
-                        <local:Card Padding="26,22" Margin="0,0,0,16">
+                        <local:Card Padding="24,18" Margin="0,0,0,14">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,24,0" VerticalAlignment="Center">
-                                    <TextBlock Text="思い出の振り返りムービーを作ろう" FontSize="20" FontWeight="SemiBold"/>
-                                    <TextBlock x:Name="ProjectIntro"
-                                               Text="PCの写真や動画を選んで、思い出の振り返りムービーを作れます。"
-                                               Style="{StaticResource Body}" Margin="0,6,0,0"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="思い出の振り返りムービーを作ろう" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        <local:HelpTip Title="Looment について"
+                                                       Text="・PC内の写真や動画（JPEG・PNG・HEIC・MP4・MOV）からベストな場面を自動で選び、思い出ムービー（MP4）を作れます。&#x0a;・すべての処理はこのPC内だけで完結し、元のファイルが変更・削除されることはありません。"/>
+                                    </StackPanel>
 
                                     <!-- 3-Step Visual Overview -->
-                                    <WrapPanel Margin="0,16,0,0">
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <WrapPanel Margin="0,12,0,0">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                             <Border Width="22" Height="22" CornerRadius="11" Background="{StaticResource SoftMoss}" Margin="0,0,8,0">
                                                 <TextBlock Text="1" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Moss}"
                                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -585,7 +603,7 @@
                                                 <Path Style="{StaticResource IconPath}" Data="{StaticResource IconChevronRight}" Stroke="{StaticResource LineHover}"/>
                                             </Viewbox>
                                         </StackPanel>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                             <Border Width="22" Height="22" CornerRadius="11" Background="{StaticResource SoftMoss}" Margin="0,0,8,0">
                                                 <TextBlock Text="2" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Moss}"
                                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -595,7 +613,7 @@
                                                 <Path Style="{StaticResource IconPath}" Data="{StaticResource IconChevronRight}" Stroke="{StaticResource LineHover}"/>
                                             </Viewbox>
                                         </StackPanel>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                             <Border Width="22" Height="22" CornerRadius="11" Background="{StaticResource SoftMoss}" Margin="0,0,8,0">
                                                 <TextBlock Text="3" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Moss}"
                                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -604,10 +622,10 @@
                                         </StackPanel>
                                     </WrapPanel>
 
-                                    <WrapPanel Margin="0,12,0,0">
+                                    <WrapPanel Margin="0,10,0,0">
                                         <Button x:Name="DemoButton" Content="新しいムービーを作る" Style="{StaticResource Primary}" Click="CreateDemo"
                                                 local:UiHints.Icon="{StaticResource IconPlus}"
-                                                MinHeight="42" Padding="20,8" Margin="0"/>
+                                                MinHeight="40" Padding="20,8" Margin="0"/>
                                     </WrapPanel>
                                 </StackPanel>
 
@@ -678,14 +696,15 @@
                                     <RowDefinition Height="*"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <Grid Margin="0,0,0,10">
+                                <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Text="保存済みのプロジェクト" Style="{StaticResource Section}" Margin="0"/>
-                                        <TextBlock Text="続きから編集したいプロジェクトを選んで開きます（ダブルクリックでも開けます）" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="保存済みのプロジェクト" Style="{StaticResource Section}" Margin="0" VerticalAlignment="Center"/>
+                                        <local:HelpTip Title="プロジェクトの操作"
+                                                       Text="・一覧をダブルクリック（または「選んだプロジェクトを開く」）で続きから編集できます。&#x0a;・「削除」しても、PC内の元の写真・動画・BGMファイルは消えません。"/>
                                     </StackPanel>
                                     <Button x:Name="RefreshHomeButton" Grid.Column="1" Content="一覧を更新" Style="{StaticResource GhostButton}"
                                             local:UiHints.Icon="{StaticResource IconRefresh}"
@@ -760,9 +779,9 @@
                         </Grid.RowDefinitions>
 
                         <!-- Visual 3-Stage Photo Reading Checklist -->
-                        <local:Card Padding="10" Margin="0,0,0,14">
+                        <local:Card Padding="8,6" Margin="0,0,0,10">
                             <UniformGrid Columns="3">
-                                <Border x:Name="SourceStepA" Style="{StaticResource StepCard}" Margin="0,0,5,0">
+                                <Border x:Name="SourceStepA" Style="{StaticResource StepCard}" Padding="10,6" Margin="0,0,5,0">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
@@ -778,11 +797,11 @@
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                             <TextBlock x:Name="SourceStepATitle" Text="フォルダーを選ぶ" Style="{StaticResource StepCardTitle}"/>
-                                            <TextBlock x:Name="SourceStepADesc" Text="PC内の写真フォルダーを登録" Style="{StaticResource StepCardDesc}"/>
+                                            <TextBlock x:Name="SourceStepADesc" Text="写真フォルダーを登録" Style="{StaticResource StepCardDesc}" Visibility="Collapsed"/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
-                                <Border x:Name="SourceStepB" Style="{StaticResource StepCard}" Margin="3,0">
+                                <Border x:Name="SourceStepB" Style="{StaticResource StepCard}" Padding="10,6" Margin="3,0">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
@@ -798,11 +817,11 @@
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                             <TextBlock x:Name="SourceStepBTitle" Text="一覧を確認" Style="{StaticResource StepCardTitle}"/>
-                                            <TextBlock x:Name="SourceStepBDesc" Text="入っている写真を調べます" Style="{StaticResource StepCardDesc}"/>
+                                            <TextBlock x:Name="SourceStepBDesc" Text="写真を調べます" Style="{StaticResource StepCardDesc}" Visibility="Collapsed"/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
-                                <Border x:Name="SourceStepC" Style="{StaticResource StepCard}" Margin="5,0,0,0">
+                                <Border x:Name="SourceStepC" Style="{StaticResource StepCard}" Padding="10,6" Margin="5,0,0,0">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
@@ -818,7 +837,7 @@
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                             <TextBlock x:Name="SourceStepCTitle" Text="写真を読み込む" Style="{StaticResource StepCardTitle}"/>
-                                            <TextBlock x:Name="SourceStepCDesc" Text="自動選別の準備を完了します" Style="{StaticResource StepCardDesc}"/>
+                                            <TextBlock x:Name="SourceStepCDesc" Text="自動選別の準備" Style="{StaticResource StepCardDesc}" Visibility="Collapsed"/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -833,7 +852,7 @@
                             </Grid.ColumnDefinitions>
 
                             <!-- Left: Registered Photo Folder -->
-                            <local:Card Padding="16">
+                            <local:Card Padding="14">
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto"/>
@@ -841,16 +860,20 @@
                                         <RowDefinition Height="*"/>
                                         <RowDefinition Height="Auto"/>
                                     </Grid.RowDefinitions>
-                                    <Grid Margin="0,0,0,6">
+                                    <Grid Margin="0,0,0,4">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="写真フォルダー" Style="{StaticResource Section}" Margin="0" VerticalAlignment="Center"/>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="写真フォルダー" Style="{StaticResource Section}" Margin="0" VerticalAlignment="Center"/>
+                                            <local:HelpTip Title="写真フォルダーの登録"
+                                                           Text="・PC本体や外付けHDDに保存された写真フォルダー（OneDrive等の同期先以外）を登録できます。&#x0a;・複数のフォルダーを追加したり、不要になったフォルダーを一覧から外したりできます（元の写真は削除されません）。"/>
+                                        </StackPanel>
                                         <Button x:Name="RefreshSourcesButton" Grid.Column="1" Content="更新" Style="{StaticResource GhostButton}"
                                                 local:UiHints.Icon="{StaticResource IconRefresh}" Click="RefreshSources" Margin="0"/>
                                     </Grid>
-                                    <TextBlock x:Name="LocalSourceGuidance" Grid.Row="1" Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="LocalSourceGuidance" Grid.Row="1" Style="{StaticResource Caption}" Margin="0,0,0,6"/>
                                     <ListBox x:Name="SourcesList" Grid.Row="2" AutomationProperties.Name="保存元一覧" SelectionChanged="SourceSelected">
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
@@ -859,16 +882,17 @@
                                                         <ColumnDefinition Width="Auto"/>
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <Border Width="32" Height="32" CornerRadius="{StaticResource RadiusMd}" Background="{StaticResource SoftMoss}"
+                                                    <Border Width="30" Height="30" CornerRadius="{StaticResource RadiusMd}" Background="{StaticResource SoftMoss}"
                                                             Margin="0,0,10,0" VerticalAlignment="Top" TextElement.Foreground="{StaticResource Moss}">
-                                                        <Viewbox Width="17" Height="17">
+                                                        <Viewbox Width="16" Height="16">
                                                             <Path Style="{StaticResource IconPath}" Data="{StaticResource IconFolder}"/>
                                                         </Viewbox>
                                                     </Border>
-                                                    <StackPanel Grid.Column="1">
-                                                        <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
-                                                        <TextBlock Text="{Binding Status}" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
-                                                        <TextBlock Text="{Binding Counts}" Style="{StaticResource Caption}" FontSize="11"/>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap"/>
+                                                        <TextBlock Text="{Binding Status}" Style="{StaticResource Caption}" Margin="0,1,0,0"/>
+                                                        <TextBlock Text="{Binding Counts}" Style="{StaticResource Caption}" FontSize="11"
+                                                                   Visibility="{Binding HasIssueCounts, Converter={StaticResource BoolToVis}}"/>
                                                     </StackPanel>
                                                 </Grid>
                                             </DataTemplate>
@@ -890,7 +914,7 @@
                             </local:Card>
 
                             <!-- Right: Folder Reading Status & Photo Files -->
-                            <local:Card Grid.Column="2" Padding="16">
+                            <local:Card Grid.Column="2" Padding="14">
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto"/>
@@ -898,8 +922,12 @@
                                         <RowDefinition Height="*"/>
                                         <RowDefinition Height="Auto"/>
                                     </Grid.RowDefinitions>
-                                    <TextBlock Text="フォルダーの中身と読み込み状況" Style="{StaticResource Section}" Margin="0,0,0,8"/>
-                                    <Border Grid.Row="1" Style="{StaticResource ToneBanner}" local:UiHints.Tone="info" Padding="12,9" Margin="0,0,0,10">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <TextBlock Text="フォルダーの中身と読み込み状況" Style="{StaticResource Section}" Margin="0" VerticalAlignment="Center"/>
+                                        <local:HelpTip Title="対応ファイルと安全性"
+                                                       Text="・対応形式：写真（JPEG・PNG・HEIC）、動画（MP4・MOV）&#x0a;・すべてのファイルは読み取り専用で扱い、サムネイルと画質情報だけをアプリ内に保存します。"/>
+                                    </StackPanel>
+                                    <Border Grid.Row="1" Style="{StaticResource ToneBanner}" local:UiHints.Tone="info" Padding="10,7" Margin="0,0,0,8">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto"/>
@@ -947,11 +975,13 @@
 
                     <!-- STEP 3: PERIOD & LENGTH SETTINGS -->
                     <ScrollViewer x:Name="SettingsPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                        <local:Card MaxWidth="820" HorizontalAlignment="Stretch" Padding="28,24">
+                        <local:Card MaxWidth="820" HorizontalAlignment="Stretch" Padding="24,20">
                             <StackPanel>
-                                <TextBlock Text="どんなムービーにしますか？" Style="{StaticResource Section}" FontSize="18" Margin="0,0,0,4"/>
-                                <TextBlock Text="期間内の写真を優先し、目標枚数に足りない分は撮影日時が不明な写真からも選びます。"
-                                           Style="{StaticResource Body}" Margin="0,0,0,14"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Text="どんなムービーにしますか？" Style="{StaticResource Section}" FontSize="18" Margin="0" VerticalAlignment="Center"/>
+                                    <local:HelpTip Title="期間と長さの決まり方"
+                                                   Text="・指定した期間内の写真を優先し、目標枚数に足りない分は撮影日時が不明な写真からも補います。&#x0a;・オープニングやエンディングを含めて最長10分まで書き出せます。"/>
+                                </StackPanel>
 
                                 <!-- Title -->
                                 <Label Content="ムービーのタイトル" Target="{Binding ElementName=SettingsName}"/>
@@ -959,7 +989,7 @@
                                          local:UiHints.Placeholder="例：2025年 夏の思い出"/>
 
                                 <!-- Date Range + Presets -->
-                                <Label Content="振り返る期間（撮影日・空欄は指定なし）" Margin="0,4,0,0"/>
+                                <Label Content="振り返る期間（撮影日・空欄は指定なし）" Margin="0,2,0,0"/>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -977,7 +1007,7 @@
                                         <DatePicker x:Name="LastDate" AutomationProperties.Name="終了日"/>
                                     </StackPanel>
                                 </Grid>
-                                <WrapPanel Margin="0,0,0,10">
+                                <WrapPanel Margin="0,0,0,6">
                                     <TextBlock Text="かんたん指定：" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,6,6"/>
                                     <Button Content="今月" Style="{StaticResource ChipButton}" Click="PresetThisMonth"/>
                                     <Button Content="先月" Style="{StaticResource ChipButton}" Click="PresetLastMonth"/>
@@ -987,7 +1017,7 @@
                                 </WrapPanel>
 
                                 <!-- Photo Duration & Layout -->
-                                <Grid Margin="0,4,0,8">
+                                <Grid Margin="0,2,0,6">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="18"/>
@@ -1022,12 +1052,11 @@
                                             <ComboBoxItem Content="縦長（スマホ向け　1080 × 1920）"/>
                                             <ComboBoxItem Content="正方形（SNS投稿向け　1080 × 1080）"/>
                                         </ComboBox>
-                                        <TextBlock Text="※ 前後のスライドを含めて最長10分まで書き出せます。" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </Grid>
 
                                 <!-- BGM Auto Photo Count Card -->
-                                <Border Style="{StaticResource InsetCard}" Padding="14,12" Margin="0,4,0,12">
+                                <Border Style="{StaticResource InsetCard}" Padding="14,10" Margin="0,2,0,10">
                                     <StackPanel>
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -1035,18 +1064,20 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <Border Width="36" Height="36" CornerRadius="18" Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}"
-                                                    BorderThickness="1" Margin="0,0,12,0" VerticalAlignment="Top" TextElement.Foreground="{StaticResource Moss}">
-                                                <Viewbox Width="17" Height="17">
+                                            <Border Width="34" Height="34" CornerRadius="17" Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}"
+                                                    BorderThickness="1" Margin="0,0,12,0" VerticalAlignment="Center" TextElement.Foreground="{StaticResource Moss}">
+                                                <Viewbox Width="16" Height="16">
                                                     <Path Style="{StaticResource IconPath}" Data="{StaticResource IconMusic}"/>
                                                 </Viewbox>
                                             </Border>
-                                            <StackPanel Grid.Column="1">
-                                                <TextBlock Text="BGM に合わせて枚数を自動決定（任意）" FontWeight="SemiBold" FontSize="14"/>
-                                                <TextBlock x:Name="SettingsMusicInfoText" Text="音楽ファイルを選ぶと、曲の長さと1枚の表示秒数からちょうどよい枚数を自動で計算します。"
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="BGM に合わせて枚数を自動決定（任意）" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+                                                    <local:HelpTip Title="BGMに合わせた枚数計算"
+                                                                   Text="・音楽ファイルを選ぶと、曲の長さと1枚の表示秒数からちょうどよい枚数を自動で計算します。&#x0a;・2曲目以降の追加や開始位置・音量・くり返し設定は「⑤ 動画を作る」画面で行えます。"/>
+                                                </StackPanel>
+                                                <TextBlock x:Name="SettingsMusicInfoText" Text="未選択（選ぶと曲の長さに合わせて枚数を自動計算）"
                                                            Style="{StaticResource Caption}" Margin="0,2,0,0"/>
-                                                <TextBlock Text="※ 2曲目以降の追加や開始位置・音量・くり返しは「⑤ 動画を作る」でも設定できます。"
-                                                           Style="{StaticResource Caption}" FontSize="11" Margin="0,2,0,0"/>
                                             </StackPanel>
                                             <WrapPanel Grid.Column="2" VerticalAlignment="Center" Margin="10,0,0,0">
                                                 <Button x:Name="SettingsMusicButton" Content="音楽ファイルを選ぶ" MinHeight="32" Padding="11,4"
@@ -1055,10 +1086,10 @@
                                                         MinHeight="32" Margin="0" Visibility="Collapsed" Click="ClearMusic"/>
                                             </WrapPanel>
                                         </Grid>
-                                        <StackPanel x:Name="BgmAutoPanel" Visibility="Collapsed" Margin="48,10,0,0">
+                                        <StackPanel x:Name="BgmAutoPanel" Visibility="Collapsed" Margin="46,8,0,0">
                                             <CheckBox x:Name="AutoMatchBgmCheck" Content="BGM の長さに合わせて写真の枚数を自動で決める"
                                                       IsChecked="True" Checked="AutoMatchBgmToggled" Unchecked="AutoMatchBgmToggled"/>
-                                            <WrapPanel Margin="0,4,0,0">
+                                            <WrapPanel Margin="0,3,0,0">
                                                 <TextBlock x:Name="BgmMatchHintText" Style="{StaticResource Caption}" VerticalAlignment="Center"
                                                            Foreground="{StaticResource Moss}" FontWeight="Medium" Margin="0,0,8,0"/>
                                             </WrapPanel>
@@ -1067,7 +1098,7 @@
                                 </Border>
 
                                 <!-- Target Photo Count & Total Duration Preview -->
-                                <StackPanel Margin="0,2,0,6">
+                                <StackPanel Margin="0,0,0,4">
                                     <Label Content="写真の枚数（動画の合計時間）" Target="{Binding ElementName=TargetCount}"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
@@ -1097,7 +1128,7 @@
 
                                 <!-- Collapsible Advanced Selection Settings (Progressive Disclosure) -->
                                 <Expander x:Name="AdvancedSettingsExpander" Header="写真の選び方・枚数の上限"
-                                          IsExpanded="False" Margin="0,8,0,16">
+                                          IsExpanded="False" Margin="0,6,0,14">
                                     <StackPanel>
                                         <Label Content="自動選出の方針" Target="{Binding ElementName=SelectionStylePicker}"/>
                                         <ComboBox x:Name="SelectionStylePicker" AutomationProperties.Name="自動選出の方針"
@@ -1106,27 +1137,29 @@
                                             <ComboBoxItem Tag="Variety" Content="いろいろな場面を残す"/>
                                             <ComboBoxItem Tag="PhotoCount" Content="よく撮った場面を多めに残す"/>
                                         </ComboBox>
-                                        <CheckBox x:Name="GroupBursts" Content="連写や似た写真から自動でベストな1枚を選ぶ" Margin="0,2,0,12"/>
-                                        <CheckBox x:Name="PreferPeople" Content="一緒に写った写真を優先する" Margin="0,0,0,3"/>
-                                        <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,12"
-                                                   Text="初回はこのPCで縮小画像の顔を検出します。次回からは保存した結果を使い、同じ場面の候補なら複数の顔が大きく写った写真を少し優先します。"/>
-                                        <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,8"
-                                                   Text="上限が空欄の場合は、選んだ方針に合わせて枚数を配分します。"/>
+                                        <CheckBox x:Name="GroupBursts" Content="連写や似た写真から自動でベストな1枚を選ぶ" Margin="0,2,0,8"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                            <CheckBox x:Name="PreferPeople" Content="一緒に写った写真を優先する"/>
+                                            <local:HelpTip Title="人物・集合写真の優先"
+                                                           Text="初回はこのPC内で縮小画像から顔を検出し、次回以降は保存結果を使います。同じ場面の候補なら、複数の顔が大きく写った写真を少し優先します。"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                                            <TextBlock Text="枚数の上限（空欄は自動配分）" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center"/>
+                                            <local:HelpTip Title="枚数の上限設定"
+                                                           Text="・1日あたり：同じ撮影日から選ぶ最大枚数&#x0a;・場面ごと：近い時間のまとまりから選ぶ最大枚数&#x0a;・1か月：同じ月から選ぶ最大枚数&#x0a;空欄のままにすると、選んだ方針に合わせて自動で配分します。"/>
+                                        </StackPanel>
                                         <UniformGrid Columns="3">
                                             <StackPanel Margin="0,0,10,0">
-                                                <Label Content="1日あたりの上限" Target="{Binding ElementName=DayLimit}"/>
-                                                <TextBox x:Name="DayLimit" AutomationProperties.Name="1日あたりの上限" local:UiHints.Placeholder="空欄は自動"/>
-                                                <TextBlock Text="同じ日から選ぶ最大の枚数" Style="{StaticResource Caption}" FontSize="11"/>
+                                                <Label Content="1日あたり" Target="{Binding ElementName=DayLimit}"/>
+                                                <TextBox x:Name="DayLimit" AutomationProperties.Name="1日あたりの上限" local:UiHints.Placeholder="自動" Margin="0"/>
                                             </StackPanel>
                                             <StackPanel Margin="5,0">
-                                                <Label Content="場面ごとの上限" Target="{Binding ElementName=EventLimit}"/>
-                                                <TextBox x:Name="EventLimit" AutomationProperties.Name="イベントあたりの上限" local:UiHints.Placeholder="空欄は自動"/>
-                                                <TextBlock Text="近い時間のまとまりから選ぶ最大の枚数" Style="{StaticResource Caption}" FontSize="11"/>
+                                                <Label Content="場面ごと" Target="{Binding ElementName=EventLimit}"/>
+                                                <TextBox x:Name="EventLimit" AutomationProperties.Name="イベントあたりの上限" local:UiHints.Placeholder="自動" Margin="0"/>
                                             </StackPanel>
                                             <StackPanel Margin="10,0,0,0">
-                                                <Label Content="1か月の上限" Target="{Binding ElementName=MonthLimit}"/>
-                                                <TextBox x:Name="MonthLimit" AutomationProperties.Name="1か月の上限" local:UiHints.Placeholder="空欄は自動"/>
-                                                <TextBlock Text="同じ月から選ぶ最大の枚数" Style="{StaticResource Caption}" FontSize="11"/>
+                                                <Label Content="1か月" Target="{Binding ElementName=MonthLimit}"/>
+                                                <TextBox x:Name="MonthLimit" AutomationProperties.Name="1か月の上限" local:UiHints.Placeholder="自動" Margin="0"/>
                                             </StackPanel>
                                         </UniformGrid>
                                     </StackPanel>
@@ -1342,10 +1375,12 @@
 
                                     <TextBlock x:Name="ReviewDetails" Style="{StaticResource Body}" FontSize="13"/>
 
-                                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,14,0,10"/>
-                                    <TextBlock Text="この写真の扱いを選ぶ" Style="{StaticResource SubSection}" FontSize="13" Margin="0,0,0,2"/>
-                                    <TextBlock Text="必ず入れる＝上限に関係なく優先採用 ／ 動画に入れる＝候補として採用（キー: F / I / E）"
-                                               Style="{StaticResource Caption}" FontSize="11" Margin="0,0,0,8"/>
+                                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,12,0,8"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <TextBlock Text="この写真の扱いを選ぶ" Style="{StaticResource SubSection}" FontSize="13" Margin="0" VerticalAlignment="Center"/>
+                                        <local:HelpTip Title="採用の指定とショートカット"
+                                                       Text="・必ず入れる（Fキー）：1日・場面の上限に関係なく優先して動画に入れます。&#x0a;・動画に入れる（Iキー）：動画の候補として採用します。&#x0a;・使わない（Eキー）：動画から外し、別の候補を自動で補います。&#x0a;・自動に戻す：手動の指定を取り消しておまかせに戻します。"/>
+                                    </StackPanel>
                                     <WrapPanel>
                                         <Button x:Name="PinButton" Content="必ず入れる" Style="{StaticResource SoftButton}" Click="PinSelected"
                                                 local:UiHints.Icon="{StaticResource IconStar}"
@@ -1361,10 +1396,13 @@
                                                 ToolTip="手動の指定を取り消しておまかせに戻します"/>
                                     </WrapPanel>
 
-                                    <Expander x:Name="CorrectionPanel" Header="撮影日時を直す（詳細設定）" Margin="0,10,0,0">
+                                    <Expander x:Name="CorrectionPanel" Header="撮影日時を直す（詳細設定）" Margin="0,8,0,0">
                                         <StackPanel>
-                                            <TextBlock Text="日時がずれている写真や「日時不明」の写真だけ、ここで直せます。" Style="{StaticResource Caption}" Margin="0,0,0,8"/>
-                                            <Label Content="撮影日" Target="{Binding ElementName=CorrectionDate}"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Label Content="撮影日" Target="{Binding ElementName=CorrectionDate}"/>
+                                                <local:HelpTip Title="撮影日時・イベントの補正"
+                                                               Text="カメラの時計ずれや「撮影日時不明」の写真だけ手動で補正できます。元の画像ファイル自体は書き換えません。"/>
+                                            </StackPanel>
                                             <DatePicker x:Name="CorrectionDate" AutomationProperties.Name="補正する撮影日"/>
                                             <UniformGrid Columns="2">
                                                 <StackPanel Margin="0,0,8,0">
@@ -1394,15 +1432,15 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="12"/>
-                            <ColumnDefinition Width="296"/>
+                            <ColumnDefinition Width="276"/>
                         </Grid.ColumnDefinitions>
 
                         <!-- Left: Movie Sequence & Video Editor Tabs -->
-                        <local:Card Padding="14">
+                        <local:Card Padding="12">
                             <TabControl x:Name="TimelineTabs">
                                 <!-- Tab 1: Sequence Order & Per-Photo Caption -->
                                 <TabItem Header="再生順・写真文字">
-                                    <Grid Margin="0,4,0,0">
+                                    <Grid Margin="0,2,0,0">
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
@@ -1410,176 +1448,214 @@
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
                                         </Grid.RowDefinitions>
-                                        <Grid Margin="0,0,0,8">
+                                        <Grid Margin="0,0,0,6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <StackPanel>
-                                                <TextBlock x:Name="TimelineHeading" Text="動画の再生順" Style="{StaticResource Section}" Margin="0"/>
-                                                <TextBlock x:Name="TimelineSummary" Text="まだ写真が選ばれていません" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
-                                            </StackPanel>
+                                            <WrapPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="TimelineHeading" Text="動画の再生順" FontSize="15" FontWeight="SemiBold"
+                                                           VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                <TextBlock x:Name="TimelineSummary" Text="未選出" Style="{StaticResource Caption}"
+                                                           VerticalAlignment="Center"/>
+                                                <local:HelpTip Title="再生順の調整と文字入れ"
+                                                               Text="・写真をドラッグ＆ドロップ（または下の矢印・Ctrl+↑/↓）で順番を入れ替えられます。&#x0a;・ダブルクリックで写真を大きく確認できます。&#x0a;・写真にマウスを合わせると、画質スコアや選出理由を確認できます。"/>
+                                            </WrapPanel>
                                             <WrapPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,0,0">
                                                 <Button x:Name="TimelineUseSlotCountButton" Content="今の枚数で決定"
                                                         Style="{StaticResource SoftButton}" Visibility="Collapsed" Click="UseSlotCount"
-                                                        MinHeight="32" Padding="10,4" Margin="0,0,6,0"/>
+                                                        MinHeight="30" Padding="9,3" Margin="0,0,4,0"/>
+                                                <Button x:Name="TimelineViewModeButton" Content="リスト"
+                                                        local:UiHints.Icon="{StaticResource IconList}"
+                                                        Style="{StaticResource GhostButton}" MinHeight="30" Padding="8,3" Margin="0,0,2,0"
+                                                        Click="ToggleTimelineViewMode" ToolTip="グリッド（タイル）表示とリスト表示を切り替えます"
+                                                        AutomationProperties.Name="再生順の表示モードを切り替え"/>
                                                 <Button x:Name="TimelineUndoButton" Content="元に戻す" Style="{StaticResource GhostButton}"
-                                                        MinHeight="32" Padding="8,4" Margin="0,0,4,0" Click="UndoClicked"
+                                                        MinHeight="30" Padding="8,3" Margin="0,0,2,0" Click="UndoClicked"
                                                         ToolTip="直前の変更を取り消します（Ctrl+Z）"/>
                                                 <Button x:Name="TimelineRedoButton" Content="やり直す" Style="{StaticResource GhostButton}"
-                                                        MinHeight="32" Padding="8,4" Margin="0" Click="RedoClicked"
+                                                        MinHeight="30" Padding="8,3" Margin="0" Click="RedoClicked"
                                                         ToolTip="取り消した変更を戻します（Ctrl+Y）"/>
                                             </WrapPanel>
                                         </Grid>
 
-                                        <!-- Compact Summary Banner of Title Slides & Animation -->
+                                        <!-- Single-line Compact Summary Banner of Title Slides & Animation -->
                                         <Border x:Name="SlideSummaryBanner" Grid.Row="1" Style="{StaticResource InsetCard}"
-                                                Padding="10,6" Margin="0,0,0,8" Visibility="Collapsed">
+                                                Padding="9,4" Margin="0,0,0,6" Visibility="Collapsed">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <Viewbox Width="15" Height="15" Margin="2,0,8,0" TextElement.Foreground="{StaticResource Moss}">
+                                                <Viewbox Width="14" Height="14" Margin="1,0,7,0" TextElement.Foreground="{StaticResource Moss}">
                                                     <Path Style="{StaticResource IconPath}" Data="{StaticResource IconSparkle}"/>
                                                 </Viewbox>
-                                                <TextBlock x:Name="SlideSummaryText" Grid.Column="1" Style="{StaticResource Caption}" FontSize="12"
-                                                           VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                                <TextBlock x:Name="SlideSummaryText" Grid.Column="1" Style="{StaticResource Caption}" FontSize="11.5"
+                                                           VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                                 <Button Grid.Column="2" Content="演出を編集 →" Style="{StaticResource LinkButton}"
-                                                        MinHeight="26" Padding="8,2" Margin="8,0,0,0" Click="OpenVideoEditorTab"/>
+                                                        MinHeight="24" Padding="7,1" Margin="6,0,0,0" FontSize="12" Click="OpenVideoEditorTab"/>
                                             </Grid>
                                         </Border>
 
-                                        <ListBox x:Name="TimelineList" Grid.Row="2" ItemTemplate="{StaticResource PhotoTemplate}"
+                                        <ListBox x:Name="TimelineList" Grid.Row="2" ItemTemplate="{StaticResource PhotoGridTemplate}"
+                                                 ItemContainerStyle="{StaticResource TileItem}"
+                                                 Padding="2,4,2,0"
                                                  AllowDrop="True"
                                                  PreviewMouseLeftButtonDown="TimelineListMouseDown"
                                                  PreviewMouseMove="TimelineListMouseMove"
                                                  DragOver="TimelineListDragOver"
                                                  Drop="TimelineListDrop"
-                                                 AutomationProperties.Name="採用順" SelectionChanged="TimelineSlotChanged"/>
+                                                 MouseDoubleClick="TimelineListDoubleClicked"
+                                                 AutomationProperties.Name="採用順" SelectionChanged="TimelineSlotChanged">
+                                            <ListBox.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <local:TileWrapPanel MinItemWidth="124"/>
+                                                </ItemsPanelTemplate>
+                                            </ListBox.ItemsPanel>
+                                        </ListBox>
 
-                                        <Grid Grid.Row="3" Margin="0,8,0,0">
+                                        <Grid Grid.Row="3" Margin="0,6,0,0">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <WrapPanel>
+                                            <WrapPanel VerticalAlignment="Center">
                                                 <!-- Reorder group: one segmented control instead of four loose buttons -->
                                                 <Border BorderBrush="{StaticResource LineStrong}" BorderThickness="1" CornerRadius="{StaticResource RadiusMd}"
-                                                        Background="{StaticResource Paper}" Padding="2" Margin="0,0,8,6">
+                                                        Background="{StaticResource Paper}" Padding="2" Margin="0,0,6,2">
                                                     <StackPanel Orientation="Horizontal">
                                                         <Button x:Name="MoveFirstButton" Style="{StaticResource GhostButton}" local:UiHints.Icon="{StaticResource IconToTop}"
                                                                 AutomationProperties.Name="先頭へ移動"
-                                                                Padding="8,3" MinHeight="28" MinWidth="32" Margin="0" Click="MoveFirst" ToolTip="選んだ写真をいちばん先頭に移動"/>
+                                                                Padding="7,2" MinHeight="26" MinWidth="30" Margin="0" Click="MoveFirst" ToolTip="選んだ写真をいちばん先頭に移動"/>
                                                         <Button x:Name="EarlierButton" Content="前へ" Style="{StaticResource GhostButton}" local:UiHints.Icon="{StaticResource IconArrowUp}"
-                                                                Padding="8,3" MinHeight="28" Margin="0" Click="MoveEarlier" ToolTip="選んだ写真を1つ前に移動（Ctrl+↑）"/>
+                                                                Padding="7,2" MinHeight="26" Margin="0" Click="MoveEarlier" ToolTip="選んだ写真を1つ前に移動（Ctrl+↑）"/>
                                                         <Button x:Name="LaterButton" Content="後ろへ" Style="{StaticResource GhostButton}" local:UiHints.Icon="{StaticResource IconArrowDown}"
-                                                                Padding="8,3" MinHeight="28" Margin="0" Click="MoveLater" ToolTip="選んだ写真を1つ後ろに移動（Ctrl+↓）"/>
+                                                                Padding="7,2" MinHeight="26" Margin="0" Click="MoveLater" ToolTip="選んだ写真を1つ後ろに移動（Ctrl+↓）"/>
                                                         <Button x:Name="MoveLastButton" Style="{StaticResource GhostButton}" local:UiHints.Icon="{StaticResource IconToBottom}"
                                                                 AutomationProperties.Name="末尾へ移動"
-                                                                Padding="8,3" MinHeight="28" MinWidth="32" Margin="0" Click="MoveLast" ToolTip="選んだ写真をいちばん末尾に移動"/>
+                                                                Padding="7,2" MinHeight="26" MinWidth="30" Margin="0" Click="MoveLast" ToolTip="選んだ写真をいちばん末尾に移動"/>
                                                     </StackPanel>
                                                 </Border>
-                                                <Button x:Name="ReviewBurstButton" Content="連写と入れ替え" Padding="10,5" MinHeight="34" Style="{StaticResource SoftButton}"
+                                                <Button x:Name="ReviewBurstButton" Content="連写と入れ替え" Padding="9,3" MinHeight="30" Margin="0,0,0,2" Style="{StaticResource SoftButton}"
                                                         local:UiHints.Icon="{StaticResource IconSwap}" Click="ReviewBurst"/>
                                             </WrapPanel>
-                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,6">
-                                                <TextBlock x:Name="TimelinePageText" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                                <Button x:Name="PrevSlotsButton" Content="← 前" Style="{StaticResource GhostButton}" Margin="0,0,2,0" Click="PrevSlots"/>
-                                                <Button x:Name="NextSlotsButton" Content="次 →" Style="{StaticResource GhostButton}" Margin="0" Click="NextSlots"/>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,2">
+                                                <TextBlock x:Name="TimelinePageText" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <Button x:Name="PrevSlotsButton" Content="← 前" Style="{StaticResource GhostButton}" MinHeight="28" Padding="7,2" Margin="0,0,2,0" Click="PrevSlots"/>
+                                                <Button x:Name="NextSlotsButton" Content="次 →" Style="{StaticResource GhostButton}" MinHeight="28" Padding="7,2" Margin="0" Click="NextSlots"/>
                                             </StackPanel>
                                         </Grid>
 
-                                        <!-- Per-photo preview & caption editor bar -->
-                                        <Border Grid.Row="4" Style="{StaticResource InsetCard}" Padding="10,8" Margin="0,4,0,0">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Border Width="96" Height="64" CornerRadius="{StaticResource RadiusMd}" Background="{StaticResource Stage}"
-                                                        Margin="0,0,12,0" Cursor="Hand" ToolTip="クリックすると大きく表示します" MouseLeftButtonUp="OpenTimelinePhotoZoom">
-                                                    <Image x:Name="TimelineSelectedPreview" Stretch="UniformToFill" AutomationProperties.Name="選択中の採用写真"
-                                                           RenderOptions.BitmapScalingMode="HighQuality" local:UiHints.ClipRadius="8"/>
-                                                </Border>
-                                                <Grid Grid.Column="1" VerticalAlignment="Center">
-                                                    <Grid.RowDefinitions>
-                                                        <RowDefinition Height="Auto"/>
-                                                        <RowDefinition Height="Auto"/>
-                                                        <RowDefinition Height="Auto"/>
-                                                        <RowDefinition Height="Auto"/>
-                                                    </Grid.RowDefinitions>
-                                                    <TextBlock x:Name="TimelineSelectedInfo"
-                                                               Text="選んだ写真にひとこと文字を入れる（任意・ドラッグで順番入替も可）"
-                                                               Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="0,0,0,5"
-                                                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-                                                    <Grid Grid.Row="1">
+                                        <!-- Collapsible & Tabbed Per-Photo Caption / Chapter Bar -->
+                                        <Border Grid.Row="4" Style="{StaticResource InsetCard}" Padding="9,6" Margin="0,4,0,0">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Width="44" Height="30" CornerRadius="{StaticResource RadiusSm}" Background="{StaticResource Stage}"
+                                                            Margin="0,0,9,0" Cursor="Hand" ToolTip="クリックすると大きく表示します" MouseLeftButtonUp="OpenTimelinePhotoZoom">
+                                                        <Image x:Name="TimelineSelectedPreview" Stretch="UniformToFill" AutomationProperties.Name="選択中の採用写真"
+                                                               RenderOptions.BitmapScalingMode="HighQuality" local:UiHints.ClipRadius="6"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="TimelineSelectedInfo" Grid.Column="1"
+                                                               Text="写真を選ぶと「ひとこと文字」や「区切りスライド」を設定できます"
+                                                               Style="{StaticResource Caption}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,0,8,0"/>
+                                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button x:Name="ToggleCaptionDrawerButton" Content="ひとこと文字"
+                                                                local:UiHints.Icon="{StaticResource IconText}"
+                                                                Style="{StaticResource ChipButton}" MinHeight="28" Padding="10,3" Margin="0,0,5,0"
+                                                                Click="ToggleTimelineCaptionTab"
+                                                                ToolTip="選んだ写真に字幕（ひとこと文字）を入れます"/>
+                                                        <Button x:Name="ToggleChapterDrawerButton" Content="区切りスライド"
+                                                                local:UiHints.Icon="{StaticResource IconBook}"
+                                                                Style="{StaticResource ChipButton}" MinHeight="28" Padding="10,3" Margin="0"
+                                                                Click="ToggleTimelineChapterTab"
+                                                                ToolTip="選んだ写真の直前に章タイトル（区切りスライド）を入れます"/>
+                                                        <Button x:Name="CollapseSlotEditorButton" Style="{StaticResource GhostButton}"
+                                                                local:UiHints.Icon="{StaticResource IconChevronDown}"
+                                                                MinHeight="26" MinWidth="26" Padding="4" Margin="4,0,0,0" Visibility="Collapsed"
+                                                                Click="CollapseTimelineSlotEditor" ToolTip="編集バーをたたむ"
+                                                                AutomationProperties.Name="編集バーをたたむ"/>
+                                                    </StackPanel>
+                                                </Grid>
+
+                                                <Grid x:Name="TimelineSlotEditorBody" Visibility="Collapsed" Margin="0,7,0,0">
+                                                    <!-- Tab A: Per-photo caption -->
+                                                    <Grid x:Name="TimelineCaptionEditorPanel">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
                                                             <ColumnDefinition Width="Auto"/>
                                                             <ColumnDefinition Width="Auto"/>
                                                         </Grid.ColumnDefinitions>
                                                         <TextBox x:Name="SlotCaptionBox" AutomationProperties.Name="写真のキャプション"
-                                                                 local:UiHints.Placeholder="例：はじめての海！楽しかったね" MaxLength="80"
-                                                                 Margin="0,0,6,0" MinHeight="34" VerticalContentAlignment="Center"/>
+                                                                 local:UiHints.Placeholder="例：はじめての海！楽しかったね（80文字以内）" MaxLength="80"
+                                                                 Margin="0,0,6,0" MinHeight="32" Padding="9,4" VerticalContentAlignment="Center"/>
                                                         <Button x:Name="SaveCaptionButton" Grid.Column="1" Content="文字を保存"
                                                                 local:UiHints.Icon="{StaticResource IconText}"
-                                                                Style="{StaticResource SoftButton}" MinHeight="34" Padding="12,4" Margin="0,0,4,0"
+                                                                Style="{StaticResource SoftButton}" MinHeight="32" Padding="11,4" Margin="0,0,4,0"
                                                                 Click="SaveSlotCaption"/>
                                                         <Button x:Name="ClearCaptionButton" Grid.Column="2" Content="消す"
-                                                                Style="{StaticResource GhostButton}" MinHeight="34" Padding="9,4" Margin="0"
+                                                                Style="{StaticResource GhostButton}" MinHeight="32" Padding="8,4" Margin="0"
                                                                 Click="ClearSlotCaption"/>
+                                                        <local:HelpTip Grid.Column="3" Title="ひとこと文字（字幕）"
+                                                                       Text="選んだ写真の再生中、動画の下部に字幕として重ねて表示します（80文字以内・任意）。"/>
                                                     </Grid>
 
-                                                    <!-- Divider (chapter title slide) before the selected photo -->
-                                                    <Grid Grid.Row="2" Margin="0,10,0,5">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="Auto"/>
-                                                            <ColumnDefinition Width="*"/>
-                                                            <ColumnDefinition Width="Auto"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center"
-                                                                 TextElement.Foreground="{StaticResource Moss}">
-                                                            <Path Style="{StaticResource IconPath}" Data="{StaticResource IconBook}"/>
-                                                        </Viewbox>
-                                                        <TextBlock x:Name="ChapterStatusText" Grid.Column="1" Style="{StaticResource Caption}"
-                                                                   FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                                                   Text="この写真の前に区切りスライドを入れられます"/>
-                                                        <Button x:Name="FillChapterDateButton" Grid.Column="2" Content="撮影日を入れる"
-                                                                Style="{StaticResource ChipButton}" Margin="6,0,0,0" Click="FillChapterWithDate"
-                                                                ToolTip="この写真の撮影日を区切りのタイトルに入れます"/>
-                                                    </Grid>
-                                                    <Grid Grid.Row="3">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="1.1*"/>
-                                                            <ColumnDefinition Width="*"/>
-                                                            <ColumnDefinition Width="Auto"/>
-                                                            <ColumnDefinition Width="Auto"/>
-                                                            <ColumnDefinition Width="Auto"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBox x:Name="ChapterTitleBox" AutomationProperties.Name="区切りのタイトル"
-                                                                 local:UiHints.Placeholder="区切りのタイトル（例：2日目・海へ）" MaxLength="80"
-                                                                 Margin="0,0,6,0" MinHeight="34" VerticalContentAlignment="Center"
-                                                                 TextChanged="ChapterTextChanged"/>
-                                                        <TextBox x:Name="ChapterSubtitleBox" Grid.Column="1" AutomationProperties.Name="区切りのサブタイトル"
-                                                                 local:UiHints.Placeholder="サブタイトル（任意）" MaxLength="120"
-                                                                 Margin="0,0,6,0" MinHeight="34" VerticalContentAlignment="Center"
-                                                                 TextChanged="ChapterTextChanged"/>
-                                                        <Button x:Name="SaveChapterButton" Grid.Column="2" Content="前に区切りを入れる"
-                                                                local:UiHints.Icon="{StaticResource IconPlus}"
-                                                                Style="{StaticResource SoftButton}" MinHeight="34" Padding="12,4" Margin="0,0,4,0"
-                                                                Click="SaveSlotChapter"
-                                                                ToolTip="選んだ写真の直前に区切りスライドを入れます（写真を移動すると区切りも一緒に移ります）"/>
-                                                        <Button x:Name="RemoveChapterButton" Grid.Column="3" Content="外す"
-                                                                Style="{StaticResource GhostButton}" MinHeight="34" Padding="9,4" Margin="0,0,2,0"
-                                                                Click="RemoveSlotChapter" ToolTip="この写真の前の区切りを入れないようにします"/>
-                                                        <Button x:Name="AutoChapterButton" Grid.Column="4" Content="自動に戻す"
-                                                                Style="{StaticResource GhostButton}" MinHeight="34" Padding="9,4" Margin="0"
-                                                                Click="ResetSlotChapter" ToolTip="手で変えた区切りをやめて、自動の区切りに戻します"/>
-                                                    </Grid>
+                                                    <!-- Tab B: Chapter divider slide before the selected photo -->
+                                                    <StackPanel x:Name="TimelineChapterEditorPanel" Visibility="Collapsed">
+                                                        <Grid Margin="0,0,0,5">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="1.15*"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBox x:Name="ChapterTitleBox" AutomationProperties.Name="区切りのタイトル"
+                                                                     local:UiHints.Placeholder="区切りのタイトル（例：2日目・海へ）" MaxLength="80"
+                                                                     Margin="0,0,6,0" MinHeight="32" Padding="9,4" VerticalContentAlignment="Center"
+                                                                     TextChanged="ChapterTextChanged"/>
+                                                            <TextBox x:Name="ChapterSubtitleBox" Grid.Column="1" AutomationProperties.Name="区切りのサブタイトル"
+                                                                     local:UiHints.Placeholder="サブタイトル（任意）" MaxLength="120"
+                                                                     Margin="0,0,6,0" MinHeight="32" Padding="9,4" VerticalContentAlignment="Center"
+                                                                     TextChanged="ChapterTextChanged"/>
+                                                            <Button x:Name="FillChapterDateButton" Grid.Column="2" Content="撮影日を入れる"
+                                                                    Style="{StaticResource ChipButton}" MinHeight="32" Margin="0" Click="FillChapterWithDate"
+                                                                    ToolTip="この写真の撮影日を区切りのタイトルに入れます"/>
+                                                        </Grid>
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                                <TextBlock x:Name="ChapterStatusText" Style="{StaticResource Caption}"
+                                                                           FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                                           Text="区切りなし"/>
+                                                                <local:HelpTip Title="区切りスライド"
+                                                                               Text="選んだ写真の直前に章タイトル画面を挟みます。写真の順番を移動すると区切りも一緒に移動します。日付ごとの自動挿入は「見せ方・タイトル・切替」タブで設定できます。"/>
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Button x:Name="SaveChapterButton" Content="前に区切りを入れる"
+                                                                        local:UiHints.Icon="{StaticResource IconPlus}"
+                                                                        Style="{StaticResource SoftButton}" MinHeight="30" Padding="11,3" Margin="0,0,4,0"
+                                                                        Click="SaveSlotChapter"/>
+                                                                <Button x:Name="RemoveChapterButton" Content="外す"
+                                                                        Style="{StaticResource GhostButton}" MinHeight="30" Padding="8,3" Margin="0,0,2,0"
+                                                                        Click="RemoveSlotChapter" ToolTip="この写真の前の区切りを外します"/>
+                                                                <Button x:Name="AutoChapterButton" Content="自動に戻す"
+                                                                        Style="{StaticResource GhostButton}" MinHeight="30" Padding="8,3" Margin="0"
+                                                                        Click="ResetSlotChapter" ToolTip="手動の指定をやめて自動ルールに戻します"/>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </StackPanel>
                                                 </Grid>
-                                            </Grid>
+                                            </StackPanel>
                                         </Border>
                                     </Grid>
                                 </TabItem>
@@ -1593,17 +1669,19 @@
                                         </Grid.RowDefinitions>
                                         <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
                                             <StackPanel Margin="0,0,4,8">
-                                                <TextBlock Text="思い出ムービーの仕上げ編集" Style="{StaticResource Section}" Margin="0,0,0,2"/>
-                                                <TextBlock Text="写真の見せ方や切替アニメーション、動画の前後のタイトルスライドを設定できます。変更したら、下の「編集内容を動画に反映する」を押してください。"
-                                                           Style="{StaticResource Caption}" Margin="0,0,0,10"/>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                                    <TextBlock Text="思い出ムービーの仕上げ編集" Style="{StaticResource Section}" Margin="0" VerticalAlignment="Center"/>
+                                                    <local:HelpTip Title="仕上げ編集の使い方"
+                                                                   Text="写真の見せ方や切替アニメーション、前後のタイトルスライド、自動の章区切りを設定できます。&#x0a;変更したあとは下の「編集内容を動画に反映する」を押してください。"/>
+                                                </StackPanel>
 
                                             <!-- Transition & Display Timing Card -->
-                                            <Border Style="{StaticResource InsetCard}" Padding="14,12" Margin="0,0,0,10">
+                                            <Border Style="{StaticResource InsetCard}" Padding="14,10" Margin="0,0,0,8">
                                                 <StackPanel>
-                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                                        <Border Width="26" Height="26" CornerRadius="13" Background="{StaticResource SoftMoss}" Margin="0,0,9,0"
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                        <Border Width="24" Height="24" CornerRadius="12" Background="{StaticResource SoftMoss}" Margin="0,0,8,0"
                                                                 TextElement.Foreground="{StaticResource Moss}">
-                                                            <Viewbox Width="14" Height="14">
+                                                            <Viewbox Width="13" Height="13">
                                                                 <Path Style="{StaticResource IconPath}" Data="{StaticResource IconFilm}"/>
                                                             </Viewbox>
                                                         </Border>
@@ -1632,7 +1710,7 @@
                                                         </StackPanel>
                                                     </Grid>
 
-                                                    <StackPanel x:Name="TransitionDurationPanel" Margin="0,2,0,6">
+                                                    <StackPanel x:Name="TransitionDurationPanel" Margin="0,2,0,4">
                                                         <Label Content="切替の長さ（0.2〜1.5秒）" Target="{Binding ElementName=TransitionDurationBox}"/>
                                                         <WrapPanel VerticalAlignment="Center">
                                                             <TextBox x:Name="TransitionDurationBox" Width="82" Margin="0,0,10,4"
@@ -1652,19 +1730,19 @@
                                             </Border>
 
                                             <!-- Photo Presentation Card: fit and slow zoom -->
-                                            <Border Style="{StaticResource InsetCard}" Padding="14,12" Margin="0,0,0,10">
+                                            <Border Style="{StaticResource InsetCard}" Padding="14,10" Margin="0,0,0,8">
                                                 <StackPanel>
-                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                                        <Border Width="26" Height="26" CornerRadius="13" Background="{StaticResource SoftMoss}" Margin="0,0,9,0"
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                                        <Border Width="24" Height="24" CornerRadius="12" Background="{StaticResource SoftMoss}" Margin="0,0,8,0"
                                                                 TextElement.Foreground="{StaticResource Moss}">
-                                                            <Viewbox Width="14" Height="14">
+                                                            <Viewbox Width="13" Height="13">
                                                                 <Path Style="{StaticResource IconPath}" Data="{StaticResource IconImage}"/>
                                                             </Viewbox>
                                                         </Border>
-                                                        <TextBlock Text="写真の見せ方" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+                                                        <TextBlock Text="写真の見せ方・画質" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+                                                        <local:HelpTip Title="写真・動画素材の見せ方"
+                                                                       Text="・黒帯：周囲の余白を黒くして、写真全体を見せます。&#x0a;・ぼかし背景：写真をぼかして背景に敷き、余白を自然になくします。&#x0a;・画面いっぱい：画面いっぱいに広げます（端が少し切れることがあります）。&#x0a;・動画（MP4・MOV）素材が含まれる場合は、1枚の表示秒数分だけ中央付近を切り出して無音で流します（拡張版の動画作成ツールが必要）。"/>
                                                     </StackPanel>
-                                                    <TextBlock Text="動画の画面と形がちがう写真（横長の動画に縦長の写真など）を、どう収めるか選べます。"
-                                                               Style="{StaticResource Caption}" Margin="0,0,0,8"/>
                                                     <Label Content="写真の収め方" Target="{Binding ElementName=PhotoFitCombo}"/>
                                                     <ComboBox x:Name="PhotoFitCombo" AutomationProperties.Name="写真の収め方"
                                                               SelectedIndex="0" SelectionChanged="VideoEditorFieldChanged">
@@ -1672,41 +1750,36 @@
                                                         <ComboBoxItem Content="ぼかした背景で、写真全体を見せる（おすすめ）"/>
                                                         <ComboBoxItem Content="画面いっぱいに大きく見せる（はみ出た部分は切れます）"/>
                                                     </ComboBox>
-                                                    <TextBlock x:Name="PhotoFitHint" Style="{StaticResource Caption}" FontSize="12" Margin="0,0,0,8"
-                                                               Text="写真のまわりのすき間を黒くします。写真は切れません。"/>
-                                                    <CheckBox x:Name="KenBurnsCheck" Content="写真をゆっくり動かす（少しずつズーム・横に流れる）"
-                                                              Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
-                                                    <TextBlock x:Name="KenBurnsHint" Style="{StaticResource Caption}" FontSize="12" Margin="24,2,0,0"
-                                                               Text="止まった写真に動きがついて、ムービーらしくなります。書き出しには拡張版の動画作成ツールが必要です。"/>
-                                                    <CheckBox x:Name="BeatSyncCheck" Content="BGM のビートに合わせて写真を切り替える" Margin="0,10,0,0"
-                                                              Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
-                                                    <TextBlock x:Name="BeatSyncHint" Style="{StaticResource Caption}" FontSize="12" Margin="24,2,0,0" TextWrapping="Wrap"
-                                                               Text="BGM を付けて書き出すときに使います。曲のビートを PC の中で調べ、写真の切り替えを近くのビート（最大 1 秒）に合わせます。動画全体の長さは変わりません。プレビューにも反映されます。"/>
-                                                    <Label Content="書き出しの画質" Target="{Binding ElementName=ExportQualityCombo}" Margin="0,10,0,0"/>
+                                                    <TextBlock x:Name="PhotoFitHint" Visibility="Collapsed"/>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                                        <CheckBox x:Name="KenBurnsCheck" Content="写真をゆっくり動かす（少しずつズーム・横に流れる）"
+                                                                  Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
+                                                        <local:HelpTip Title="ゆっくりズーム"
+                                                                       Text="止まった写真にゆるやかな動きをつけて、ムービーらしく仕上げます。書き出しには拡張版の動画作成ツールが必要です。"/>
+                                                    </StackPanel>
+                                                    <TextBlock x:Name="KenBurnsHint" Style="{StaticResource Caption}" FontSize="12" Margin="28,2,0,0" Visibility="Collapsed"/>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                                        <CheckBox x:Name="BeatSyncCheck" Content="BGM のビートに合わせて写真を切り替える"
+                                                                  Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
+                                                        <local:HelpTip Title="BGM のビート同期"
+                                                                       Text="BGM付きで書き出す際、PC内で曲のビートを調べ、写真の切り替えを近くのビート（最大1秒）に合わせます。動画全体の長さは変わらず、プレビューにも反映されます。"/>
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                                        <Label Content="書き出しの画質" Target="{Binding ElementName=ExportQualityCombo}" Padding="0,4,0,4"/>
+                                                        <local:HelpTip Title="画質とファイルサイズの目安"
+                                                                       Text="1分あたりの目安（BGMを含む）：&#x0a;・軽量（720p）：約 25 MB（SNS・送信向け）&#x0a;・標準（1080p）：約 45 MB&#x0a;・高画質（1080p）：約 90 MB（保存向け）"/>
+                                                    </StackPanel>
                                                     <ComboBox x:Name="ExportQualityCombo" AutomationProperties.Name="書き出しの画質"
-                                                              SelectedIndex="1" SelectionChanged="VideoEditorFieldChanged">
-                                                        <ComboBoxItem Content="軽量（720p・SNS や送信向け、ファイルが小さい）"/>
+                                                              SelectedIndex="1" Margin="0" SelectionChanged="VideoEditorFieldChanged">
+                                                        <ComboBoxItem Content="軽量（720p・SNS や送信向け）"/>
                                                         <ComboBoxItem Content="標準（1080p）"/>
-                                                        <ComboBoxItem Content="高画質（1080p・保存向け、ファイルは標準の約 2 倍）"/>
+                                                        <ComboBoxItem Content="高画質（1080p・保存向け）"/>
                                                     </ComboBox>
-                                                    <TextBlock x:Name="ExportQualityHint" Style="{StaticResource Caption}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"
-                                                               Text="1 分あたりの目安：軽量 約 25 MB ・ 標準 約 45 MB ・ 高画質 約 90 MB（BGM を含む）。"/>
-                                                    <Grid Margin="0,10,0,0">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="Auto"/>
-                                                            <ColumnDefinition Width="*"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <Viewbox Width="14" Height="14" Margin="0,2,8,0" VerticalAlignment="Top" TextElement.Foreground="{StaticResource Muted}">
-                                                            <Path Style="{StaticResource IconPath}" Data="{StaticResource IconVideo}"/>
-                                                        </Viewbox>
-                                                        <TextBlock Grid.Column="1" Style="{StaticResource Caption}" TextWrapping="Wrap"
-                                                                   Text="動画（MP4・MOV）が選ばれたときは、1枚の表示秒数と同じ長さだけ、動画の真ん中あたりを切り出して流します（動画の音は入りません）。動画を書き出すときも拡張版の動画作成ツールが必要です。"/>
-                                                    </Grid>
                                                 </StackPanel>
                                             </Border>
 
                                             <!-- Opening Title Slide Card -->
-                                            <Border Style="{StaticResource InsetCard}" Padding="14,12" Margin="0,0,0,10">
+                                            <Border Style="{StaticResource InsetCard}" Padding="14,10" Margin="0,0,0,8">
                                                 <StackPanel>
                                                     <CheckBox x:Name="OpeningSlideCheck" Content="動画の前に文字スライド（オープニング）を入れる"
                                                               FontWeight="SemiBold" Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
@@ -1773,19 +1846,19 @@
                                             </Border>
 
                                             <!-- Chapter Divider Card -->
-                                            <Border Style="{StaticResource InsetCard}" Padding="14,12" Margin="0,0,0,10">
+                                            <Border Style="{StaticResource InsetCard}" Padding="14,10" Margin="0,0,0,8">
                                                 <StackPanel>
-                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                                        <Border Width="26" Height="26" CornerRadius="13" Background="{StaticResource SoftMoss}" Margin="0,0,9,0"
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                                        <Border Width="24" Height="24" CornerRadius="12" Background="{StaticResource SoftMoss}" Margin="0,0,8,0"
                                                                 TextElement.Foreground="{StaticResource Moss}">
-                                                            <Viewbox Width="14" Height="14">
+                                                            <Viewbox Width="13" Height="13">
                                                                 <Path Style="{StaticResource IconPath}" Data="{StaticResource IconBook}"/>
                                                             </Viewbox>
                                                         </Border>
                                                         <TextBlock Text="章タイトル（写真の間の区切りスライド）" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+                                                        <local:HelpTip Title="章タイトル（区切りスライド）"
+                                                                       Text="・日付ごと：2日以上にわたるとき、日付が変わる最初の写真の前に入ります。&#x0a;・何日目：最初の撮影日を「1日目」として数えます。&#x0a;・月ごと：月が変わる最初の写真の前に入ります。&#x0a;※ 個別の写真の前への追加・変更・削除は「再生順・写真文字」タブで行えます。"/>
                                                     </StackPanel>
-                                                    <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,8"
-                                                               Text="日付が変わるところに「8月12日」「2日目」などの区切りを自動で入れます。好きな写真の前に区切りを足す・文字を変える・外すのは「再生順・写真文字」タブで、写真を選んでからできます。"/>
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*"/>
@@ -1796,13 +1869,13 @@
                                                             <Label Content="自動で入れる区切り" Target="{Binding ElementName=ChapterModeCombo}"/>
                                                             <ComboBox x:Name="ChapterModeCombo" AutomationProperties.Name="自動で入れる区切り"
                                                                       SelectedIndex="0" SelectionChanged="VideoEditorFieldChanged">
-                                                                <ComboBoxItem Content="自動では入れない（自分で入れた区切りだけ）"/>
+                                                                <ComboBoxItem Content="自動では入れない（手動のみ）"/>
                                                                 <ComboBoxItem Content="日付が変わるところ（例：8月12日）"/>
                                                                 <ComboBoxItem Content="何日目か（例：1日目・2日目）"/>
                                                                 <ComboBoxItem Content="月が変わるところ（例：8月）"/>
                                                             </ComboBox>
-                                                            <TextBlock x:Name="ChapterModeHint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                                            <Grid Margin="0,6,0,0">
+                                                            <TextBlock x:Name="ChapterModeHint" Style="{StaticResource Caption}" Foreground="{StaticResource Moss}" FontWeight="Medium" Margin="0,0,0,4"/>
+                                                            <Grid Margin="0,2,0,0">
                                                                 <Grid.ColumnDefinitions>
                                                                     <ColumnDefinition Width="92"/>
                                                                     <ColumnDefinition Width="10"/>
@@ -1811,12 +1884,12 @@
                                                                 <StackPanel Grid.Column="0">
                                                                     <Label Content="表示秒数" Target="{Binding ElementName=ChapterDurationBox}"/>
                                                                     <TextBox x:Name="ChapterDurationBox" AutomationProperties.Name="区切りの表示秒数"
-                                                                             Text="2.0" TextChanged="VideoEditorTextChanged"/>
+                                                                             Text="2.0" Margin="0" TextChanged="VideoEditorTextChanged"/>
                                                                 </StackPanel>
                                                                 <StackPanel Grid.Column="2">
                                                                     <Label Content="背景テーマ" Target="{Binding ElementName=ChapterThemeCombo}"/>
                                                                     <ComboBox x:Name="ChapterThemeCombo" AutomationProperties.Name="区切りの背景テーマ"
-                                                                              SelectedIndex="0" SelectionChanged="VideoEditorFieldChanged">
+                                                                              SelectedIndex="0" Margin="0" SelectionChanged="VideoEditorFieldChanged">
                                                                         <ComboBoxItem Content="ダーク（落ち着いた黒）"/>
                                                                         <ComboBoxItem Content="あたたか（クリーム）"/>
                                                                         <ComboBoxItem Content="フォレスト（深緑）"/>
@@ -1844,7 +1917,7 @@
                                             </Border>
 
                                             <!-- Ending Title Slide Card -->
-                                            <Border Style="{StaticResource InsetCard}" Padding="14,12" Margin="0,0,0,10">
+                                            <Border Style="{StaticResource InsetCard}" Padding="14,10" Margin="0,0,0,8">
                                                 <StackPanel>
                                                     <CheckBox x:Name="EndingSlideCheck" Content="動画の後ろに文字スライド（エンディング）を入れる"
                                                               FontWeight="SemiBold" Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
@@ -1943,123 +2016,133 @@
                         </local:Card>
 
                         <!-- Right: Export Panel -->
-                        <local:Card Grid.Column="2" Padding="16" VerticalAlignment="Top">
+                        <local:Card Grid.Column="2" Padding="14" VerticalAlignment="Top">
                             <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
                                 <StackPanel>
-                                    <TextBlock Text="動画（MP4）を保存" Style="{StaticResource Section}" Margin="0,0,0,10"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <TextBlock Text="動画（MP4）を保存" Style="{StaticResource Section}" Margin="0" VerticalAlignment="Center"/>
+                                        <local:HelpTip Title="MP4保存について"
+                                                       Text="・既存の同名ファイルは上書きせず保護します。&#x0a;・OneDrive等の同期フォルダーに保存すると、クラウドへ自動転送される場合があります。&#x0a;・元の写真やBGMファイルは変更されません。"/>
+                                    </StackPanel>
 
                                     <!-- Status / Blocking Notice Banner -->
-                                    <Border x:Name="ExportReadinessCard" Style="{StaticResource ToneBanner}" Padding="12,10" Margin="0,0,0,12">
+                                    <Border x:Name="ExportReadinessCard" Style="{StaticResource ToneBanner}" Padding="10,8" Margin="0,0,0,10">
                                         <StackPanel>
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="*"/>
                                                 </Grid.ColumnDefinitions>
-                                                <Viewbox Width="16" Height="16" Margin="0,2,9,0" VerticalAlignment="Top">
+                                                <Viewbox Width="15" Height="15" Margin="0,2,8,0" VerticalAlignment="Top">
                                                     <Path Style="{StaticResource ToneIcon}"/>
                                                 </Viewbox>
-                                                <TextBlock x:Name="ExportExplanation" Grid.Column="1" Text="順番を確認して、下のボタンから動画を保存できます。"
-                                                           Style="{StaticResource ToneBody}" FontSize="13" TextWrapping="Wrap" LineHeight="20"/>
+                                                <TextBlock x:Name="ExportExplanation" Grid.Column="1" Text="準備OK！下のボタンから動画（MP4）を保存できます。"
+                                                           Style="{StaticResource ToneBody}" FontSize="12.5" TextWrapping="Wrap" LineHeight="18"/>
                                             </Grid>
                                             <Button x:Name="OpenNoticesButton" Content="確認が必要な項目を見る →" Style="{StaticResource SoftButton}"
-                                                    Click="OpenNotices" HorizontalAlignment="Left" Margin="0,6,0,0" MinHeight="30" Padding="10,4"
+                                                    Click="OpenNotices" HorizontalAlignment="Left" Margin="0,6,0,0" MinHeight="28" Padding="9,3"
                                                     Visibility="Collapsed"/>
                                         </StackPanel>
                                     </Border>
 
                                     <!-- Optional BGM Card -->
-                                    <Border Style="{StaticResource InsetCard}" Padding="12,10" Margin="0,0,0,14">
+                                    <Border Style="{StaticResource InsetCard}" Padding="11,9" Margin="0,0,0,10">
                                         <StackPanel>
-                                            <Grid>
+                                            <Grid Margin="0,0,0,6">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="*"/>
                                                 </Grid.ColumnDefinitions>
-                                                <Border Width="30" Height="30" CornerRadius="15" Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}"
-                                                        BorderThickness="1" Margin="0,0,10,0" VerticalAlignment="Top" TextElement.Foreground="{StaticResource Moss}">
-                                                    <Viewbox Width="15" Height="15">
+                                                <Border Width="28" Height="28" CornerRadius="14" Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}"
+                                                        BorderThickness="1" Margin="0,0,9,0" VerticalAlignment="Top" TextElement.Foreground="{StaticResource Moss}">
+                                                    <Viewbox Width="14" Height="14">
                                                         <Path Style="{StaticResource IconPath}" Data="{StaticResource IconMusic}"/>
                                                     </Viewbox>
                                                 </Border>
                                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                    <TextBlock Text="BGM（音楽・任意）" FontWeight="SemiBold" FontSize="13"/>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="BGM（音楽・任意）" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center"/>
+                                                        <local:HelpTip Title="BGM（音楽）の仕様"
+                                                                       Text="・MP3・M4A・FLAC・WAV に対応しています。&#x0a;・最大5曲まで続けて流せます。&#x0a;・動画の終わり2秒は自動でフェードアウトします。"/>
+                                                    </StackPanel>
                                                     <TextBlock x:Name="MusicText" Text="BGM なし（無音）" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis"
                                                                TextWrapping="NoWrap" FontWeight="Medium" Foreground="{StaticResource InkSecondary}" AutomationProperties.Name="BGM"/>
                                                 </StackPanel>
                                             </Grid>
-                                            <TextBlock x:Name="MusicExplanation" Style="{StaticResource Caption}" FontSize="12" Margin="0,4,0,7"/>
+                                            <TextBlock x:Name="MusicExplanation" Style="{StaticResource Caption}" FontSize="11.5" Margin="0,0,0,6" Visibility="Collapsed"/>
                                             <WrapPanel>
-                                                <Button x:Name="MusicButton" Content="音楽ファイルを選ぶ" MinHeight="32" Padding="11,4" Margin="0,0,6,0" Click="ChooseMusic"/>
-                                                <Button x:Name="ClearMusicButton" Content="BGM を外す" Style="{StaticResource GhostButton}" MinHeight="32" Margin="0" Click="ClearMusic"/>
+                                                <Button x:Name="MusicButton" Content="音楽ファイルを選ぶ" MinHeight="30" Padding="10,3" Margin="0,0,5,0" FontSize="13" Click="ChooseMusic"/>
+                                                <Button x:Name="ClearMusicButton" Content="外す" Style="{StaticResource GhostButton}" MinHeight="30" Padding="8,3" Margin="0" Click="ClearMusic"/>
                                             </WrapPanel>
                                             <Button x:Name="FitBgmCountButton" Content="BGM の長さに合わせて枚数を調整"
-                                                    Style="{StaticResource SoftButton}" MinHeight="30" Padding="10,3" Margin="0,6,0,0"
+                                                    Style="{StaticResource SoftButton}" MinHeight="28" Padding="9,2" Margin="0,6,0,0" FontSize="12.5"
                                                     HorizontalAlignment="Left" Visibility="Collapsed" Click="FitCountToBgmFromTimeline"/>
 
                                             <!-- More tracks and fine BGM settings -->
-                                            <StackPanel x:Name="MusicDetailsPanel" Visibility="Collapsed" Margin="0,8,0,0">
-                                                <TextBlock x:Name="ExtraMusicText" Style="{StaticResource Caption}" FontSize="12"
+                                            <StackPanel x:Name="MusicDetailsPanel" Visibility="Collapsed" Margin="0,6,0,0">
+                                                <TextBlock x:Name="ExtraMusicText" Style="{StaticResource Caption}" FontSize="11.5"
                                                            TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,4"
                                                            AutomationProperties.Name="続けて流す曲"/>
                                                 <WrapPanel>
-                                                    <Button x:Name="AddMusicButton" Content="続けて流す曲を追加" Style="{StaticResource ChipButton}"
+                                                    <Button x:Name="AddMusicButton" Content="曲を追加" Style="{StaticResource ChipButton}"
                                                             local:UiHints.Icon="{StaticResource IconPlus}"
-                                                            Click="AddMusic" ToolTip="1曲目のあとに続けて流す曲を追加します（全部で5曲まで）"/>
-                                                    <Button x:Name="RemoveLastMusicButton" Content="最後に追加した曲を外す" Style="{StaticResource ChipButton}"
+                                                            Click="AddMusic" ToolTip="1曲目のあとに続けて流す曲を追加します（最大5曲）"/>
+                                                    <Button x:Name="RemoveLastMusicButton" Content="最後の曲を外す" Style="{StaticResource ChipButton}"
                                                             Click="RemoveLastMusic" Visibility="Collapsed"/>
                                                 </WrapPanel>
-                                                <Expander x:Name="MusicOptionsExpander" Header="BGM の細かい設定（音量・開始位置・くり返し）"
-                                                          IsExpanded="False" Margin="0,6,0,0">
-                                                    <StackPanel Margin="0,4,0,0">
-                                                        <Label Content="曲の何秒目から流すか（秒）" Target="{Binding ElementName=MusicStartBox}"/>
+                                                <Expander x:Name="MusicOptionsExpander" Header="BGM の細かい設定"
+                                                          IsExpanded="False" Margin="0,4,0,0">
+                                                    <StackPanel Margin="0,2,0,0">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Label Content="開始位置（秒）" Target="{Binding ElementName=MusicStartBox}" Padding="0,2,0,4"/>
+                                                            <local:HelpTip Title="曲の開始位置" Text="前奏を飛ばしたいときに秒数を指定します。0 のままなら最初から流れます。"/>
+                                                        </StackPanel>
                                                         <TextBox x:Name="MusicStartBox" AutomationProperties.Name="曲の開始位置（秒）" Text="0"
+                                                                 MinHeight="32" Padding="9,4" Margin="0,0,0,6"
                                                                  local:UiHints.Placeholder="0" TextChanged="MusicOptionsChanged"/>
-                                                        <TextBlock Text="前奏を飛ばしたいときなどに。0 のままなら曲の最初から流れます。"
-                                                                   Style="{StaticResource Caption}" FontSize="11" Margin="0,0,0,6"/>
-                                                        <Label x:Name="MusicVolumeLabel" Content="音量：100%" Target="{Binding ElementName=MusicVolumeSlider}"/>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Label x:Name="MusicVolumeLabel" Content="音量：100%" Target="{Binding ElementName=MusicVolumeSlider}" Padding="0,2,0,2"/>
+                                                            <local:HelpTip Title="BGMの音量" Text="100% が元の音量です。小さめにすると落ち着いた雰囲気になります。"/>
+                                                        </StackPanel>
                                                         <Slider x:Name="MusicVolumeSlider" AutomationProperties.Name="BGMの音量" Minimum="10" Maximum="200"
                                                                 Value="100" TickFrequency="10" IsSnapToTickEnabled="True" SmallChange="10" LargeChange="20"
-                                                                ValueChanged="MusicVolumeChanged" Margin="0,0,0,2"/>
-                                                        <TextBlock Text="100% が元の音量です。小さめにすると、落ち着いた雰囲気になります。"
-                                                                   Style="{StaticResource Caption}" FontSize="11" Margin="0,0,0,6"/>
-                                                        <CheckBox x:Name="MusicLoopCheck" Content="曲が動画より短いときは、くり返して流す"
-                                                                  Checked="MusicOptionsToggled" Unchecked="MusicOptionsToggled"/>
-                                                        <TextBlock Text="オフのときは、曲が終わったあと無音になります。最後の2秒はどちらも自然に小さくなります。"
-                                                                   Style="{StaticResource Caption}" FontSize="11" Margin="24,2,0,0"/>
+                                                                ValueChanged="MusicVolumeChanged" Margin="0,0,0,6"/>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <CheckBox x:Name="MusicLoopCheck" Content="短いときはくり返し流す"
+                                                                      Checked="MusicOptionsToggled" Unchecked="MusicOptionsToggled"/>
+                                                            <local:HelpTip Title="BGMのくり返し" Text="オフのときは曲が終わったあと無音になります。最後の2秒はどちらも自然に小さくなります。"/>
+                                                        </StackPanel>
                                                     </StackPanel>
                                                 </Expander>
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>
 
-                                    <Button x:Name="ExportPreviewButton" Content="書き出す前にプレビューで確認" Style="{StaticResource SoftButton}"
+                                    <Button x:Name="ExportPreviewButton" Content="プレビューで確認" Style="{StaticResource SoftButton}"
                                             local:UiHints.Icon="{StaticResource IconPlay}"
-                                            HorizontalAlignment="Stretch" MinHeight="38" Click="OpenPreview" Margin="0,0,0,8"
-                                            ToolTip="BGM や切替アニメーションも含めて、だいたいの仕上がりを再生します"/>
+                                            HorizontalAlignment="Stretch" MinHeight="36" Click="OpenPreview" Margin="0,0,0,7"
+                                            ToolTip="BGM や切替アニメーションも含めて仕上がりを再生します"/>
                                     <!-- Main Export CTA (Always prominent and reachable at 900x620) -->
                                     <Button x:Name="ExportButton" Content="動画を保存する（MP4書き出し）" Style="{StaticResource Primary}"
                                             local:UiHints.Icon="{StaticResource IconExport}"
-                                            HorizontalAlignment="Stretch" MinHeight="46" FontSize="14" Click="StartExport" Margin="0,0,0,6"/>
-                                    <TextBlock Text="※ OneDriveなどの同期フォルダーに保存すると、クラウドに自動転送される場合があります。"
-                                               Style="{StaticResource Caption}" FontSize="11" Margin="0,0,0,10"/>
+                                            HorizontalAlignment="Stretch" MinHeight="44" FontSize="14" Click="StartExport" Margin="0"/>
 
-                                    <!-- Video Tool (FFmpeg) Setup Section -->
-                                    <Border x:Name="EncoderCard" Style="{StaticResource ToneBanner}" Padding="12,9">
+                                    <!-- Video Tool (FFmpeg) Setup Section (hidden in personal_local once verified) -->
+                                    <Border x:Name="EncoderCard" Style="{StaticResource ToneBanner}" Padding="10,7" Margin="0,8,0,0">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <Viewbox Width="15" Height="15" Margin="0,0,9,0" VerticalAlignment="Center" TextElement.Foreground="{StaticResource Muted}">
+                                            <Viewbox Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" TextElement.Foreground="{StaticResource Muted}">
                                                 <Path Style="{StaticResource IconPath}" Data="{StaticResource IconFilm}"/>
                                             </Viewbox>
-                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
-                                                <TextBlock Text="動画作成ツール（FFmpeg）" FontWeight="SemiBold" FontSize="12"/>
-                                                <TextBlock x:Name="EncoderText" Text="確認中..." Style="{StaticResource Caption}" FontSize="12" Margin="0,2,0,0"/>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0">
+                                                <TextBlock Text="動画作成ツール" FontWeight="SemiBold" FontSize="11.5"/>
+                                                <TextBlock x:Name="EncoderText" Text="確認中..." Style="{StaticResource Caption}" FontSize="11" Margin="0,1,0,0"/>
                                             </StackPanel>
-                                            <Button x:Name="EncoderButton" Grid.Column="2" Content="フォルダー指定" MinHeight="30" Padding="10,4"
+                                            <Button x:Name="EncoderButton" Grid.Column="2" Content="指定" MinHeight="28" Padding="9,3" FontSize="12"
                                                     Margin="0" VerticalAlignment="Center" Click="ConfigureEncoder"
                                                     ToolTip="書き出し用の FFmpeg フォルダーを指定します"/>
                                         </Grid>
@@ -2243,11 +2326,15 @@
                                             </Viewbox>
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                            <TextBlock x:Name="SimpleFolderTitle" Text="写真が入っているフォルダーを選んでください"
-                                                       FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock x:Name="SimpleFolderTitle" Text="写真が入っているフォルダーを選んでください"
+                                                           FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                                <local:HelpTip Title="写真の読み込みについて"
+                                                               Text="・対応形式：写真（JPEG・PNG・HEIC）、動画（MP4・MOV）&#x0a;・PC内だけで処理され、元のファイルが変更・削除されることはありません。"/>
+                                            </StackPanel>
                                             <TextBlock x:Name="SimpleFolderDesc"
-                                                       Text="PCの中の写真や動画（JPEG・PNG・HEIC・MP4・MOV）を自動で読み込みます。元のファイルが変更・削除されることはありません。"
-                                                       Style="{StaticResource Body}" Margin="0,6,0,0"/>
+                                                       Text="PC本体や外付けドライブの写真フォルダーを自動で読み込みます。"
+                                                       Style="{StaticResource Body}" Margin="0,4,0,0"/>
                                         </StackPanel>
                                     </Grid>
 
@@ -2323,7 +2410,8 @@
                                                     </Border>
                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="14"/>
-                                                        <TextBlock Text="{Binding Counts}" Style="{StaticResource Caption}" FontSize="11"/>
+                                                        <TextBlock Text="{Binding Counts}" Style="{StaticResource Caption}" FontSize="11"
+                                                                   Visibility="{Binding HasIssueCounts, Converter={StaticResource BoolToVis}}"/>
                                                     </StackPanel>
                                                     <TextBlock Grid.Column="2" Text="{Binding Status}" Style="{StaticResource Caption}"
                                                                VerticalAlignment="Center" Margin="10,0,0,0"/>
@@ -2340,11 +2428,13 @@
                     <!-- SIMPLE MODE STEP 2: PERIOD, COUNT, LAYOUT & BGM           -->
                     <!-- ========================================================= -->
                     <ScrollViewer x:Name="SimpleSettingsPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Focusable="False">
-                        <local:Card MaxWidth="780" HorizontalAlignment="Stretch" Padding="28,24">
+                        <local:Card MaxWidth="780" HorizontalAlignment="Stretch" Padding="24,20">
                             <StackPanel>
-                                <TextBlock Text="期間と動画の長さを決めましょう" FontSize="20" FontWeight="SemiBold"/>
-                                <TextBlock Text="期間内の写真を優先し、目標枚数に足りない分は撮影日時が不明な写真からも選びます。"
-                                           Style="{StaticResource Body}" Margin="0,4,0,16"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <TextBlock Text="期間と動画の長さを決めましょう" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <local:HelpTip Title="自動選出のしくみ"
+                                                   Text="・期間内の写真を優先し、目標枚数に足りない分は撮影日時不明の写真からも補います。&#x0a;・写真は見切れないように画面サイズに合わせて自動で収めます。"/>
+                                </StackPanel>
 
                                 <!-- 1. Date Range -->
                                 <Label Content="① 振り返る期間（撮影日・空欄は指定なし）"/>
@@ -2416,7 +2506,6 @@
                                             <ComboBoxItem Content="縦長（スマホ向け　9:16）"/>
                                             <ComboBoxItem Content="正方形（SNS向け　1:1）"/>
                                         </ComboBox>
-                                        <TextBlock Text="写真全体が見切れないように自動で収めます。" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </Grid>
 
@@ -2622,7 +2711,7 @@
                         </local:Card>
 
                         <!-- Bottom: Photo Selection & Confirmation Card -->
-                        <local:Card Grid.Row="1" Padding="18,16">
+                        <local:Card Grid.Row="1" Padding="16,12">
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
@@ -2631,26 +2720,25 @@
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
 
-                                <Grid Margin="0,0,0,10">
+                                <Grid Margin="0,0,0,6">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Text="写真の確認・入れ替え"
-                                                   Style="{StaticResource Section}" Margin="0"/>
-                                        <TextBlock x:Name="SimpleSlotsHint"
-                                                   Text="全体を見ながら、動画に入れる写真・外す写真を選べます。外した写真も「動画に入れる」でいつでも戻せます。"
-                                                   Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="写真の確認・入れ替え" Style="{StaticResource Section}" Margin="0" VerticalAlignment="Center"/>
+                                        <local:HelpTip Title="写真の入れ替え方法"
+                                                       Text="・写真を外すと、代わりの候補が自動で選ばれます。&#x0a;・外した写真も「動画に入れる」でいつでも戻せます。&#x0a;・写真をダブルクリックすると拡大表示できます。"/>
+                                        <TextBlock x:Name="SimpleSlotsHint" Visibility="Collapsed"/>
                                     </StackPanel>
                                     <WrapPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,0,0">
                                         <Button x:Name="SimpleUndoButton" Content="元に戻す"
                                                 local:UiHints.Icon="{StaticResource IconUndo}"
-                                                Style="{StaticResource GhostButton}" MinHeight="30" Padding="8,3" Margin="0,0,4,0"
+                                                Style="{StaticResource GhostButton}" MinHeight="28" Padding="8,2" Margin="0,0,4,0"
                                                 Click="SimpleUndoClicked" ToolTip="直前の変更を取り消します（Ctrl+Z）"/>
                                         <Button x:Name="SimpleReselectButton" Content="自動で選び直す"
                                                 local:UiHints.Icon="{StaticResource IconSparkle}"
-                                                Style="{StaticResource GhostButton}" MinHeight="30" Padding="9,3" Margin="0"
+                                                Style="{StaticResource GhostButton}" MinHeight="28" Padding="9,2" Margin="0"
                                                 Click="SimpleReselectClicked"/>
                                     </WrapPanel>
                                 </Grid>
@@ -2706,7 +2794,7 @@
                                 </StackPanel>
 
                                 <!-- Selected Photo Action Bar & Detailed Mode Link -->
-                                <Border Grid.Row="3" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,6,0,0">
+                                <Border Grid.Row="3" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,4,0,0">
                                     <Grid>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto"/>
@@ -2716,33 +2804,33 @@
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="SimpleSelectedPhotoText" Grid.ColumnSpan="2" Text="写真を選ぶと、動画に入れる・外す・大きく見るができます。"
-                                                   Style="{StaticResource Caption}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,0,0,8"/>
+                                        <TextBlock x:Name="SimpleSelectedPhotoText" Grid.ColumnSpan="2" Text="写真を選ぶと入れ替え・拡大確認ができます"
+                                                   Style="{StaticResource Caption}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,0,0,4"/>
                                         <WrapPanel Grid.Row="1" VerticalAlignment="Center">
                                             <Button x:Name="SimpleIncludePhotoButton" Content="動画に入れる"
                                                     local:UiHints.Icon="{StaticResource IconPlus}"
-                                                    Style="{StaticResource SoftButton}" MinHeight="34" Padding="12,4"
+                                                    Style="{StaticResource SoftButton}" MinHeight="32" Padding="11,3" Margin="0,0,6,2"
                                                     Click="SimpleIncludeSelectedPhoto"
                                                     ToolTip="選んだ写真を動画に入れます（外した写真もここから戻せます）"/>
                                             <Button x:Name="SimpleExcludePhotoButton" Content="この写真を外す"
                                                     local:UiHints.Icon="{StaticResource IconMinus}"
-                                                    Style="{StaticResource DangerSubtleButton}" MinHeight="34" Padding="12,4"
+                                                    Style="{StaticResource DangerSubtleButton}" MinHeight="32" Padding="11,3" Margin="0,0,6,2"
                                                     Click="SimpleExcludeSelectedPhoto"
                                                     ToolTip="選んだ写真を動画から外し、別の写真を自動で入れます"/>
                                             <Button x:Name="SimpleResetPhotoButton" Content="自動に戻す"
                                                     local:UiHints.Icon="{StaticResource IconRefresh}"
-                                                    Style="{StaticResource GhostButton}" MinHeight="34" Padding="10,4"
+                                                    Style="{StaticResource GhostButton}" MinHeight="32" Padding="9,3" Margin="0,0,4,2"
                                                     Click="SimpleResetSelectedPhoto"
                                                     ToolTip="手動で入れた・外した指定を取り消しておまかせに戻します"/>
                                             <Button x:Name="SimpleZoomPhotoButton" Content="大きく見る"
                                                     local:UiHints.Icon="{StaticResource IconZoom}"
-                                                    Style="{StaticResource GhostButton}" MinHeight="34" Padding="10,4"
+                                                    Style="{StaticResource GhostButton}" MinHeight="32" Padding="9,3" Margin="0,0,0,2"
                                                     Click="SimpleZoomSelectedPhoto"/>
                                         </WrapPanel>
                                         <Button x:Name="SimpleSwitchToDetailedButton" Grid.Row="1" Grid.Column="1"
                                                 Content="切替・文字入れなど細かく編集する →"
-                                                Style="{StaticResource LinkButton}" MinHeight="34" Padding="10,4" Margin="8,0,0,6"
-                                                VerticalAlignment="Top" Click="SwitchToDetailedMode"/>
+                                                Style="{StaticResource LinkButton}" MinHeight="32" Padding="10,3" Margin="8,0,0,2"
+                                                VerticalAlignment="Center" Click="SwitchToDetailedMode"/>
                                     </Grid>
                                 </Border>
                             </Grid>

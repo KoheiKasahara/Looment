@@ -89,6 +89,7 @@ public partial class MainWindow : Window
         LinkPresetChips(SimpleTargetCount, SimpleCountPresets);
         UiPreferencesData initialPrefs = _preferences.Load();
         ApplyCatalogViewMode(initialPrefs.CatalogGridView, save: false);
+        ApplyTimelineViewMode(initialPrefs.TimelineGridView, save: false);
         ApplySimpleMode(initialPrefs.SimpleMode, save: false);
         UpdateDurationPreview();
         UpdateControls();
@@ -698,6 +699,10 @@ public partial class MainWindow : Window
         SaveEventButton.IsEnabled = editable;
         CatalogFilter.IsEnabled = project && _view!.Plan is not null;
         CatalogViewModeButton.IsEnabled = active;
+        if (TimelineViewModeButton is not null)
+        {
+            TimelineViewModeButton.IsEnabled = active;
+        }
         PrevCatalogButton.IsEnabled = active && _catalogPages.CanGoBack;
         NextCatalogButton.IsEnabled = active && _catalogPages.Next is not null;
         NoticeUseSlotCountButton.IsEnabled = TimelineUseSlotCountButton.IsEnabled = project;

@@ -48,17 +48,15 @@ public partial class MainWindow
             : "写真一覧を更新";
         LocalSourceGuidance.Text = _localSources switch
         {
-            null => "接続の確認が終わるとフォルダーを選べます。",
-            { State: "privacy_gate_pending" } => "個人フォルダーの登録は無効です。サンプル写真フォルダーをお試しいただけます。",
-            { State: "personal_local" } when _view is null => "まずは「① はじめに」からプロジェクトを開いてください。",
+            null => "接続を確認中...",
+            { State: "privacy_gate_pending" } => "個人フォルダーの登録は無効です（サンプルをお試しください）",
+            { State: "personal_local" } when _view is null => "「① はじめに」からプロジェクトを開いてください",
             { State: "personal_local" } when _localSources.SourceId is null =>
-                "OneDrive等の同期フォルダー以外（PC本体や外付けHDDに保存された写真フォルダー）を選びます。あとから別のフォルダーも追加できます。",
-            { State: "personal_local" } when _localSources.CanAddMore =>
-                $"{_localSources.All.Count} 個のフォルダーを登録済みです（最大 {_localSources.MaxSources} 個）。「別のフォルダーも追加」で増やせます。",
+                $"未登録（最大 {_localSources.MaxSources} 個まで登録可）",
             { State: "personal_local" } =>
-                $"登録できるフォルダーは {_localSources.MaxSources} 個までです。使わないフォルダーは「このフォルダーを外す」で一覧から外せます。",
-            _ when _view is null => "試験用フォルダーを登録するには、プロジェクトを開いてください。",
-            _ => "許可されたフォルダーを登録・再指定できます。"
+                $"登録済み：{_localSources.All.Count} / {_localSources.MaxSources} 個",
+            _ when _view is null => "プロジェクトを開いてください",
+            _ => "フォルダーを登録・再指定できます"
         };
     }
 
