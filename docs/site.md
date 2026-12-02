@@ -7,6 +7,9 @@
 ```text
 site/
   index.html                     紹介ページ本体（CSS・JS・CC0 サンプル縮小画像を内蔵）
+  images/
+    promo-movie.mp4              30秒の紹介ムービー（H.264 / AAC、X 投稿用と共通）
+    promo-poster.jpg             紹介ムービーのサムネイル画像（poster 属性用）
   fonts/
     shippori-mincho-700.woff2    Shippori Mincho Bold サブセット
     zen-kaku-gothic-new-*.woff2  Zen Kaku Gothic New (400 / 500 / 700) サブセット
@@ -40,6 +43,7 @@ window.LOOMENT_MEDIA = {
 
 | 設定キー | 推奨ファイルパス | 用途・推奨サイズ |
 | --- | --- | --- |
+| `promoVideo` | `./images/promo-movie.mp4` | 30秒紹介ムービー枠で再生する紹介 MP4（H.264 / AAC、1920×1080・約 30 秒） |
 | `sampleVideo` | `./images/sample-movie.mp4` | 試写室で再生するサンプル MP4（H.264、15〜25 秒程度） |
 | `screenSimple` | `./images/screen-simple.png` | かんたんモード「ステップ 3/3 確認して保存」（約 1280×800） |
 | `screenReview` | `./images/screen-review.png` | 詳細モード「ステップ 4/5 写真を選ぶ」（約 1280×800） |
@@ -48,6 +52,7 @@ window.LOOMENT_MEDIA = {
 
 - 使わない枠は空文字列（`""`）のままにしておくと不要な通信（404）が発生せず、内蔵の画面イメージが表示されます。
 - `./` で始まる相対パスを設定した場合、`pages.yml` の `verify` ジョブが対象ファイルの存在を自動で検査します。
+- 紹介ムービー（`site/images/promo-movie.mp4`）のシーン構成・再書き出し手順・SNS 投稿文テンプレートは [紹介ムービーと SNS 投稿案内](promo-video.md) を参照してください。
 
 ## 公開とデプロイの仕組み
 

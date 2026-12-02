@@ -53,7 +53,7 @@ WPF のアプリは NuGet パッケージを使っていません。
 
 - H.264・HEVC・AAC にはコーデックの特許があり、著作権のライセンスとは別に扱われます。Looment は H.264・AAC のエンコードに Windows の Media Foundation を使い、FFmpeg のソフトウェアエンコーダーは含めていません。動画素材（H.264・HEVC）の書き出し時のデコードには、FFmpeg のソフトウェアデコーダーを使います。
 - Looment 本体（配布 ZIP）は音楽・写真・フォントを同梱しません。BGM は利用者が選んだローカルのファイルだけを使い、文字は Windows のフォントで描きます。
-- GitHub Pages で公開する紹介ページ（[`site/`](../site/)、配布 ZIP には含めない）には、外部サーバーへの通信を避けるため SIL Open Font License 1.1 のサブセット Web フォント（Shippori Mincho・Zen Kaku Gothic New・JetBrains Mono、許諾文は `site/fonts/OFL-*.txt`）と CC0（Public Domain）の縮小サンプル画像を収録しています（[紹介ページ](site.md)）。
+- GitHub Pages で公開する紹介ページ（[`site/`](../site/)、配布 ZIP には含めない）には、外部サーバーへの通信を避けるため SIL Open Font License 1.1 のサブセット Web フォント（Shippori Mincho・Zen Kaku Gothic New・JetBrains Mono、許諾文は `site/fonts/OFL-*.txt`）と CC0（Public Domain）の縮小サンプル画像、および 30 秒の紹介動画（`site/images/promo-movie.mp4`）を収録しています。紹介動画の BGM には Kevin MacLeod 演奏の *"Gymnopedie No. 1"*（`incompetech.com`、Creative Commons Attribution 4.0 / CC BY 4.0）を使用し、紹介ページ下部にクレジットを表示しています（[紹介ページ](site.md)）。
 - テスト用の画像・動画・音声はすべて合成データです。ほとんどはテストの中で生成し、リポジトリに置いている 2 枚の小さな画像も計算で作ったものです。
 
 ## 第三者のコードの取り込み

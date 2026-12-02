@@ -20,6 +20,7 @@
 - [テストと検証](testing.md) — `check.py`、クレートのテスト、WPF の受入テスト、実ホストの結合テスト
 - [公開リリース手順](release.md) — 版の更新、配布 ZIP の作成、リリースごとの確認、GitHub Releases への公開
 - [紹介ページ（GitHub Pages）](site.md) — `site/` の構成、外部通信ゼロの方針、版の更新と画面差し替え手順
+- [紹介ムービーと SNS 投稿案内](promo-video.md) — 30 秒紹介動画（`site/images/promo-movie.mp4`）の構成・更新手順、X 投稿テンプレート
 - [配布前監査](release-audit.md) — SBOM、第三者表示、ネイティブコードの監査
 - [ライセンスと第三者ソフトウェア](licenses.md) — 同梱物のライセンスと考え方
 
