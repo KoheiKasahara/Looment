@@ -7,9 +7,13 @@
             "command": "pwsh.exe",
             "args": [
                 "-NoProfile",
+                "-ExecutionPolicy", "Bypass",
                 "-File",
                 "${workspaceFolder}/tools/dev/Build-DesktopDebug.ps1"
             ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
             "problemMatcher": "$msCompile"
         }
     ]

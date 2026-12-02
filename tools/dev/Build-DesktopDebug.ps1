@@ -13,7 +13,12 @@ $project = Join-Path $Repo 'desktop/windows/Looment.Desktop.csproj'
 $nugetConfig = Join-Path $PSScriptRoot 'NuGet.offline.config'
 $dotnet = (Get-Command dotnet.exe -CommandType Application -TotalCount 1).Source
 
-$stage = Select-PackageStage
+$stage = Select-PackageStage -AllowMissing
+if (!$stage) {
+    Write-Host 'No local development build found. Building Looment and its native components.'
+    & (Join-Path $PSScriptRoot 'Build.ps1')
+    $stage = Select-PackageStage
+}
 $package = Assert-LocalPath (Join-Path $stage.Directory 'app')
 $nativeFiles = $Artifacts | Where-Object { $_ -clike 'looment-*.exe' }
 foreach ($name in $nativeFiles) {
