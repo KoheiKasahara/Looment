@@ -7,6 +7,8 @@
 ```text
 site/
   index.html                     紹介ページ本体（CSS・JS・CC0 サンプル縮小画像を内蔵）
+  robots.txt                     クローラー向けのサイトマップ案内
+  sitemap.xml                    紹介ページの正規URL
   fonts/
     shippori-mincho-700.woff2    Shippori Mincho Bold サブセット
     zen-kaku-gothic-new-*.woff2  Zen Kaku Gothic New (400 / 500 / 700) サブセット

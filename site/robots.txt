@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://looment.kasapg.com/sitemap.xml
