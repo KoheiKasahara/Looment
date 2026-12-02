@@ -84,31 +84,25 @@
 - Rust 1.100.0（`x86_64-pc-windows-gnu`）と MinGW-w64 のツールチェーン（`gcc.exe`・`ar.exe`・`dlltool.exe`）
 - BGM 構成の検証済み FFmpeg 9.1（[エンコーダー](docs/encoder.md) の手順でビルドし、`out/encoder` に配置）
 
-### ビルド・起動・発行
-
-Windows のターミナルでリポジトリのルートを開き、次のバッチを実行します。
-
-| バッチ | 動作 |
-| --- | --- |
-| `tools\Build.bat` | WPF と Rust 製のホスト・ワーカーをビルドし、FFmpeg と一緒に `out/local-demo/<ビルド>/app/` に出力します。 |
-| `tools\Launch.bat` | 最新ビルドのファイルとランタイムを検証してから起動します。 |
-| `tools\Publish.bat` | 検証済みのビルドから配布 ZIP を作り、`out/release/` に出力します。引数と事前準備は[公開リリース手順](docs/release.md)を参照してください。 |
+### ビルドと起動
 
 ```powershell
-.\tools\Build.bat
-.\tools\Launch.bat
+pwsh -NoProfile -File tools/dev/Build.ps1
+pwsh -NoProfile -File tools/dev/Launch.ps1
 ```
 
-- FFmpeg を `out/encoder` 以外に置いた場合は、`Build.bat -EncoderDirectory <フォルダー>` で指定します。ツールチェーンのパスは `-CargoHome`、`-RustupHome`、`-GnuBin`、`-DotnetSdk`、`-RuntimeRoot` で指定できます。
-- 特定のビルドを起動する場合は、`Launch.bat -Build <フォルダー名>` を実行します。リポジトリ直下の `Launch.bat` もダブルクリックで使えます。
+- `Build.ps1` は WPF アプリと Rust 製のホスト・ワーカーを同じリビジョンからビルドし、`out/local-demo/<revision>-<timestamp>-<id>/app/` に FFmpeg を含む一式を出力します。FFmpeg を `out/encoder` 以外に置いた場合は `-EncoderDirectory <フォルダー>` で指定します。ツールチェーンのパスを個別に指定する場合は、`-CargoHome`・`-RustupHome`・`-GnuBin`・`-DotnetSdk`・`-RuntimeRoot` を渡せます。
+- `Launch.ps1` を引数なしで実行すると、最新のビルドを選び、ファイルの SHA-256 とランタイムを検証してから起動します。特定のビルドを起動する場合は `-Build <フォルダー名>` を指定します。リポジトリ直下の `Launch.bat` をダブルクリックしても同様に起動できます。
 - 開発用のビルドも、配布版と同じ `%LOCALAPPDATA%` のデータを使います。
+- 配布用の ZIP は `tools/release/Package.ps1` で作成します。手順は [公開リリース手順](docs/release.md) を参照してください。
 
 ### VS Code でのデバッグ
 
-1. Windows 版 VS Code でリポジトリのルートを開き、Microsoft の **C#** 拡張機能を入れます。PowerShell 7 (`pwsh`) と .NET 10 SDK (`dotnet`) は PATH に通してください。
-2. C# のコードにブレークポイントを置き、F5 を押します。構成を聞かれたら **Looment (WPF Debug)** を選びます。
+1. Microsoft の C# 拡張機能を入れ、PowerShell 7 (`pwsh`) と .NET 10 SDK (`dotnet`) が PATH にあることを確認します。
+2. `out/local-demo` に開発用ビルドがまだなければ、上の手順で `tools/dev/Build.ps1` を実行します。
+3. VS Code でリポジトリのルートを開き、F5 を押します。構成を聞かれたら **Looment (WPF Debug)** を選びます。
 
-F5 で現在の C# コードを Debug ビルドして起動します。開発用ビルドがまだなければ、上記のビルド前提に従って Rust のホスト・ワーカーと FFmpeg を含む一式を先に準備します。ツールのパスを個別指定する場合や、Rust 側を変更した場合は、先に `tools\Build.bat` を実行してください。デバッグ起動でも普段と同じ `%LOCALAPPDATA%` のデータを使います。
+F5 で現在の C# コードを Debug ビルドします。Rust のホストとワーカー、FFmpeg は最新の開発用ビルドから `out/vscode-debug` にコピーします。Rust 側を変更したら `tools/dev/Build.ps1` を再実行してください。デバッグ起動でも、普段と同じ `%LOCALAPPDATA%` のデータを使います。
 
 ### リポジトリ構成
 

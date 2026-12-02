@@ -125,7 +125,7 @@
 
 ## ビルドとテスト
 
-通常は [README のビルド手順](../README.md#ビルド起動発行) の `tools\Build.bat` で、ホスト・ワーカー・FFmpeg と一緒にビルドします。WPF だけを確かめる場合は次のとおりです。
+通常は [README のビルド手順](../README.md#ビルドと起動) の `tools/dev/Build.ps1` で、ホスト・ワーカー・FFmpeg と一緒にビルドします。WPF だけを確かめる場合は次のとおりです。
 
 ```powershell
 dotnet restore desktop/windows/Looment.Desktop.csproj --locked-mode --configfile tools/dev/NuGet.offline.config

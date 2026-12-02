@@ -35,7 +35,7 @@ ZIP を展開すると、`Looment-v<版>-win-x64/` の直下に次のものが�
    }
    ```
 
-2. **ビルドする。** 作業ツリーに変更がない状態で `.\tools\Build.bat -LinkMaps` を実行します。`out/local-demo/<ビルド>/` に `app/`、`artifact-manifest.json`、`build.json`、2 本の `.map` ができます。
+2. **ビルドする。** 作業ツリーに変更がない状態で `pwsh -NoProfile -File tools/dev/Build.ps1 -LinkMaps` を実行します。`out/local-demo/<ビルド>/` に `app/`、`artifact-manifest.json`、`build.json`、2 本の `.map` ができます。
 
 3. **第三者表示の根拠を集める。** 同じコミットのまま `collect.py` を実行します。
 
@@ -53,10 +53,10 @@ ZIP を展開すると、`Looment-v<版>-win-x64/` の直下に次のものが�
 
    `--manifest` は配布する 2 つの実行ファイル（ホストとメディアワーカー）のクレートに絞ります。レポート名に使えるのは英数字・`-`・`_` だけです（`.` は不可）。`--dotnet-runtime` に検証済みの .NET 10.0.15 以降の `dotnet.exe` を渡すと、記録する .NET ランタイムをその版に限れます。終了コード 2 は RustSec の監査に指摘がある場合で、内容を確認してから進めます。
 
-4. **ZIP を作る。** リポジトリのルートで発行バッチを実行します。`-Build` を省くと最新のビルドを使います。
+4. **ZIP を作る。** `-Build` を省くと最新のビルドを使います。
 
    ```powershell
-   .\tools\Publish.bat `
+   pwsh -NoProfile -File tools/release/Package.ps1 `
      -NoticesReport tools/release/out/release-v1-0-0 -FfmpegSourceArchive 'C:\path\to\ffmpeg-9.1.tar.xz'
    ```
 

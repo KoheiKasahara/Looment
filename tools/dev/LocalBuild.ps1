@@ -56,7 +56,7 @@ function Read-StageMetadata([string] $Directory) {
 
 # The stage named by -Build, or without it the newest out/local-demo stage that holds a
 # Looment package build. Returns @{ Directory; Metadata }.
-function Select-PackageStage([string] $Build, [bool] $Named, [switch] $AllowMissing) {
+function Select-PackageStage([string] $Build, [bool] $Named) {
     if ($Named) {
         if ($Build -notmatch $StageName) { throw 'Name a build directory from out/local-demo with -Build.' }
         $stage = Assert-LocalPath (Join-Path $LocalOut $Build)
@@ -77,9 +77,7 @@ function Select-PackageStage([string] $Build, [bool] $Named, [switch] $AllowMiss
             }
         }
     }
-    if (!$AllowMissing) {
-        throw "No $PackagePurpose build found. Run tools/Build.bat first."
-    }
+    throw "No $PackagePurpose build found. Run tools/dev/Build.ps1 first."
 }
 
 function Assert-LocalPath([string] $Path) {
