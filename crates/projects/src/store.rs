@@ -134,15 +134,57 @@ pub fn update_settings(
 ) -> Result<ProjectState, Error> {
     settings.to_engine()?;
     mutate(tx, project, expected, |version, next| {
-        append_version(
+        let mut previous = version.state.settings;
+        let name_changed = previous.name != settings.name;
+        previous.name.clone_from(&settings.name);
+        let state = append_version(
             tx,
             project,
             next,
             settings,
             version.heads,
             RevisionKind::Settings,
-        )
+        )?;
+        if name_changed && previous == *settings {
+            carry_renamed_plan(tx, project, expected, next, settings)?;
+        }
+        Ok(state)
     })
+}
+
+fn carry_renamed_plan(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    previous: Revision,
+    next: Revision,
+    settings: &ProjectSettings,
+) -> Result<(), Error> {
+    let mut header = match plan_header(tx, project, previous) {
+        Ok(header) => header,
+        Err(Error::MissingPlan) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    header.revision = next;
+    header.settings_sha256 = settings.digest(header.hash_gate)?;
+    save_plan_header(tx, &header)?;
+    let revisions = params![project.0, next.0, previous.0];
+    tx.execute(
+        "INSERT INTO project_slots(project_id, revision, position, slot)
+         SELECT project_id, ?2, position, slot FROM project_slots WHERE project_id=?1 AND revision=?3",
+        revisions,
+    )?;
+    tx.execute(
+        "INSERT INTO project_notices(project_id, revision, position, notice)
+         SELECT project_id, ?2, position, notice FROM project_notices WHERE project_id=?1 AND revision=?3",
+        revisions,
+    )?;
+    tx.execute(
+        "INSERT INTO project_burst_members(project_id, revision, anchor_media, anchor_revision, position, member)
+         SELECT project_id, ?2, anchor_media, anchor_revision, position, member
+         FROM project_burst_members WHERE project_id=?1 AND revision=?3",
+        revisions,
+    )?;
+    Ok(())
 }
 
 pub fn duplicate_project(
@@ -336,12 +378,7 @@ pub(crate) fn read_version(
     })
 }
 
-pub(crate) fn save_plan(
-    tx: &Transaction<'_>,
-    header: &PlanHeader,
-    slots: &[SavedSlot],
-    notices: &[PlanNotice],
-) -> Result<(), Error> {
+fn save_plan_header(tx: &Transaction<'_>, header: &PlanHeader) -> Result<(), Error> {
     tx.execute(
         "INSERT INTO project_plans(project_id, revision, header) VALUES (?1, ?2, ?3)",
         params![
@@ -350,6 +387,16 @@ pub(crate) fn save_plan(
             serde_json::to_vec(header)?
         ],
     )?;
+    Ok(())
+}
+
+pub(crate) fn save_plan(
+    tx: &Transaction<'_>,
+    header: &PlanHeader,
+    slots: &[SavedSlot],
+    notices: &[PlanNotice],
+) -> Result<(), Error> {
+    save_plan_header(tx, header)?;
     let mut statement = tx.prepare(
         "INSERT INTO project_slots(project_id, revision, position, slot) VALUES (?1, ?2, ?3, ?4)",
     )?;
