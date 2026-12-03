@@ -1,5 +1,6 @@
 use looment_selection as engine;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{ChapterMark, ChapterSettings, Error, SlotChapter};
 
@@ -385,6 +386,13 @@ impl ProjectSettings {
             }),
             split_by_place: true,
         })
+    }
+
+    pub(crate) fn digest(&self, hash_gate: Option<HashGate>) -> Result<[u8; 32], Error> {
+        let mut hash = Sha256::new();
+        hash.update(b"looment-project-settings-v1\0");
+        hash.update(serde_json::to_vec(&(self, hash_gate))?);
+        Ok(hash.finalize().into())
     }
 
     pub(crate) fn hash_gate(&self) -> Option<HashGate> {
