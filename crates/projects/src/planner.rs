@@ -200,10 +200,6 @@ pub fn regenerate(
         let (slots, notices) = presented(&plan, &mut input, &active, settings.chapters.mode)?;
         let counts = status_counts(snapshot, &active, engine_settings.period);
         let hash_gate = settings.hash_gate();
-        let settings_payload = serde_json::to_vec(&(settings, hash_gate))?;
-        let mut settings_hash = Sha256::new();
-        settings_hash.update(b"looment-project-settings-v1\0");
-        settings_hash.update(settings_payload);
         let header = PlanHeader {
             project,
             revision: next,
@@ -215,7 +211,7 @@ pub fn regenerate(
                 feature_configuration: FEATURE_CONFIGURATION_VERSION,
             },
             hash_gate,
-            settings_sha256: settings_hash.finalize().into(),
+            settings_sha256: settings.digest(hash_gate)?,
             catalog_sha256: snapshot.digest()?,
             output: settings.output,
             slot_count: count(slots.len())?,

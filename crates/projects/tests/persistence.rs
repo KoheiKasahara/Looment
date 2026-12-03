@@ -796,6 +796,18 @@ fn narrowed_period_keeps_pin_and_invalidates_current_manifest_until_review() {
         )),
         Err(Error::NeedsReview)
     ));
+    spring.name = "要確認のムービー".into();
+    transact(&mut db, |tx| {
+        let renamed = update_settings(tx, project.project, review.revision, &spring)?;
+        let copied = review_page(tx, project.project, renamed.revision, None, 3)?;
+        assert_eq!(copied, notices);
+        assert!(matches!(
+            manifest_seed(tx, project.project, renamed.revision),
+            Err(Error::NeedsReview)
+        ));
+        Ok(())
+    })
+    .unwrap();
     assert_eq!(
         transact(&mut db, |tx| plan_header(
             tx,
@@ -880,11 +892,20 @@ fn retained_burst_members_allow_real_replacement_and_old_plan_survives_migration
         (second[0].asset, second[0].source, second[0].selected),
         (alternate.key, alternate.key, false)
     );
+    let mut renamed_settings = project.settings.clone();
+    renamed_settings.name = "連写を残す".into();
+    let renamed = transact(&mut db, |tx| {
+        let state = update_settings(tx, project.project, plan.revision, &renamed_settings)?;
+        let members = burst_members_page(tx, project.project, state.revision, sharp.key, None, 8)?;
+        assert_eq!(members, [first[0].clone(), second[0].clone()]);
+        Ok(state)
+    })
+    .unwrap();
     let changed = transact(&mut db, |tx| {
         apply_edits(
             tx,
             project.project,
-            plan.revision,
+            renamed.revision,
             &[
                 media_edit(&sharp, MediaEdit::Decision(Some(Decision::Exclude))),
                 media_edit(&alternate, MediaEdit::Decision(Some(Decision::Include))),
@@ -1049,7 +1070,7 @@ fn split_of_a_replaced_member_becomes_a_blocking_review() {
 
 #[test]
 fn video_editing_settings_captions_and_manifest_seed_persist_and_undo() {
-    let (_scratch, mut db) = fixture_database();
+    let (scratch, mut db) = fixture_database();
     let mut cfg = settings(2);
     cfg.photo_duration_ms = 1500;
     cfg.transition = TransitionKind::Crossfade;
@@ -1173,8 +1194,32 @@ fn video_editing_settings_captions_and_manifest_seed_persist_and_undo() {
     assert_eq!(seed.assets[0].caption.as_deref(), Some("はじめての海！"));
     assert_eq!(seed.assets[0].capture, photos[0].capture);
 
-    // Undo clears the caption edit.
-    let undone = transact(&mut db, |tx| undo(tx, project.project, plan.revision)).unwrap();
+    // A name-only update must keep the frozen movie usable after reopening.
+    cfg.name = "旅行の完成版".into();
+    let renamed = transact(&mut db, |tx| {
+        update_settings(tx, project.project, plan.revision, &cfg)
+    })
+    .unwrap();
+    drop(db);
+    let mut db = connect(&scratch.database());
+    transact(&mut db, |tx| {
+        let current = current_project(tx, project.project)?;
+        assert_eq!(current.settings.name, cfg.name);
+        let header = plan_header(tx, project.project, renamed.revision)?;
+        assert_ne!(header.settings_sha256, plan.settings_sha256);
+        assert_eq!(header.catalog_sha256, plan.catalog_sha256);
+        assert_eq!(plan_header(tx, project.project, plan.revision)?, plan);
+        let restored = saved_slots(tx, project.project, renamed.revision, None, 10)?;
+        assert_eq!(restored, slots);
+        let export = manifest_seed(tx, project.project, renamed.revision)?;
+        assert_eq!(export.assets, seed.assets);
+        assert_eq!(export.frame_count, seed.frame_count);
+        Ok(())
+    })
+    .unwrap();
+
+    // Undo still clears the caption after the rename.
+    let undone = transact(&mut db, |tx| undo(tx, project.project, renamed.revision)).unwrap();
     let replanned = transact(&mut db, |tx| {
         regenerate(tx, project.project, undone.revision, &snapshot)
     })

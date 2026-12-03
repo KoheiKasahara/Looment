@@ -7,6 +7,8 @@
 ```text
 site/
   index.html                     紹介ページ本体（CSS・JS・CC0 サンプル縮小画像を内蔵）
+  robots.txt                     クローラー向けのサイトマップ案内
+  sitemap.xml                    紹介ページの正規URL
   images/
     promo-movie.mp4              30秒の紹介ムービー（H.264 / AAC、X 投稿用と共通）
     promo-poster.jpg             紹介ムービーのサムネイル画像（poster 属性用）
