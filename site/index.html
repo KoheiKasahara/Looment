@@ -399,6 +399,25 @@
       transform: translateY(-1px);
     }
 
+    /* スマホ幅ではヘッダーのボタンを詰めて、画面の右にはみ出さないようにする */
+    @media (max-width: 640px) {
+      .topbar-wrap { padding: 0 12px; }
+      .topbar { padding: 6px 8px 6px 12px; gap: 8px; }
+      .topbar__actions { gap: 6px; }
+      .room-toggle { padding: 6px 9px; }
+      .room-toggle #room-label { display: none; }
+      .btn-pill { padding: 8px 13px; }
+    }
+
+    @media (max-width: 420px) {
+      .brand-mini { gap: 8px; }
+      .brand-mini__ver { display: none; }
+    }
+
+    @media (max-width: 340px) {
+      .btn-pill__free { display: none; }
+    }
+
     /* =====================================================================
        Layout Containers & Editorial Typography
        ===================================================================== */
@@ -1747,6 +1766,8 @@
       .setup-grid { grid-template-columns: 1fr; }
     }
 
+    .setup-grid > * { min-width: 0; }
+
     .setup-card {
       background: var(--bg-paper);
       border: 1px solid var(--line);
@@ -1807,6 +1828,7 @@
       font-size: 9.8px;
       letter-spacing: -0.02em;
       white-space: nowrap;
+      overflow-x: auto;
       line-height: 1.4;
       color: #F2EFE7;
     }
@@ -2011,7 +2033,7 @@
           <span id="room-label">夜の試写室にする</span>
         </button>
         <a class="btn-pill" data-bind-release href="https://github.com/KoheiKasahara/Looment/releases/latest" target="_blank" rel="noopener">
-          無料ダウンロード
+          <span><span class="btn-pill__free">無料</span>ダウンロード</span>
         </a>
       </div>
     </header>
