@@ -25,8 +25,8 @@ use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::ptr::null;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, mpsc};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::WAIT_FAILED;
@@ -43,7 +43,9 @@ pub(crate) const THUMBNAIL: &str = "thumbnail.png";
 const FRAME_BYTES: u64 = 400 * 1024;
 const QUEUE: usize = 32;
 const MAX_FIXTURE_CHECKPOINTS: usize = 16_384;
-pub(crate) const HEIC_BATCH_LIMIT: usize = 4;
+pub(crate) const PHOTO_BATCH_LIMIT: usize = 8;
+const PHOTO_BATCH_BYTES: i64 = 16 * looment_images::MIB as i64;
+const WORKER_PARALLEL_THREADS: usize = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,11 +67,20 @@ pub(crate) struct Observation {
 }
 
 impl Observation {
-    pub(crate) fn can_batch_heic(&self) -> bool {
-        // The whole batch retains these snapshots until its worker exits.
-        self.format == MediaFormat::Heic
-            && (0..=8 * looment_images::MIB as i64).contains(&self.bytes)
+    pub(crate) fn can_batch_photo(&self) -> bool {
+        // Bounded photo files share one worker and its 512 MiB memory budget.
+        self.format != MediaFormat::Video
+            && self.format.supports_analysis()
+            && (0..=PHOTO_BATCH_BYTES).contains(&self.bytes)
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BatchItem {
+    pub directory_id: String,
+    pub observation: Observation,
+    pub keep_snapshot: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -80,12 +91,12 @@ pub(crate) enum Request {
     Identify(Vec<u8>),
     #[serde(rename = "scan_v4")]
     Scan(SourceRef),
-    #[serde(rename = "analyze_v4")]
-    Analyze(SourceRef, Observation),
+    #[serde(rename = "analyze_v5")]
+    Analyze(SourceRef, Observation, bool),
     #[serde(rename = "verify_cached_v1")]
     VerifyCached(SourceRef, Observation, [u8; 32]),
-    #[serde(rename = "analyze_heic_batch_v1")]
-    AnalyzeHeicBatch(SourceRef, Vec<(String, Observation)>),
+    #[serde(rename = "analyze_batch_v2")]
+    AnalyzeBatch(SourceRef, Vec<BatchItem>),
     #[serde(rename = "embedded_previews_v1")]
     EmbeddedPreviews(SourceRef, Vec<Observation>),
     #[serde(rename = "compare_v4")]
@@ -224,7 +235,7 @@ impl MediaWorker {
                 if matches!(
                     request,
                     Request::Analyze(..)
-                        | Request::AnalyzeHeicBatch(..)
+                        | Request::AnalyzeBatch(..)
                         | Request::EmbeddedPreviews(..)
                 ) {
                     CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
@@ -334,58 +345,71 @@ impl MediaWorker {
         result
     }
 
-    /// Publish in catalog order even when the second photo decodes first.
-    /// Its work directory and job stay isolated during duplicate comparisons.
+    /// Publish in catalog order even when concurrent workers or threads finish out of order.
+    /// Reap each bounded job before publishing, as publication may require a
+    /// worker to confirm exact duplicates against a photo's snapshot.
     pub(crate) fn analyze_items(
         &self,
         source: &SourceRef,
-        tasks: &[(&Observation, Work)],
+        tasks: &[(&Observation, Work, bool)],
         parallel: bool,
         timeout: Duration,
         cancelled: &dyn Fn() -> bool,
         mut publish: impl FnMut(usize, Result<Analysis>) -> Result<()>,
     ) -> Result<()> {
-        if !parallel && tasks.len() > 1 {
-            return self.analyze_heic_batch(source, tasks, timeout, cancelled, publish);
+        if tasks.is_empty() {
+            return Ok(());
         }
-        let analyze = |index: usize, slot: &Mutex<Option<Child>>, stop: &dyn Fn() -> bool| {
-            let (item, work) = &tasks[index];
-            let request = Request::Analyze(source.clone(), (*item).clone());
-            let mut analysis = None;
-            self.run_in_slot(slot, work.path(), &request, timeout, stop, |reply| {
-                if let Response::Analyzed(value) = reply
-                    && analysis.replace(value).is_none()
-                {
-                    return Ok(());
+        let mut publish_group =
+            |base: usize, status: Result<()>, outcomes: Vec<Result<Analysis>>| {
+                if status.is_ok() || matches!(status, Err(Error::Unavailable)) {
+                    for (offset, outcome) in outcomes.into_iter().enumerate() {
+                        if cancelled() {
+                            return Err(Error::Cancelled);
+                        }
+                        publish(base + offset, outcome)?;
+                    }
                 }
-                Err(Error::WorkerFailed)
-            })?;
-            analysis.ok_or(Error::WorkerFailed)
-        };
-        if tasks.len() == 1 {
-            return publish(0, analyze(0, &self.previous, cancelled));
+                status
+            };
+        if !parallel || tasks.len() == 1 {
+            let (status, outcomes) =
+                self.run_analyze_group(&self.previous, source, tasks, timeout, cancelled);
+            return publish_group(0, status, outcomes);
         }
-        debug_assert_eq!(tasks.len(), 2);
+        let mid = tasks.len().div_ceil(2);
+        let first = &tasks[..mid];
+        let second = &tasks[mid..];
         let stop = AtomicBool::new(false);
-        let analyze_second = || analyze(1, &self.second_photo, &|| stop.load(Ordering::Relaxed));
+        let run_second = || {
+            self.run_analyze_group(&self.second_photo, source, second, timeout, &|| {
+                stop.load(Ordering::Relaxed)
+            })
+        };
         thread::scope(|scope| {
             let (sender, receiver) = mpsc::sync_channel(1);
             let Ok(secondary) = thread::Builder::new().spawn_scoped(scope, move || {
-                let _ = sender.send(analyze_second());
+                let _ = sender.send(run_second());
             }) else {
-                // Resources may have changed since the memory check. Both
-                // observations can still use the primary slot in order.
-                publish(0, analyze(0, &self.previous, cancelled))?;
-                return publish(1, analyze(1, &self.previous, cancelled));
+                // Resources may have changed since the memory check. Run both
+                // groups on the primary slot in catalog order.
+                let (status, outcomes) =
+                    self.run_analyze_group(&self.previous, source, first, timeout, cancelled);
+                publish_group(0, status, outcomes)?;
+                let (status, outcomes) =
+                    self.run_analyze_group(&self.previous, source, second, timeout, cancelled);
+                return publish_group(mid, status, outcomes);
             };
             let result = (|| {
-                publish(0, analyze(0, &self.previous, cancelled))?;
+                let (status, outcomes) =
+                    self.run_analyze_group(&self.previous, source, first, timeout, cancelled);
+                publish_group(0, status, outcomes)?;
                 loop {
                     if cancelled() {
                         return Err(Error::Cancelled);
                     }
                     match receiver.recv_timeout(Duration::from_millis(20)) {
-                        Ok(outcome) => return publish(1, outcome),
+                        Ok((status, outcomes)) => return publish_group(mid, status, outcomes),
                         Err(mpsc::RecvTimeoutError::Timeout) => (),
                         Err(mpsc::RecvTimeoutError::Disconnected) => {
                             return Err(Error::WorkerFailed);
@@ -399,52 +423,77 @@ impl MediaWorker {
         })
     }
 
-    /// Amortize WIC startup when memory pressure admits only one photo at a time.
-    /// Reap the bounded job before publishing, as publication may require a
-    /// worker to confirm exact duplicates against each photo's own snapshot.
-    fn analyze_heic_batch(
+    fn run_analyze_group(
         &self,
+        slot: &Mutex<Option<Child>>,
         source: &SourceRef,
-        tasks: &[(&Observation, Work)],
+        tasks: &[(&Observation, Work, bool)],
         timeout: Duration,
         cancelled: &dyn Fn() -> bool,
-        mut publish: impl FnMut(usize, Result<Analysis>) -> Result<()>,
-    ) -> Result<()> {
+    ) -> (Result<()>, Vec<Result<Analysis>>) {
+        if tasks.len() == 1 {
+            let (item, work, keep_snapshot) = &tasks[0];
+            let request = Request::Analyze(source.clone(), (*item).clone(), *keep_snapshot);
+            let mut analysis = None;
+            let status =
+                self.run_in_slot(slot, work.path(), &request, timeout, cancelled, |reply| {
+                    if let Response::Analyzed(value) = reply
+                        && analysis.replace(value).is_none()
+                    {
+                        return Ok(());
+                    }
+                    Err(Error::WorkerFailed)
+                });
+            let outcome = match status {
+                Ok(()) => match analysis {
+                    Some(value) => (Ok(()), vec![Ok(value)]),
+                    None => (Err(Error::WorkerFailed), Vec::new()),
+                },
+                Err(Error::ContentChanged) => (Ok(()), vec![Err(Error::ContentChanged)]),
+                Err(error) => (Err(error), Vec::new()),
+            };
+            return outcome;
+        }
         let mut items = Vec::with_capacity(tasks.len());
-        for (item, work) in tasks {
-            let directory_id = work
+        for (item, work, keep_snapshot) in tasks {
+            let Some(directory_id) = work
                 .path()
                 .file_name()
                 .and_then(|name| name.to_str())
                 .and_then(|name| name.strip_prefix("work-"))
-                .ok_or(Error::InvalidRequest)?;
-            items.push((directory_id.to_owned(), (*item).clone()));
-        }
-        let request = Request::AnalyzeHeicBatch(source.clone(), items);
-        let mut outcomes = Vec::with_capacity(tasks.len());
-        let status = self.run(tasks[0].1.path(), &request, timeout, cancelled, |reply| {
-            if outcomes.len() >= tasks.len() {
-                return Err(Error::WorkerFailed);
-            }
-            outcomes.push(match reply {
-                Response::Analyzed(analysis) => Ok(analysis),
-                Response::ItemChanged => Err(Error::ContentChanged),
-                _ => return Err(Error::WorkerFailed),
+            else {
+                return (Err(Error::InvalidRequest), Vec::new());
+            };
+            items.push(BatchItem {
+                directory_id: directory_id.to_owned(),
+                observation: (*item).clone(),
+                keep_snapshot: *keep_snapshot,
             });
-            Ok(())
-        });
-        if status.is_ok() && outcomes.len() != tasks.len() {
-            return Err(Error::WorkerFailed);
         }
-        if status.is_ok() || matches!(status, Err(Error::Unavailable)) {
-            for (index, outcome) in outcomes.into_iter().enumerate() {
-                if cancelled() {
-                    return Err(Error::Cancelled);
+        let request = Request::AnalyzeBatch(source.clone(), items);
+        let mut outcomes = Vec::with_capacity(tasks.len());
+        let status = self.run_in_slot(
+            slot,
+            tasks[0].1.path(),
+            &request,
+            timeout,
+            cancelled,
+            |reply| {
+                if outcomes.len() >= tasks.len() {
+                    return Err(Error::WorkerFailed);
                 }
-                publish(index, outcome)?;
-            }
+                outcomes.push(match reply {
+                    Response::Analyzed(analysis) => Ok(analysis),
+                    Response::ItemChanged => Err(Error::ContentChanged),
+                    _ => return Err(Error::WorkerFailed),
+                });
+                Ok(())
+            },
+        );
+        if status.is_ok() && outcomes.len() != tasks.len() {
+            return (Err(Error::WorkerFailed), Vec::new());
         }
-        status
+        (status, outcomes)
     }
 }
 
@@ -609,13 +658,17 @@ fn photo_workers_publish_in_order_and_stop_publishing_on_cancel() -> Result<()> 
             &Guard::at(&path, false, false)?,
         )?);
     }
-    for (parallel, cancel_after_first) in
-        [(true, false), (true, true), (false, false), (false, true)]
-    {
-        // Exercise both admission modes independently of the test host's free memory.
+    for (parallel, cancel_after_first, keep_snapshot) in [
+        (true, false, true),
+        (true, true, true),
+        (false, false, true),
+        (false, true, true),
+        (false, false, false),
+    ] {
+        // Exercise both admission modes and snapshot retention independently of free memory.
         let tasks = [
-            (&items[0], Work::create(&scratch)?),
-            (&items[1], Work::create(&scratch)?),
+            (&items[0], Work::create(&scratch)?, keep_snapshot),
+            (&items[1], Work::create(&scratch)?, keep_snapshot),
         ];
         let cancelled = Cell::new(false);
         let mut published = Vec::new();
@@ -632,10 +685,12 @@ fn photo_workers_publish_in_order_and_stop_publishing_on_cancel() -> Result<()> 
                     <[u8; 32]>::from(Sha256::digest(files[index].1))
                 );
                 assert!(analysis.features.is_some());
-                assert_eq!(
-                    fs::read(tasks[index].1.path().join(SNAPSHOT))?,
-                    files[index].1
-                );
+                let snapshot = tasks[index].1.path().join(SNAPSHOT);
+                if keep_snapshot {
+                    assert_eq!(fs::read(&snapshot)?, files[index].1);
+                } else {
+                    assert!(!snapshot.exists());
+                }
                 assert_eq!(
                     fs::metadata(tasks[index].1.path().join(THUMBNAIL))?.len(),
                     analysis.thumbnail_bytes
@@ -662,8 +717,8 @@ fn photo_workers_publish_in_order_and_stop_publishing_on_cancel() -> Result<()> 
         &Guard::at(&broken, false, false)?,
     )?;
     let tasks = [
-        (&broken, Work::create(&scratch)?),
-        (&items[1], Work::create(&scratch)?),
+        (&broken, Work::create(&scratch)?, false),
+        (&items[1], Work::create(&scratch)?, false),
     ];
     let mut decoded = Vec::new();
     worker.analyze_items(
@@ -678,6 +733,53 @@ fn photo_workers_publish_in_order_and_stop_publishing_on_cancel() -> Result<()> 
         },
     )?;
     assert_eq!(decoded, [false, true]);
+    // Multi-format batches up to PHOTO_BATCH_LIMIT keep catalog order across
+    // both single-worker multithreaded batches and paired parallel batches.
+    let batch_files: [(&str, &[u8]); 6] = [
+        ("batch-0.jpg", files[0].1),
+        ("batch-1.png", files[1].1),
+        ("batch-2.heic", files[0].1),
+        ("batch-3.jpg", files[1].1),
+        ("batch-4.png", files[0].1),
+        ("batch-5.heic", files[1].1),
+    ];
+    let mut batch_items = Vec::with_capacity(batch_files.len());
+    for (name, bytes) in batch_files {
+        let path = fixture.path.join(name);
+        fs::write(&path, bytes)?;
+        batch_items.push(observe(
+            path_bytes(Path::new(name)),
+            MediaFormat::for_path(&path).unwrap(),
+            &Guard::at(&path, false, false)?,
+        )?);
+    }
+    for parallel in [false, true] {
+        let tasks = batch_items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| Ok((item, Work::create(&scratch)?, index == 0)))
+            .collect::<Result<Vec<_>>>()?;
+        let mut order = Vec::new();
+        worker.analyze_items(
+            &source,
+            &tasks,
+            parallel,
+            Duration::from_secs(20),
+            &|| false,
+            |index, result| {
+                let analysis = result?;
+                assert_eq!(
+                    analysis.digest,
+                    <[u8; 32]>::from(Sha256::digest(batch_files[index].1))
+                );
+                assert!(analysis.features.is_some());
+                assert_eq!(tasks[index].1.path().join(SNAPSHOT).exists(), index == 0);
+                order.push(index);
+                Ok(())
+            },
+        )?;
+        assert_eq!(order, [0, 1, 2, 3, 4, 5]);
+    }
     Ok(())
 }
 
@@ -813,10 +915,16 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
                 }
             }
         }
-        Request::Analyze(source, item) => {
+        Request::Analyze(source, item, keep_snapshot) => {
             let work = verify_work_directory()?;
+            let budget = WorkerBudget::default();
             send(&Response::Analyzed(analyze_observation(
-                &source, &item, &work.path,
+                &source,
+                &item,
+                &work.path,
+                keep_snapshot,
+                &budget,
+                None,
             )?))?;
         }
         Request::VerifyCached(source, item, cached) => {
@@ -824,25 +932,23 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
             let digest = copy_verified_source(&source, &item, io::sink())?;
             send(&Response::Equal(digest == cached))?;
         }
-        Request::AnalyzeHeicBatch(source, items) => {
-            if !(2..=HEIC_BATCH_LIMIT).contains(&items.len()) {
+        Request::AnalyzeBatch(source, items) => {
+            if !(2..=PHOTO_BATCH_LIMIT).contains(&items.len()) {
                 return Err(Error::InvalidRequest);
             }
             let first = verify_work_directory()?;
             let parent = first.path.parent().ok_or(Error::IneligibleSource)?;
-            let _apartment = looment_images::DecoderApartment::enter().ok();
-            for (directory_id, item) in items {
-                if !crate::storage::is_id(&directory_id) || !item.can_batch_heic() {
+            let mut validated = Vec::with_capacity(items.len());
+            for item in items {
+                if !crate::storage::is_id(&item.directory_id) || !item.observation.can_batch_photo()
+                {
                     return Err(Error::InvalidRequest);
                 }
                 // Only a checked sibling under this catalog's private work root.
-                let work = Root::local(&parent.join(format!("work-{directory_id}")), true)?;
-                match analyze_observation(&source, &item, &work.path) {
-                    Ok(analysis) => send(&Response::Analyzed(analysis))?,
-                    Err(Error::ContentChanged) => send(&Response::ItemChanged)?,
-                    Err(error) => return Err(error),
-                }
+                let work = Root::local(&parent.join(format!("work-{}", item.directory_id)), true)?;
+                validated.push((item, work));
             }
+            execute_photo_batch(&source, &validated, send)?;
         }
         Request::Compare(source, item) => {
             let _workspace = verify_work_directory()?;
@@ -891,17 +997,270 @@ fn execute(request: Request, send: &mut impl FnMut(&Response) -> Result<()>) -> 
     Ok(())
 }
 
-fn analyze_observation(source: &SourceRef, item: &Observation, work: &Path) -> Result<Analysis> {
-    let snapshot = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(work.join(SNAPSHOT))?;
-    let digest = copy_verified_source(source, item, snapshot)?;
-    if item.format == MediaFormat::Video {
-        analyze_video_snapshot(digest, item.mtime, work)
-    } else {
-        analyze_snapshot(digest, item.mtime, work)
+struct BudgetGate {
+    state: Mutex<(usize, u64)>,
+    changed: Condvar,
+}
+
+impl BudgetGate {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new((0, 0)),
+            changed: Condvar::new(),
+        }
     }
+
+    fn enter(&self) -> (u64, BudgetPermit<'_>) {
+        let mut state = self.state.lock().expect("worker budget gate mutex");
+        let epoch = state.1;
+        state.0 += 1;
+        (
+            epoch,
+            BudgetPermit {
+                gate: self,
+                released: false,
+            },
+        )
+    }
+
+    fn wait_after_busy(&self, mut permit: BudgetPermit<'_>, epoch: u64) -> bool {
+        permit.released = true;
+        let mut state = self.state.lock().expect("worker budget gate mutex");
+        state.0 -= 1;
+        if state.0 == 0 && state.1 == epoch {
+            return false;
+        }
+        while state.1 == epoch && state.0 > 0 {
+            state = self.changed.wait(state).expect("worker budget gate mutex");
+        }
+        true
+    }
+}
+
+struct BudgetPermit<'a> {
+    gate: &'a BudgetGate,
+    released: bool,
+}
+
+impl Drop for BudgetPermit<'_> {
+    fn drop(&mut self) {
+        if !self.released {
+            let mut state = self.gate.state.lock().expect("worker budget gate mutex");
+            state.0 -= 1;
+            state.1 += 1;
+            self.gate.changed.notify_all();
+        }
+    }
+}
+
+fn execute_photo_batch(
+    source: &SourceRef,
+    items: &[(BatchItem, Root)],
+    send: &mut impl FnMut(&Response) -> Result<()>,
+) -> Result<()> {
+    let budget = WorkerBudget::default();
+    let threads = thread::available_parallelism()
+        .map_or(1, |count| count.get())
+        .min(WORKER_PARALLEL_THREADS)
+        .min(items.len());
+    if threads <= 1 {
+        let _apartment = looment_images::DecoderApartment::enter().ok();
+        for (item, work) in items {
+            match analyze_observation(
+                source,
+                &item.observation,
+                &work.path,
+                item.keep_snapshot,
+                &budget,
+                None,
+            ) {
+                Ok(analysis) => send(&Response::Analyzed(analysis))?,
+                Err(Error::ContentChanged) => send(&Response::ItemChanged)?,
+                Err(error) => return Err(error),
+            }
+        }
+        return Ok(());
+    }
+
+    let gate = BudgetGate::new();
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let (tx, rx) = mpsc::channel::<(usize, Result<Analysis>)>();
+    let mut ready: Vec<Option<Result<Analysis>>> = (0..items.len()).map(|_| None).collect();
+    let mut next_send = 0;
+
+    thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(threads);
+        for _ in 0..threads {
+            let tx = tx.clone();
+            let budget = &budget;
+            let gate = &gate;
+            let next = &next;
+            let stop = &stop;
+            let worker = move || {
+                let _apartment = looment_images::DecoderApartment::enter().ok();
+                loop {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= items.len() {
+                        break;
+                    }
+                    let (item, work) = &items[index];
+                    let outcome = analyze_observation(
+                        source,
+                        &item.observation,
+                        &work.path,
+                        item.keep_snapshot,
+                        &budget,
+                        Some(&gate),
+                    );
+                    let fatal = matches!(
+                        outcome,
+                        Err(ref error) if !matches!(error, Error::ContentChanged)
+                    );
+                    if tx.send((index, outcome)).is_err() || fatal {
+                        stop.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                }
+            };
+            if let Ok(handle) = thread::Builder::new().spawn_scoped(scope, worker) {
+                handles.push(handle);
+            }
+        }
+        drop(tx);
+
+        if handles.is_empty() {
+            // Fall back to serial execution on this thread if spawning failed.
+            let _apartment = looment_images::DecoderApartment::enter().ok();
+            for (item, work) in items {
+                match analyze_observation(
+                    source,
+                    &item.observation,
+                    &work.path,
+                    item.keep_snapshot,
+                    &budget,
+                    None,
+                ) {
+                    Ok(analysis) => send(&Response::Analyzed(analysis))?,
+                    Err(Error::ContentChanged) => send(&Response::ItemChanged)?,
+                    Err(error) => return Err(error),
+                }
+            }
+            return Ok(());
+        }
+
+        let mut error = None;
+        for (index, outcome) in rx {
+            if error.is_some() {
+                continue;
+            }
+            ready[index] = Some(outcome);
+            while next_send < ready.len() {
+                let Some(item_outcome) = ready[next_send].take() else {
+                    break;
+                };
+                next_send += 1;
+                let sent = match item_outcome {
+                    Ok(analysis) => send(&Response::Analyzed(analysis)),
+                    Err(Error::ContentChanged) => send(&Response::ItemChanged),
+                    Err(err) => Err(err),
+                };
+                if let Err(err) = sent {
+                    stop.store(true, Ordering::Relaxed);
+                    error = Some(err);
+                    break;
+                }
+            }
+        }
+        for handle in handles {
+            if handle.join().is_err() {
+                error.get_or_insert(Error::WorkerFailed);
+            }
+        }
+        if error.is_none() {
+            for slot in &mut ready[next_send..] {
+                if let Some(Err(err)) = slot.take()
+                    && !matches!(err, Error::ContentChanged)
+                {
+                    error = Some(err);
+                    break;
+                }
+            }
+        }
+        if let Some(err) = error {
+            return Err(err);
+        }
+        if next_send != items.len() {
+            return Err(Error::WorkerFailed);
+        }
+        Ok(())
+    })
+}
+
+fn analyze_observation(
+    source: &SourceRef,
+    item: &Observation,
+    work: &Path,
+    keep_snapshot: bool,
+    budget: &WorkerBudget,
+    gate: Option<&BudgetGate>,
+) -> Result<Analysis> {
+    if item.format == MediaFormat::Video {
+        let snapshot = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(work.join(SNAPSHOT))?;
+        let digest = copy_verified_source(source, item, snapshot)?;
+        return analyze_video_snapshot(digest, item.mtime, work);
+    }
+    let (bytes, digest) = read_verified_photo(source, item)?;
+    if keep_snapshot {
+        let mut snapshot = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(work.join(SNAPSHOT))?;
+        snapshot.write_all(&bytes)?;
+    }
+    analyze_photo_bytes(&bytes, digest, item.mtime, work, budget, gate)
+}
+
+fn read_verified_photo(source: &SourceRef, item: &Observation) -> Result<(Vec<u8>, [u8; 32])> {
+    if !item.format.supports_analysis() || item.format == MediaFormat::Video {
+        return Err(Error::IneligibleSource);
+    }
+    let byte_size = u64::try_from(item.bytes).map_err(|_| Error::Unavailable)?;
+    if byte_size > item.format.byte_limit() {
+        return Err(Error::IneligibleSource);
+    }
+    let permit = permit_for(source, item)?;
+    let expected = approved_digest(source, item)?;
+    let (_parent, mut source) = open_observation(source, item)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(byte_size as usize)
+        .map_err(|_| Error::WorkerFailed)?;
+    bytes.resize(byte_size as usize, 0);
+    if let Err(error) = source.file.read_exact(&mut bytes) {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            return Err(Error::Unavailable);
+        }
+        return Err(error.into());
+    }
+    let mut extra = [0u8; 1];
+    if source.file.read(&mut extra)? != 0 || !matches_observation(&source, item)? {
+        return Err(Error::Unavailable);
+    }
+    let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    if let Some(permit) = permit {
+        permit.verify_hash(digest)?;
+    }
+    if expected.is_some_and(|expected| expected != digest) {
+        return Err(Error::ContentChanged);
+    }
+    Ok((bytes, digest))
 }
 
 fn copy_verified_source(
@@ -1059,24 +1418,30 @@ fn skipped(digest: [u8; 32], source_mtime: i64, issue: MediaIssue) -> Analysis {
     }
 }
 
-fn analyze_snapshot(digest: [u8; 32], source_mtime: i64, work: &Path) -> Result<Analysis> {
-    let budget = WorkerBudget::default();
-    let analysis = match looment_images::analyze(&work.join(SNAPSHOT), &budget) {
-        Ok(analysis) => analysis,
-        Err(reason) => {
-            return Ok(Analysis {
-                digest,
-                capture: None,
-                capture_details: CaptureMetadata::from_mtime(source_mtime),
-                format: None,
-                issue: Some(skip_reason(reason)),
-                features: None,
-                thumbnail_bytes: 0,
-                gps_e4: None,
-            });
+fn analyze_photo_bytes(
+    bytes: &[u8],
+    digest: [u8; 32],
+    source_mtime: i64,
+    work: &Path,
+    budget: &WorkerBudget,
+    gate: Option<&BudgetGate>,
+) -> Result<Analysis> {
+    loop {
+        let entered = gate.map(BudgetGate::enter);
+        let outcome = looment_images::analyze_bytes(bytes, digest, None, budget);
+        match outcome {
+            Ok(analysis) => return finish_analysis(analysis, digest, source_mtime, work),
+            Err(Skip::WorkerBusy) => {
+                if let Some((epoch, permit)) = entered
+                    && gate.is_some_and(|g| g.wait_after_busy(permit, epoch))
+                {
+                    continue;
+                }
+                return Ok(skipped(digest, source_mtime, MediaIssue::WorkerBusy));
+            }
+            Err(reason) => return Ok(skipped(digest, source_mtime, skip_reason(reason))),
         }
-    };
-    finish_analysis(analysis, digest, source_mtime, work)
+    }
 }
 
 fn finish_analysis(
@@ -1127,7 +1492,6 @@ fn finish_analysis(
         .create_new(true)
         .open(work.join(THUMBNAIL))?;
     thumbnail.write_all(analysis.thumbnail_png())?;
-    thumbnail.sync_all()?;
     Ok(Analysis {
         digest,
         capture,

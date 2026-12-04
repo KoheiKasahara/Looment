@@ -4,11 +4,13 @@ use crate::windows::{self, Guard, Root};
 use crate::worker::{MAX_THUMBNAIL, SNAPSHOT, THUMBNAIL};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
+use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 pub(crate) const CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const TOUCH_FLUSH_LIMIT: usize = 64;
 
 pub(crate) struct Work {
     root: Option<Root>,
@@ -71,11 +73,16 @@ pub(crate) fn recover_work(root: &Root) -> Result<()> {
 pub(crate) struct Cache {
     root: Root,
     limit: u64,
+    pending_touches: RefCell<Vec<i64>>,
 }
 
 impl Cache {
     pub(crate) fn new(root: Root, limit: u64) -> Self {
-        Self { root, limit }
+        Self {
+            root,
+            limit,
+            pending_touches: RefCell::new(Vec::new()),
+        }
     }
 
     fn path(&self, key: &str) -> Result<PathBuf> {
@@ -86,6 +93,7 @@ impl Cache {
     }
 
     pub(crate) fn recover(&self, connection: &Connection) -> Result<()> {
+        self.pending_touches.borrow_mut().clear();
         for entry in fs::read_dir(&self.root.path)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -145,6 +153,7 @@ impl Cache {
         let source = work.path().join(THUMBNAIL);
         let thumbnail = read_checked(&source, bytes)?;
         let sha: [u8; 32] = Sha256::digest(&thumbnail).into();
+        self.flush_touches_in(db)?;
         if self.verified_entry(db, revision, version)?.is_some() || !self.make_room(db, bytes)? {
             return Ok(());
         }
@@ -194,10 +203,13 @@ impl Cache {
         revision: RevisionId,
         version: &str,
     ) -> Result<Option<Vec<u8>>> {
-        let tx = db.transaction()?;
-        let data = self.read_in(&tx, revision, version)?;
-        tx.commit()?;
-        Ok(data)
+        let Some((id, data)) = self.verified_entry(db, revision, version)? else {
+            return Ok(None);
+        };
+        if self.record_touch(id) >= TOUCH_FLUSH_LIMIT {
+            self.flush_touches(db)?;
+        }
+        Ok(Some(data))
     }
 
     pub(crate) fn read_in(
@@ -206,6 +218,7 @@ impl Cache {
         revision: RevisionId,
         version: &str,
     ) -> Result<Option<Vec<u8>>> {
+        self.flush_touches_in(db)?;
         let Some((id, data)) = self.verified_entry(db, revision, version)? else {
             return Ok(None);
         };
@@ -214,6 +227,45 @@ impl Cache {
             params![id, next_tick(db)?],
         )?;
         Ok(Some(data))
+    }
+
+    pub(crate) fn flush_touches(&self, db: &mut Connection) -> Result<()> {
+        if self.pending_touches.borrow().is_empty() {
+            return Ok(());
+        }
+        let tx = db.transaction()?;
+        self.flush_touches_in(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn record_touch(&self, id: i64) -> usize {
+        let mut pending = self.pending_touches.borrow_mut();
+        if let Some(pos) = pending.iter().position(|&existing| existing == id) {
+            pending.remove(pos);
+        }
+        pending.push(id);
+        pending.len()
+    }
+
+    fn flush_touches_in(&self, db: &Connection) -> Result<()> {
+        if self.pending_touches.borrow().is_empty() {
+            return Ok(());
+        }
+        let ids = self.pending_touches.borrow().clone();
+        let count = ids.len() as i64;
+        let end_tick: i64 = db.query_row(
+            "UPDATE cache_clock SET tick=tick+?1 WHERE id=1 RETURNING tick",
+            [count],
+            |row| row.get(0),
+        )?;
+        let start_tick = end_tick - count + 1;
+        let mut update = db.prepare_cached("UPDATE cache SET last_used=?2 WHERE id=?1")?;
+        for (offset, id) in ids.into_iter().enumerate() {
+            update.execute(params![id, start_tick + offset as i64])?;
+        }
+        self.pending_touches.borrow_mut().clear();
+        Ok(())
     }
 
     fn verified_entry(
@@ -345,6 +397,49 @@ mod tests {
                 .get::<_, i64>(0))?,
             png.len() as i64
         );
+        Ok(())
+    }
+
+    #[test]
+    fn deferred_read_touches_preserve_lru_without_per_read_commits() -> Result<()> {
+        let local = storage::app_directory(&format!("LoomentTouchTest-{}", windows::new_id()?))?;
+        let work_root = storage::subdirectory(&local, "work")?;
+        let png = include_bytes!("../tests/fixtures/synthetic.png");
+        let cache = Cache::new(
+            storage::subdirectory(&local, "cache")?,
+            2 * png.len() as u64,
+        );
+        let mut db = Connection::open_in_memory()?;
+        db.execute_batch("PRAGMA foreign_keys=ON;")?;
+        db.execute_batch(include_str!("catalog.sql"))?;
+        db.execute_batch(
+            "INSERT INTO content_groups(id,byte_length,sha256,byte_variant) VALUES (1,1,zeroblob(32),0);
+            INSERT INTO media(id) VALUES(1),(2),(3);
+            INSERT INTO revisions(id,media_id,group_id,analysis_ok) VALUES (1,1,1,1),(2,2,1,1),(3,3,1,1);",
+        )?;
+        let publish = |db: &Connection, number| -> Result<()> {
+            let work = Work::create(&work_root)?;
+            fs::write(work.path().join(THUMBNAIL), png)?;
+            cache.publish(db, RevisionId(number), "version", &work, png.len() as u64)
+        };
+        let clock = |db: &Connection| -> Result<i64> {
+            Ok(db.query_row("SELECT tick FROM cache_clock WHERE id=1", [], |r| r.get(0))?)
+        };
+
+        publish(&db, 1)?;
+        publish(&db, 2)?;
+        let tick_before_read = clock(&db)?;
+        // Reading revision 1 defers the LRU write instead of committing immediately.
+        assert!(cache.read(&mut db, RevisionId(1), "version")?.is_some());
+        assert_eq!(clock(&db)?, tick_before_read);
+
+        // Publishing revision 3 flushes the deferred touch first, so revision 2
+        // (older than the read of revision 1) is evicted rather than revision 1.
+        publish(&db, 3)?;
+        assert!(clock(&db)? > tick_before_read);
+        assert!(cache.read(&mut db, RevisionId(1), "version")?.is_some());
+        assert!(cache.read(&mut db, RevisionId(2), "version")?.is_none());
+        assert!(cache.read(&mut db, RevisionId(3), "version")?.is_some());
         Ok(())
     }
 }

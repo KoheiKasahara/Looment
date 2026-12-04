@@ -1284,28 +1284,46 @@ impl Catalog {
                 .take_while(|item| item.cached.is_none())
                 .count();
             let remaining = &remaining[..count];
-            let parallel = done >= single_until
-                && remaining.len() >= 2
-                && remaining[..2].iter().all(|item| {
-                    item.observation.format != MediaFormat::Video && !item.over_limit()
-                })
-                && worker::can_pair_photos();
-            let width = if done < single_until {
-                1
-            } else if parallel {
-                2
-            } else {
-                remaining
+            let (width, parallel) = if done < single_until
+                || remaining[0].observation.format == MediaFormat::Video
+                || remaining[0].over_limit()
+            {
+                (1, false)
+            } else if remaining[0].observation.can_batch_photo() {
+                let width = remaining
                     .iter()
-                    .take(worker::HEIC_BATCH_LIMIT)
-                    .take_while(|item| item.observation.can_batch_heic())
+                    .take(worker::PHOTO_BATCH_LIMIT)
+                    .take_while(|item| item.observation.can_batch_photo())
                     .count()
-                    .max(1)
+                    .max(1);
+                (width, width >= 2 && worker::can_pair_photos())
+            } else {
+                let parallel = remaining.len() >= 2
+                    && remaining[..2].iter().all(|item| {
+                        item.observation.format != MediaFormat::Video && !item.over_limit()
+                    })
+                    && worker::can_pair_photos();
+                (if parallel { 2 } else { 1 }, parallel)
             };
-            let tasks = remaining[..width]
+            let slice = &remaining[..width];
+            let mut batch_sizes = std::collections::HashMap::<i64, usize>::with_capacity(width);
+            for item in slice {
+                *batch_sizes.entry(item.observation.bytes).or_insert(0) += 1;
+            }
+            let mut has_same_size = self.db.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM content_groups WHERE byte_length=?1)",
+            )?;
+            let tasks = slice
                 .iter()
-                .map(|item| Ok((&item.observation, Work::create(&self.work)?)))
+                .map(|item| {
+                    let keep_snapshot = item.observation.format == MediaFormat::Video
+                        || batch_sizes[&item.observation.bytes] > 1
+                        || has_same_size
+                            .query_row([item.observation.bytes], |r| r.get::<_, bool>(0))?;
+                    Ok((&item.observation, Work::create(&self.work)?, keep_snapshot))
+                })
                 .collect::<Result<Vec<_>>>()?;
+            drop(has_same_size);
             let start = done;
             let outcome = worker.analyze_items(
                 root,
@@ -1338,8 +1356,7 @@ impl Catalog {
                     Ok(())
                 },
             );
-            if !parallel
-                && width > 1
+            if width > 1
                 && done == start
                 && matches!(
                     outcome,
@@ -2124,6 +2141,7 @@ impl Catalog {
     }
 
     pub fn backup(&mut self) -> Result<BackupId> {
+        self.cache.flush_touches(&mut self.db)?;
         Ok(storage::backup(&self.db, &self.backups)?.0)
     }
 
