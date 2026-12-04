@@ -241,6 +241,43 @@ fn estimate_bytes(size: u64, header: &Header) -> u64 {
 /// keep their platform's source eligibility checks and install their own redacted
 /// panic hook. The CLI installs one before opening any input.
 pub fn analyze<'a>(path: &Path, budget: &'a WorkerBudget) -> Result<Analysis<'a>, Skip> {
+    let decoded = decode_open_file(source::open_source(path)?, budget, DecodePurpose::Analysis)?;
+    finish_analysis(decoded)
+}
+
+/// Analyze an already-read, SHA-256-verified in-memory photo snapshot without
+/// re-reading or re-hashing the file from disk.
+pub fn analyze_bytes<'a>(
+    snapshot: &[u8],
+    sha256: [u8; 32],
+    modified: Option<std::time::SystemTime>,
+    budget: &'a WorkerBudget,
+) -> Result<Analysis<'a>, Skip> {
+    let size = snapshot.len() as u64;
+    if size > MAX_ENCODED_BYTES {
+        return Err(Skip::EncodedLimit);
+    }
+    let is_heif = !snapshot.starts_with(b"\xff\xd8") && snapshot.get(4..8) == Some(b"ftyp");
+    let header = if is_heif {
+        header::heif(snapshot)?
+    } else {
+        header::probe_jpeg_png(&mut Cursor::new(snapshot), size)?
+    };
+    let reservation = budget.reserve(estimate_bytes(size, &header))?;
+    let primary_end = validate_container(snapshot, &header)?;
+    let decoded = decode_snapshot(
+        snapshot,
+        header,
+        primary_end,
+        modified,
+        sha256,
+        reservation,
+        DecodePurpose::Analysis,
+    )?;
+    finish_analysis(decoded)
+}
+
+fn finish_analysis<'a>(decoded: DecodedFile<'a>) -> Result<Analysis<'a>, Skip> {
     let DecodedFile {
         header,
         pixels,
@@ -248,7 +285,7 @@ pub fn analyze<'a>(path: &Path, budget: &'a WorkerBudget) -> Result<Analysis<'a>
         metadata,
         sha256,
         reservation,
-    } = decode_open_file(source::open_source(path)?, budget, DecodePurpose::Analysis)?;
+    } = decoded;
     let oriented_dimensions =
         normalize::oriented_dimensions(encoded_dimensions, metadata.orientation);
     let thumbnail = normalize::thumbnail_at_size(
@@ -583,17 +620,37 @@ fn decode_open_file<'a>(
     if matches!(purpose, DecodePurpose::Render(expected) if expected != sha256) {
         return Err(Skip::SourceChanged);
     }
+    decode_snapshot(
+        &snapshot,
+        owned_header,
+        primary_end,
+        modified,
+        sha256,
+        reservation,
+        purpose,
+    )
+}
+
+fn decode_snapshot<'a>(
+    snapshot: &[u8],
+    header: Header,
+    primary_end: usize,
+    modified: Option<std::time::SystemTime>,
+    sha256: [u8; 32],
+    reservation: Reservation<'a>,
+    purpose: DecodePurpose,
+) -> Result<DecodedFile<'a>, Skip> {
     let decoded = catch_unwind(AssertUnwindSafe(|| {
-        let mut metadata = metadata::read(&snapshot, &owned_header, modified)?;
-        let (pixels, frame_dimensions) = if let Some(info) = &owned_header.heif {
-            let decoded = os_decode_heif(&snapshot, (info.width, info.height), purpose)?;
+        let mut metadata = metadata::read(snapshot, &header, modified)?;
+        let (pixels, frame_dimensions) = if let Some(info) = &header.heif {
+            let decoded = os_decode_heif(snapshot, (info.width, info.height), purpose)?;
             metadata.orientation = remaining_heif_orientation(info, &decoded);
             let dimensions = decoded.frame_dimensions;
-            (heif_pixels(&snapshot, info, decoded)?, dimensions)
+            (heif_pixels(snapshot, info, decoded)?, dimensions)
         } else {
             (
-                decode_jpeg_png(&snapshot[..primary_end], &owned_header, purpose)?,
-                (owned_header.width, owned_header.height),
+                decode_jpeg_png(&snapshot[..primary_end], &header, purpose)?,
+                (header.width, header.height),
             )
         };
         Ok::<_, Skip>((pixels, frame_dimensions, metadata))
@@ -601,7 +658,7 @@ fn decode_open_file<'a>(
     .map_err(|_| Skip::DecoderPanic)??;
     let (pixels, frame_dimensions, metadata) = decoded;
     Ok(DecodedFile {
-        header: owned_header,
+        header,
         frame_dimensions,
         pixels,
         metadata,
@@ -964,6 +1021,57 @@ mod tests {
         snapshot.grow_to(300 * MIB).unwrap();
         assert_eq!(budget.reserved_bytes(), 300 * MIB);
         drop(snapshot);
+        assert_eq!(budget.reserved_bytes(), 0);
+    }
+
+    #[test]
+    fn analyze_bytes_matches_analyze_for_jpeg_and_png() {
+        let jpeg = include_bytes!("../tests/fixtures/progressive-420.jpg");
+        let mut png = Vec::new();
+        image::RgbImage::from_fn(48, 32, |x, y| {
+            image::Rgb([(x * 5) as u8, (y * 7) as u8, ((x + y) * 3) as u8])
+        })
+        .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+        let temp =
+            std::env::temp_dir().join(format!("looment-analyze-bytes-test-{}", std::process::id()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let budget = WorkerBudget::default();
+        for (name, bytes) in [
+            ("sample.jpg", jpeg.as_slice()),
+            ("sample.png", png.as_slice()),
+        ] {
+            let path = temp.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let modified = std::fs::metadata(&path).unwrap().modified().ok();
+            let digest: [u8; 32] = Sha256::digest(bytes).into();
+            let from_file = analyze(&path, &budget).unwrap();
+            let from_bytes = analyze_bytes(bytes, digest, modified, &budget).unwrap();
+            assert_eq!(from_bytes.format, from_file.format);
+            assert_eq!(from_bytes.encoded_dimensions, from_file.encoded_dimensions);
+            assert_eq!(
+                from_bytes.oriented_dimensions,
+                from_file.oriented_dimensions
+            );
+            assert_eq!(
+                from_bytes.thumbnail_dimensions,
+                from_file.thumbnail_dimensions
+            );
+            assert_eq!(from_bytes.orientation, from_file.orientation);
+            assert_eq!(from_bytes.color, from_file.color);
+            assert_eq!(from_bytes.exif, from_file.exif);
+            assert_eq!(from_bytes.sha256, from_file.sha256);
+            assert_eq!(from_bytes.dhash, from_file.dhash);
+            assert_eq!(from_bytes.phash, from_file.phash);
+            assert_eq!(from_bytes.gps_e4, from_file.gps_e4);
+            assert_eq!(from_bytes.thumbnail_png(), from_file.thumbnail_png());
+            assert_eq!(
+                from_bytes.thumbnail_luma().as_raw(),
+                from_file.thumbnail_luma().as_raw()
+            );
+            let _ = std::fs::remove_file(&path);
+        }
+        let _ = std::fs::remove_dir(&temp);
         assert_eq!(budget.reserved_bytes(), 0);
     }
 }
