@@ -1954,14 +1954,16 @@
                                                                 <TextBlock Text="プレビュー" Style="{StaticResource Caption}" Margin="0,0,0,4" HorizontalAlignment="Center"/>
                                                                 <Border x:Name="OpeningPreviewCard" Height="116" CornerRadius="{StaticResource RadiusMd}" Padding="10"
                                                                         Background="#181D20" BorderBrush="#1F000000" BorderThickness="1">
-                                                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                                                                        <TextBlock x:Name="OpeningPreviewTitle" Text="タイトルを入力" Foreground="#F8F6F2"
-                                                                                   FontWeight="Bold" FontSize="13" TextAlignment="Center" TextWrapping="Wrap"/>
-                                                                        <Border x:Name="OpeningPreviewBar" Width="36" Height="2" Background="#7FA88C"
-                                                                                HorizontalAlignment="Center" Margin="0,5"/>
-                                                                        <TextBlock x:Name="OpeningPreviewSubtitle" Text="" Foreground="#C5CCC8"
-                                                                                   FontSize="11" TextAlignment="Center" TextWrapping="Wrap"/>
-                                                                    </StackPanel>
+                                                                    <Viewbox Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Center">
+                                                                        <StackPanel Width="134" VerticalAlignment="Center">
+                                                                            <TextBlock x:Name="OpeningPreviewTitle" Text="タイトルを入力" Foreground="#F8F6F2"
+                                                                                       FontWeight="Bold" FontSize="13" TextAlignment="Center" TextWrapping="Wrap"/>
+                                                                            <Border x:Name="OpeningPreviewBar" Width="36" Height="2" Background="#7FA88C"
+                                                                                    HorizontalAlignment="Center" Margin="0,5"/>
+                                                                            <TextBlock x:Name="OpeningPreviewSubtitle" Text="" Foreground="#C5CCC8"
+                                                                                       FontSize="11" TextAlignment="Center" TextWrapping="Wrap"/>
+                                                                        </StackPanel>
+                                                                    </Viewbox>
                                                                 </Border>
                                                             </StackPanel>
                                                         </Grid>
@@ -2027,14 +2029,16 @@
                                                             <TextBlock Text="プレビュー" Style="{StaticResource Caption}" Margin="0,0,0,4" HorizontalAlignment="Center"/>
                                                             <Border x:Name="ChapterPreviewCard" Height="116" CornerRadius="{StaticResource RadiusMd}" Padding="10"
                                                                     Background="#181D20" BorderBrush="#1F000000" BorderThickness="1">
-                                                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                                                                    <TextBlock x:Name="ChapterPreviewTitle" Text="8月12日" Foreground="#F8F6F2"
-                                                                               FontWeight="Bold" FontSize="13" TextAlignment="Center" TextWrapping="Wrap"/>
-                                                                    <Border x:Name="ChapterPreviewBar" Width="36" Height="2" Background="#7FA88C"
-                                                                            HorizontalAlignment="Center" Margin="0,5"/>
-                                                                    <TextBlock x:Name="ChapterPreviewSubtitle" Text="" Foreground="#C5CCC8"
-                                                                               FontSize="11" TextAlignment="Center" TextWrapping="Wrap"/>
-                                                                </StackPanel>
+                                                                <Viewbox Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Center">
+                                                                    <StackPanel Width="134" VerticalAlignment="Center">
+                                                                        <TextBlock x:Name="ChapterPreviewTitle" Text="8月12日" Foreground="#F8F6F2"
+                                                                                   FontWeight="Bold" FontSize="13" TextAlignment="Center" TextWrapping="Wrap"/>
+                                                                        <Border x:Name="ChapterPreviewBar" Width="36" Height="2" Background="#7FA88C"
+                                                                                HorizontalAlignment="Center" Margin="0,5"/>
+                                                                        <TextBlock x:Name="ChapterPreviewSubtitle" Text="" Foreground="#C5CCC8"
+                                                                                   FontSize="11" TextAlignment="Center" TextWrapping="Wrap"/>
+                                                                    </StackPanel>
+                                                                </Viewbox>
                                                             </Border>
                                                         </StackPanel>
                                                     </Grid>
@@ -2094,14 +2098,16 @@
                                                                 <TextBlock Text="プレビュー" Style="{StaticResource Caption}" Margin="0,0,0,4" HorizontalAlignment="Center"/>
                                                                 <Border x:Name="EndingPreviewCard" Height="116" CornerRadius="{StaticResource RadiusMd}" Padding="10"
                                                                         Background="#181D20" BorderBrush="#1F000000" BorderThickness="1">
-                                                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                                                                        <TextBlock x:Name="EndingPreviewTitle" Text="タイトルを入力" Foreground="#F8F6F2"
-                                                                                   FontWeight="Bold" FontSize="13" TextAlignment="Center" TextWrapping="Wrap"/>
-                                                                        <Border x:Name="EndingPreviewBar" Width="36" Height="2" Background="#7FA88C"
-                                                                                HorizontalAlignment="Center" Margin="0,5"/>
-                                                                        <TextBlock x:Name="EndingPreviewSubtitle" Text="" Foreground="#C5CCC8"
-                                                                                   FontSize="11" TextAlignment="Center" TextWrapping="Wrap"/>
-                                                                    </StackPanel>
+                                                                    <Viewbox Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Center">
+                                                                        <StackPanel Width="134" VerticalAlignment="Center">
+                                                                            <TextBlock x:Name="EndingPreviewTitle" Text="タイトルを入力" Foreground="#F8F6F2"
+                                                                                       FontWeight="Bold" FontSize="13" TextAlignment="Center" TextWrapping="Wrap"/>
+                                                                            <Border x:Name="EndingPreviewBar" Width="36" Height="2" Background="#7FA88C"
+                                                                                    HorizontalAlignment="Center" Margin="0,5"/>
+                                                                            <TextBlock x:Name="EndingPreviewSubtitle" Text="" Foreground="#C5CCC8"
+                                                                                       FontSize="11" TextAlignment="Center" TextWrapping="Wrap"/>
+                                                                        </StackPanel>
+                                                                    </Viewbox>
                                                                 </Border>
                                                             </StackPanel>
                                                         </Grid>
