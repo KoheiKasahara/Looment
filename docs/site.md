@@ -29,9 +29,9 @@ site/
 
 ```js
 window.LOOMENT_MEDIA = {
-  version: "v1.4.0",
+  version: "v1.5.0",
   releaseUrl: "https://github.com/KoheiKasahara/Looment/releases/latest",
-  zipName: "Looment-v1.4.0-win-x64.zip",
+  zipName: "Looment-v1.5.0-win-x64.zip",
   // ...
 };
 ```

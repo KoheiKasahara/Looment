@@ -240,7 +240,7 @@ dependencies = [
 
 [[package]]
 name = "looment-catalog"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "looment-images",
  "looment-selection",
@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "looment-images"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "crc32fast",
  "image",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "looment-selection"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "image",
  "looment-images",
@@ -276,7 +276,7 @@ dependencies = [
 
 [[package]]
 name = "looment-windows-privacy"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "windows-sys",
 ]

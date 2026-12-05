@@ -273,7 +273,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "looment-catalog"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "looment-images",
  "looment-selection",
@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "looment-desktop-host"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "base64",
  "image",
@@ -305,11 +305,11 @@ dependencies = [
 
 [[package]]
 name = "looment-frames"
-version = "1.4.0"
+version = "1.5.0"
 
 [[package]]
 name = "looment-images"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "crc32fast",
  "image",
@@ -322,7 +322,7 @@ dependencies = [
 
 [[package]]
 name = "looment-projects"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "looment-selection",
  "rusqlite",
@@ -333,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "looment-renderer"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "image",
  "looment-frames",
@@ -348,7 +348,7 @@ dependencies = [
 
 [[package]]
 name = "looment-selection"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "image",
  "looment-images",
@@ -357,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "looment-windows-privacy"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "windows-sys",
 ]
