@@ -529,6 +529,10 @@ public partial class MainWindow
                 "Square1080p" => 2,
                 _ => 0
             };
+            if (SimpleStylePreset is not null)
+            {
+                SimpleStylePreset.SelectedIndex = 0;
+            }
         }
         finally
         {
@@ -676,6 +680,33 @@ public partial class MainWindow
 
     private void SimpleBackToFolder(object sender, RoutedEventArgs args) => NavigateSimple(SimpleScreen.Folder);
 
+    private void SimpleStylePresetChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_syncingSimple || SimpleStylePreset is null || SimpleLayout is null)
+        {
+            return;
+        }
+        if (SimpleStylePreset.SelectedIndex == 4) // SNS 縦動画
+        {
+            SimpleLayout.SelectedIndex = 1;
+        }
+        else if (SimpleStylePreset.SelectedIndex == 5) // アルバム風（横長・2枚並べ）
+        {
+            SimpleLayout.SelectedIndex = 0;
+        }
+        UpdateSimpleDurationPreview();
+    }
+
+    private string? SelectedSimplePresetId() => (SimpleStylePreset?.SelectedIndex ?? 0) switch
+    {
+        1 => "Standard",
+        2 => "Travel",
+        3 => "WarmFamily",
+        4 => "SnsVertical",
+        5 => "AlbumPair",
+        _ => null
+    };
+
     private async void SimpleSaveAndPlan(object sender, RoutedEventArgs args)
     {
         if (_view is null)
@@ -709,6 +740,10 @@ public partial class MainWindow
             Target = target,
             Output = output
         };
+        if (SelectedSimplePresetId() is { } presetId)
+        {
+            updated = StylePresets.Apply(updated, presetId, includeOutput: false);
+        }
 
         var baseProject = _view.Project;
         await RunAsync(async () =>

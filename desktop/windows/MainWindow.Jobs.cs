@@ -29,6 +29,7 @@ public partial class MainWindow
     // Tracks played after `_music`, in order (up to four).
     private readonly List<(string Path, MusicInfo Info)> _extraMusic = [];
     private MusicInfo? _firstMusicInfo;
+    private MusicWaveform? _musicWaveform;
     private bool _restoringMusic;
     private const int MaxMusicTracks = 5;
     internal string? EncoderDialogDirectory { private get; init; }
@@ -218,6 +219,7 @@ public partial class MainWindow
                 RecomputeMusicInfo();
                 ShowStatus($"「{Path.GetFileName(dialog.FileName)}」を {_extraMusic.Count + 1} 曲目に追加しました。BGM は合計 {DurationFormatting.Span(_musicInfo?.DurationMs ?? 0)} です。");
                 PersistCurrentProjectMusic();
+                _ = LoadBgmWaveformAsync();
             }
         });
     }
@@ -231,6 +233,143 @@ public partial class MainWindow
         _extraMusic.RemoveAt(_extraMusic.Count - 1);
         RecomputeMusicInfo();
         PersistCurrentProjectMusic();
+        _ = LoadBgmWaveformAsync();
+    }
+
+    private void MusicCrossfadeChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_loaded && !_restoringMusic)
+        {
+            RecomputeMusicInfo();
+            PersistCurrentProjectMusic();
+        }
+    }
+
+    private uint SelectedMusicCrossfadeMs() => (MusicCrossfadeCombo?.SelectedIndex ?? 0) switch
+    {
+        1 => 1000,
+        2 => 2000,
+        3 => 3000,
+        _ => 0
+    };
+
+    private static int CrossfadeIndexFromMs(uint ms) => ms switch
+    {
+        >= 2500 => 3,
+        >= 1500 => 2,
+        >= 500 => 1,
+        _ => 0
+    };
+
+    private async Task LoadBgmWaveformAsync()
+    {
+        if (_music is null || _encoder is not { State: "verified", Soundtrack: true } || _job?.Running == true)
+        {
+            _musicWaveform = null;
+            RenderBgmWaveform();
+            return;
+        }
+        string requestedFirst = _music;
+        string[] requestedExtra = _extraMusic.Select(t => t.Path).ToArray();
+        try
+        {
+            MusicWaveform wave = await CallAsync<MusicWaveform>("music_waveform", new
+            {
+                music_path = requestedFirst,
+                extra_music_paths = requestedExtra,
+                bars = 96
+            });
+            if (_music == requestedFirst && _extraMusic.Count == requestedExtra.Length)
+            {
+                _musicWaveform = wave;
+                RenderBgmWaveform();
+            }
+        }
+        catch (HostFault)
+        {
+            // Waveform is an optional visual aid; ignore transient/unsupported failures.
+            _musicWaveform = null;
+            RenderBgmWaveform();
+        }
+    }
+
+    private void RenderBgmWaveform()
+    {
+        if (BgmWaveformBorder is null || BgmWaveformCanvas is null)
+        {
+            return;
+        }
+        if (_musicWaveform is not { Peaks.Count: > 0, DurationMs: > 0 } wave)
+        {
+            BgmWaveformBorder.Visibility = Visibility.Collapsed;
+            BgmWaveformCanvas.Children.Clear();
+            return;
+        }
+        BgmWaveformBorder.Visibility = Visibility.Visible;
+        BgmWaveformCanvas.Children.Clear();
+        double width = BgmWaveformCanvas.ActualWidth > 10 ? BgmWaveformCanvas.ActualWidth : 240;
+        double height = BgmWaveformCanvas.ActualHeight > 6 ? BgmWaveformCanvas.ActualHeight : 38;
+        int n = wave.Peaks.Count;
+        double barStep = width / n;
+        double barW = Math.Max(1.0, barStep - 1.0);
+        uint startMs = ReadMusicStartMs() ?? 0;
+        double startRatio = Math.Clamp(startMs / (double)wave.DurationMs, 0.0, 1.0);
+        Brush activeBrush = (Brush)FindResource("Moss");
+        Brush mutedBrush = (Brush)FindResource("Line");
+        for (int i = 0; i < n; i++)
+        {
+            double frac = (i + 0.5) / n;
+            double amp = Math.Max(0.08, wave.Peaks[i] / 100.0);
+            double barH = Math.Max(2.0, amp * (height - 4));
+            var rect = new System.Windows.Shapes.Rectangle
+            {
+                Width = barW,
+                Height = barH,
+                RadiusX = 1,
+                RadiusY = 1,
+                Fill = frac < startRatio ? mutedBrush : activeBrush
+            };
+            Canvas.SetLeft(rect, i * barStep);
+            Canvas.SetTop(rect, (height - barH) / 2.0);
+            BgmWaveformCanvas.Children.Add(rect);
+        }
+        // Vertical marker at the chosen start position.
+        double markerX = Math.Clamp(startRatio * width, 0, Math.Max(0, width - 2));
+        var marker = new System.Windows.Shapes.Rectangle
+        {
+            Width = 2,
+            Height = height,
+            Fill = (Brush)FindResource("Ink")
+        };
+        Canvas.SetLeft(marker, markerX);
+        Canvas.SetTop(marker, 0);
+        BgmWaveformCanvas.Children.Add(marker);
+        if (BgmWaveformHint is not null)
+        {
+            BgmWaveformHint.Text = startMs > 0
+                ? $"開始：{DurationFormatting.Clock(startMs)} / 全長 {DurationFormatting.Clock(wave.DurationMs)}（波形クリックで移動）"
+                : $"全長 {DurationFormatting.Clock(wave.DurationMs)}（波形クリックで開始位置を指定）";
+        }
+    }
+
+    private void BgmWaveformResized(object sender, SizeChangedEventArgs args) => RenderBgmWaveform();
+
+    private void BgmWaveformClicked(object sender, System.Windows.Input.MouseButtonEventArgs args)
+    {
+        if (_musicWaveform is not { DurationMs: > 0 } wave || BgmWaveformCanvas is null || MusicStartBox is null)
+        {
+            return;
+        }
+        double width = BgmWaveformCanvas.ActualWidth;
+        if (width <= 1)
+        {
+            return;
+        }
+        double x = Math.Clamp(args.GetPosition(BgmWaveformCanvas).X, 0, width);
+        ulong clickedMs = (ulong)Math.Round(x / width * wave.DurationMs);
+        double clickedSec = Math.Round(clickedMs / 1000.0, 1);
+        MusicStartBox.Text = clickedSec.ToString("0.#", CultureInfo.InvariantCulture);
+        RenderBgmWaveform();
     }
 
     private void MusicOptionsChanged(object sender, TextChangedEventArgs args)
@@ -239,6 +378,7 @@ public partial class MainWindow
         {
             RecomputeMusicInfo();
             PersistCurrentProjectMusic();
+            RenderBgmWaveform();
         }
     }
 
@@ -248,6 +388,7 @@ public partial class MainWindow
         {
             RecomputeMusicInfo();
             PersistCurrentProjectMusic();
+            RenderBgmWaveform();
         }
     }
 
@@ -274,6 +415,12 @@ public partial class MainWindow
         else
         {
             ulong total = _firstMusicInfo.DurationMs + (ulong)_extraMusic.Sum(track => (long)track.Info.DurationMs);
+            uint xfade = _extraMusic.Count > 0 ? SelectedMusicCrossfadeMs() : 0;
+            ulong overlap = (ulong)_extraMusic.Count * xfade;
+            if (total > overlap + 100)
+            {
+                total -= overlap;
+            }
             ulong start = ReadMusicStartMs() ?? 0;
             _musicInfo = new MusicInfo(_firstMusicInfo.Format, Math.Max(100, total > start ? total - start : 100));
         }
@@ -313,7 +460,10 @@ public partial class MainWindow
         }
         ushort volume = (ushort)Math.Clamp((int)Math.Round(MusicVolumeSlider?.Value ?? 100), 10, 200);
         bool loop = MusicLoopCheck?.IsChecked == true;
-        return start == 0 && volume == 100 && !loop ? null : new MusicOptions(start.Value, volume, loop);
+        uint crossfade = _extraMusic.Count > 0 ? SelectedMusicCrossfadeMs() : 0;
+        return start == 0 && volume == 100 && !loop && crossfade == 0
+            ? null
+            : new MusicOptions(start.Value, volume, loop, crossfade);
     }
 
     private void ResetMusicState()
@@ -323,6 +473,7 @@ public partial class MainWindow
         {
             _music = null;
             _firstMusicInfo = null;
+            _musicWaveform = null;
             _extraMusic.Clear();
             _musicInfo = null;
             if (MusicStartBox is not null)
@@ -337,11 +488,16 @@ public partial class MainWindow
             {
                 MusicLoopCheck.IsChecked = false;
             }
+            if (MusicCrossfadeCombo is not null)
+            {
+                MusicCrossfadeCombo.SelectedIndex = 0;
+            }
         }
         finally
         {
             _restoringMusic = false;
         }
+        RenderBgmWaveform();
         UpdateBgmMatchHint();
         UpdateDurationPreview();
         UpdateControls();
@@ -361,7 +517,8 @@ public partial class MainWindow
             tracks.AddRange(_extraMusic.Select(track => track.Path));
             uint startMs = ReadMusicStartMs() ?? 0;
             ushort volume = (ushort)Math.Clamp((int)Math.Round(MusicVolumeSlider?.Value ?? 100), 10, 200);
-            music = new SavedProjectMusic(tracks, startMs, volume, MusicLoopCheck?.IsChecked == true);
+            uint crossfadeMs = SelectedMusicCrossfadeMs();
+            music = new SavedProjectMusic(tracks, startMs, volume, MusicLoopCheck?.IsChecked == true, crossfadeMs);
         }
         if (!_preferences.SaveProjectMusic(projectId, music))
         {
@@ -423,12 +580,17 @@ public partial class MainWindow
             {
                 MusicLoopCheck.IsChecked = saved.LoopMusic;
             }
+            if (MusicCrossfadeCombo is not null)
+            {
+                MusicCrossfadeCombo.SelectedIndex = CrossfadeIndexFromMs(saved.CrossfadeMs);
+            }
         }
         finally
         {
             _restoringMusic = false;
         }
         RecomputeMusicInfo();
+        _ = LoadBgmWaveformAsync();
     }
 
     private void ClearMusic(object sender, RoutedEventArgs args)

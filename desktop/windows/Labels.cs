@@ -242,6 +242,7 @@ internal static class Labels
     {
         "Warm" => "あたたか（クリーム）",
         "Forest" => "フォレスト（深緑）",
+        "PhotoBlur" => "写真のぼかし（代表写真）",
         _ => "ダーク（黒）"
     };
 }

@@ -12,7 +12,8 @@ namespace Looment.Desktop;
 /// One thing shown in the preview, in playback order.
 internal sealed record PreviewItem(
     string Kind, AssetKey? Source, AssetKey? Selected, string? Caption, string? DateLabel, TitleSlide? Slide,
-    int Position);
+    int Position, uint? DurationMs = null, FocusPoint? Focus = null,
+    AssetKey? SecondSource = null, FocusPoint? SecondFocus = null, AssetKey? BackdropSource = null);
 
 /// A music file for the preview, with its length.
 internal sealed record PreviewTrack(string Path, ulong DurationMs);
@@ -413,9 +414,12 @@ internal sealed class PreviewWindow : Window
     internal static List<double> Durations(IReadOnlyList<PreviewItem> items, uint photoMs, IReadOnlyList<uint>? photoFrames)
     {
         int photos = items.Count(item => item.Slide is null);
+        long expectedFrames = items
+            .Where(item => item.Slide is null)
+            .Sum(item => (long)((item.DurationMs ?? photoMs) / 100) * 3);
         bool aligned = photoFrames is not null && photoFrames.Count == photos &&
             photoFrames.All(frames => frames > 0) &&
-            photoFrames.Sum(frames => (long)frames) == (long)photos * (photoMs / 100) * 3;
+            photoFrames.Sum(frames => (long)frames) == expectedFrames;
         var durations = new List<double>(items.Count);
         int photo = 0;
         foreach (PreviewItem item in items)
@@ -425,7 +429,7 @@ internal sealed class PreviewWindow : Window
                 durations.Add(slide.DurationMs);
                 continue;
             }
-            durations.Add(aligned ? photoFrames![photo] * 100.0 / 3.0 : photoMs);
+            durations.Add(aligned ? photoFrames![photo] * 100.0 / 3.0 : (item.DurationMs ?? photoMs));
             photo++;
         }
         return durations;
@@ -783,7 +787,10 @@ internal sealed class PreviewWindow : Window
         layer.Root.RenderTransform = new TranslateTransform(shiftX, 0);
         if (item.Slide is { } slide)
         {
-            layer.ShowSlide(slide);
+            BitmapSource? backdrop = slide.Theme == "PhotoBlur"
+                ? (_frames.GetValueOrDefault(i) ?? Poster(i))
+                : null;
+            layer.ShowSlide(slide, backdrop);
             return;
         }
         bool loaded = _frames.TryGetValue(i, out BitmapSource? frame);
@@ -875,7 +882,8 @@ internal sealed class PreviewWindow : Window
                 // request always starts at the new position.
                 int i = _prefetchIndex;
                 int end = Math.Min(_items.Count, i + Ahead + 1);
-                while (i < end && (_frames.ContainsKey(i) || _items[i].Slide is not null))
+                while (i < end && (_frames.ContainsKey(i) ||
+                    (_items[i].Slide is not null && _items[i].BackdropSource is null)))
                 {
                     i++;
                 }
@@ -906,20 +914,40 @@ internal sealed class PreviewWindow : Window
     internal static (int Track, double PositionMs)? MusicPositionAt(
         IReadOnlyList<PreviewTrack> tracks, MusicOptions options, double videoMs)
     {
+        if (tracks.Count == 0)
+        {
+            return null;
+        }
+        // Adjacent tracks overlap by min(crossfade, a/2, b/2), matching frames::audio::join_pcm_tracks.
+        double[] starts = new double[tracks.Count];
+        double total = 0;
+        for (int i = 0; i < tracks.Count; i++)
+        {
+            if (i > 0 && options.CrossfadeMs > 0)
+            {
+                double overlap = Math.Min(options.CrossfadeMs, Math.Min(tracks[i - 1].DurationMs, tracks[i].DurationMs) / 2.0);
+                total = Math.Max(0, total - overlap);
+            }
+            starts[i] = total;
+            total += tracks[i].DurationMs;
+        }
         // The encoder trims the joined tracks before looping their remaining duration.
-        double duration = tracks.Sum(track => (double)track.DurationMs) - options.StartMs;
+        double duration = total - options.StartMs;
         if (duration <= 0 || (!options.LoopMusic && videoMs >= duration))
         {
             return null;
         }
         double position = options.StartMs + videoMs % duration;
-        for (int track = 0; track < tracks.Count; track++)
+        for (int track = tracks.Count - 1; track >= 0; track--)
         {
-            if (position < tracks[track].DurationMs)
+            if (position >= starts[track])
             {
-                return (track, position);
+                double local = position - starts[track];
+                if (local < tracks[track].DurationMs)
+                {
+                    return (track, local);
+                }
             }
-            position -= tracks[track].DurationMs;
         }
         return null;
     }
@@ -991,6 +1019,12 @@ internal sealed class PreviewWindow : Window
         private readonly TextBlock _dateText;
         private readonly TextBlock _loading;
         private readonly Border _slide;
+        private readonly Image _slideBackdrop = new()
+        {
+            Stretch = Stretch.UniformToFill,
+            Effect = new System.Windows.Media.Effects.BlurEffect { Radius = 36 }
+        };
+        private readonly Border _slideScrim = new() { Background = new SolidColorBrush(Color.FromArgb(148, 0, 0, 0)) };
         private readonly TextBlock _slideTitle;
         private readonly Border _slideBar;
         private readonly TextBlock _slideSubtitle;
@@ -1072,11 +1106,15 @@ internal sealed class PreviewWindow : Window
             slideText.Children.Add(_slideTitle);
             slideText.Children.Add(_slideBar);
             slideText.Children.Add(_slideSubtitle);
-            _slide = new Border { Child = slideText };
+            var slideHost = new Grid { ClipToBounds = true };
+            slideHost.Children.Add(_slideBackdrop);
+            slideHost.Children.Add(_slideScrim);
+            slideHost.Children.Add(slideText);
+            _slide = new Border { Child = slideHost };
             Root.Children.Add(_slide);
         }
 
-        internal void ShowSlide(TitleSlide slide)
+        internal void ShowSlide(TitleSlide slide, BitmapSource? backdrop = null)
         {
             (Color top, Color bottom, Color title, Color subtitle, Color accent) = slide.Theme switch
             {
@@ -1084,9 +1122,15 @@ internal sealed class PreviewWindow : Window
                     Color.FromRgb(98, 90, 80), Color.FromRgb(75, 122, 94)),
                 "Forest" => (Color.FromRgb(32, 54, 42), Color.FromRgb(18, 34, 25), Color.FromRgb(247, 250, 248),
                     Color.FromRgb(184, 206, 192), Color.FromRgb(134, 184, 152)),
+                "PhotoBlur" => (Color.FromRgb(30, 36, 40), Color.FromRgb(16, 19, 21), Color.FromRgb(255, 255, 255),
+                    Color.FromRgb(228, 232, 230), Color.FromRgb(164, 214, 180)),
                 _ => (Color.FromRgb(30, 36, 40), Color.FromRgb(16, 19, 21), Color.FromRgb(248, 246, 242),
                     Color.FromRgb(197, 204, 200), Color.FromRgb(127, 168, 140))
             };
+            bool showPhoto = slide.Theme == "PhotoBlur" && backdrop is not null;
+            _slideBackdrop.Source = showPhoto ? backdrop : null;
+            _slideBackdrop.Visibility = showPhoto ? Visibility.Visible : Visibility.Collapsed;
+            _slideScrim.Visibility = showPhoto ? Visibility.Visible : Visibility.Collapsed;
             _slide.Visibility = Visibility.Visible;
             _slide.Background = new LinearGradientBrush(top, bottom, 90);
             _slideTitle.Text = slide.Title;

@@ -308,28 +308,57 @@ fn palette(theme: SlideTheme) -> ThemePalette {
             subtitle: [184, 206, 192],
             accent: [134, 184, 152],
         },
+        SlideTheme::PhotoBlur => ThemePalette {
+            top: [28, 34, 38],
+            bottom: [15, 19, 22],
+            title: [255, 255, 255],
+            subtitle: [228, 232, 230],
+            accent: [164, 214, 180],
+        },
     }
 }
 
-/// Render a full-frame opening or ending title slide into an RGB8 buffer.
+/// Render a full-frame opening, ending, or chapter title slide into an RGB8 buffer.
+#[cfg(test)]
 pub(crate) fn render_title_slide(
     slide: &TitleSlide,
+    dimensions: (u32, u32),
+) -> Result<Vec<u8>, Error> {
+    render_title_slide_with_backdrop(slide, dimensions, None)
+}
+
+/// Render a title slide, optionally using a blurred & darkened photo backdrop
+/// when `slide.theme == SlideTheme::PhotoBlur`.
+pub(crate) fn render_title_slide_with_backdrop(
+    slide: &TitleSlide,
     (width, height): (u32, u32),
+    backdrop_rgb: Option<&[u8]>,
 ) -> Result<Vec<u8>, Error> {
     let colors = palette(slide.theme);
-    let mut rgb = vec![0_u8; width as usize * height as usize * 3];
-    let denom = height.saturating_sub(1).max(1);
-    for y in 0..height {
-        let r = lerp_u8(colors.top[0], colors.bottom[0], y, denom);
-        let g = lerp_u8(colors.top[1], colors.bottom[1], y, denom);
-        let b = lerp_u8(colors.top[2], colors.bottom[2], y, denom);
-        let row = &mut rgb[y as usize * width as usize * 3..(y as usize + 1) * width as usize * 3];
-        for px in row.chunks_exact_mut(3) {
-            px[0] = r;
-            px[1] = g;
-            px[2] = b;
+    let use_photo = slide.theme == SlideTheme::PhotoBlur && backdrop_rgb.is_some();
+    let mut rgb = if let (SlideTheme::PhotoBlur, Some(raw)) = (slide.theme, backdrop_rgb)
+        && raw.len() == width as usize * height as usize * 3
+    {
+        let img =
+            image::RgbImage::from_raw(width, height, raw.to_vec()).ok_or(Error::InvalidVideo)?;
+        looment_images::blur_backdrop_rgb(&img, (width, height)).into_raw()
+    } else {
+        let mut buf = vec![0_u8; width as usize * height as usize * 3];
+        let denom = height.saturating_sub(1).max(1);
+        for y in 0..height {
+            let r = lerp_u8(colors.top[0], colors.bottom[0], y, denom);
+            let g = lerp_u8(colors.top[1], colors.bottom[1], y, denom);
+            let b = lerp_u8(colors.top[2], colors.bottom[2], y, denom);
+            let row =
+                &mut buf[y as usize * width as usize * 3..(y as usize + 1) * width as usize * 3];
+            for px in row.chunks_exact_mut(3) {
+                px[0] = r;
+                px[1] = g;
+                px[2] = b;
+            }
         }
-    }
+        buf
+    };
 
     let portrait = height > width;
     let margin_x = (width as f32 * 0.10) as u32;
@@ -370,6 +399,17 @@ pub(crate) fn render_title_slide(
     let mut cursor_y = height.saturating_sub(total_h) / 2;
 
     let title_x = width.saturating_sub(title_mask.width) / 2;
+    if use_photo {
+        blend_mask(
+            &mut rgb,
+            (width, height),
+            &title_mask,
+            title_x as i32 + 3,
+            cursor_y as i32 + 3,
+            [0, 0, 0],
+            180,
+        );
+    }
     blend_mask(
         &mut rgb,
         (width, height),
@@ -396,6 +436,17 @@ pub(crate) fn render_title_slide(
 
     if let Some(sub) = &subtitle_mask {
         let sub_x = width.saturating_sub(sub.width) / 2;
+        if use_photo {
+            blend_mask(
+                &mut rgb,
+                (width, height),
+                sub,
+                sub_x as i32 + 2,
+                cursor_y as i32 + 2,
+                [0, 0, 0],
+                160,
+            );
+        }
         blend_mask(
             &mut rgb,
             (width, height),
@@ -634,7 +685,12 @@ mod tests {
 
     #[test]
     fn renders_japanese_title_slides_for_all_themes_and_orientations() {
-        for theme in [SlideTheme::Dark, SlideTheme::Warm, SlideTheme::Forest] {
+        for theme in [
+            SlideTheme::Dark,
+            SlideTheme::Warm,
+            SlideTheme::Forest,
+            SlideTheme::PhotoBlur,
+        ] {
             let slide = TitleSlide {
                 title: "2026年 夏の思い出".into(),
                 subtitle: "家族で行った海と山の記録".into(),

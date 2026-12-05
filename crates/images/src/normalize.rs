@@ -231,8 +231,13 @@ fn contained(
     }
 }
 
-/// The centred source region with the frame's aspect ratio (for cropping).
-fn covering((width, height): (u32, u32), (oriented_width, oriented_height): (u32, u32)) -> Crop {
+/// The source region with the frame's aspect ratio centred around `focus`
+/// (in permille, 0..=1000). `(500, 500)` matches the default centre crop.
+fn covering_at(
+    (width, height): (u32, u32),
+    (oriented_width, oriented_height): (u32, u32),
+    focus: Option<(u16, u16)>,
+) -> Crop {
     let (ow, oh) = (u64::from(oriented_width), u64::from(oriented_height));
     let (w, h) = (u64::from(width), u64::from(height));
     let (crop_width, crop_height) = if ow * h > oh * w {
@@ -240,12 +245,32 @@ fn covering((width, height): (u32, u32), (oriented_width, oriented_height): (u32
     } else {
         (ow, (ow * h / w).clamp(1, oh))
     };
+    let (x, y) = match focus {
+        Some((fx, fy)) if (fx, fy) != (500, 500) => {
+            let fx = u64::from(fx.min(1000));
+            let fy = u64::from(fy.min(1000));
+            let cx = ow * fx / 1000;
+            let cy = oh * fy / 1000;
+            (
+                cx.saturating_sub(crop_width / 2)
+                    .min(ow.saturating_sub(crop_width)),
+                cy.saturating_sub(crop_height / 2)
+                    .min(oh.saturating_sub(crop_height)),
+            )
+        }
+        _ => ((ow - crop_width) / 2, (oh - crop_height) / 2),
+    };
     Crop {
-        x: (ow - crop_width) / 2,
-        y: (oh - crop_height) / 2,
+        x,
+        y,
         width: crop_width,
         height: crop_height,
     }
+}
+
+/// The centred source region with the frame's aspect ratio (for cropping).
+fn covering((width, height): (u32, u32), (oriented_width, oriented_height): (u32, u32)) -> Crop {
+    covering_at((width, height), (oriented_width, oriented_height), None)
 }
 
 pub(crate) fn letterbox(
@@ -277,11 +302,22 @@ pub(crate) fn letterbox(
     output
 }
 
+#[cfg(test)]
 pub(crate) fn fit_frame(
     source: &DynamicImage,
     orientation: u8,
     dimensions: (u32, u32),
     fit: Fit,
+) -> RgbImage {
+    fit_frame_at(source, orientation, dimensions, fit, None)
+}
+
+pub(crate) fn fit_frame_at(
+    source: &DynamicImage,
+    orientation: u8,
+    dimensions: (u32, u32),
+    fit: Fit,
+    focus: Option<(u16, u16)>,
 ) -> RgbImage {
     let (width, height) = dimensions;
     let oriented = oriented_dimensions(source.dimensions(), orientation);
@@ -292,7 +328,7 @@ pub(crate) fn fit_frame(
             area_sample(
                 source,
                 orientation,
-                covering(dimensions, oriented),
+                covering_at(dimensions, oriented, focus),
                 width,
                 height,
                 &mut output,
@@ -342,8 +378,95 @@ pub(crate) fn fit_frame(
 
 /// Fit an already oriented RGB frame (for example a decoded video frame).
 pub fn fit_rgb(frame: &RgbImage, dimensions: (u32, u32), fit: Fit) -> RgbImage {
+    fit_rgb_at(frame, dimensions, fit, None)
+}
+
+/// Fit an already oriented RGB frame with an optional focus point (permille) for `Fit::Fill`.
+pub fn fit_rgb_at(
+    frame: &RgbImage,
+    dimensions: (u32, u32),
+    fit: Fit,
+    focus: Option<(u16, u16)>,
+) -> RgbImage {
     let source = DynamicImage::ImageRgb8(frame.clone());
-    fit_frame(&source, 1, dimensions, fit)
+    fit_frame_at(&source, 1, dimensions, fit, focus)
+}
+
+/// Produce a heavily blurred, darkened backdrop from an RGB image for title
+/// and chapter slides, ensuring bright slide text stays legible over any photo.
+pub fn blur_backdrop_rgb(frame: &RgbImage, dimensions: (u32, u32)) -> RgbImage {
+    let (width, height) = dimensions;
+    let source = DynamicImage::ImageRgb8(frame.clone());
+    let (small_width, small_height) = ((width / 28).max(4), (height / 28).max(4));
+    let mut small = RgbImage::new(small_width, small_height);
+    area_sample(
+        &source,
+        1,
+        covering(dimensions, frame.dimensions()),
+        small_width,
+        small_height,
+        &mut small,
+        0,
+        0,
+    );
+    let mut blurred = small;
+    for _ in 0..4 {
+        blurred = box_blur(&blurred);
+    }
+    let (sw, sh) = (blurred.width() as f32, blurred.height() as f32);
+    RgbImage::from_fn(width, height, |x, y| {
+        let fx = ((x as f32 + 0.5) * sw / width as f32 - 0.5).clamp(0.0, sw - 1.0);
+        let fy = ((y as f32 + 0.5) * sh / height as f32 - 0.5).clamp(0.0, sh - 1.0);
+        let (x0, y0) = (fx.floor() as u32, fy.floor() as u32);
+        let (x1, y1) = (
+            (x0 + 1).min(blurred.width() - 1),
+            (y0 + 1).min(blurred.height() - 1),
+        );
+        let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+        let mut pixel = [0_u8; 3];
+        for (channel, value) in pixel.iter_mut().enumerate() {
+            let top = f32::from(blurred.get_pixel(x0, y0)[channel]) * (1.0 - tx)
+                + f32::from(blurred.get_pixel(x1, y0)[channel]) * tx;
+            let bottom = f32::from(blurred.get_pixel(x0, y1)[channel]) * (1.0 - tx)
+                + f32::from(blurred.get_pixel(x1, y1)[channel]) * tx;
+            // Darken to ~42% so white slide titles stand out clearly.
+            *value = ((top * (1.0 - ty) + bottom * ty) * 0.42).round() as u8;
+        }
+        Rgb(pixel)
+    })
+}
+
+/// Width of each half-frame panel when pairing two portrait photos side by side.
+pub const PAIR_GAP_PX: u32 = 12;
+
+pub fn pair_panel_dimensions((width, height): (u32, u32)) -> (u32, u32) {
+    (width.saturating_sub(PAIR_GAP_PX) / 2, height)
+}
+
+/// Stitch two pre-fitted portrait panels side by side with a narrow divider gap.
+pub fn join_side_by_side(
+    left: &RgbImage,
+    right: &RgbImage,
+    (width, height): (u32, u32),
+) -> RgbImage {
+    let divider = Rgb([16_u8, 18, 20]);
+    let mut output = RgbImage::from_pixel(width, height, divider);
+    let lw = left.width().min(width);
+    let lh = left.height().min(height);
+    for y in 0..lh {
+        for x in 0..lw {
+            output.put_pixel(x, y, *left.get_pixel(x, y));
+        }
+    }
+    let right_x = width.saturating_sub(right.width());
+    let rw = right.width().min(width - right_x);
+    let rh = right.height().min(height);
+    for y in 0..rh {
+        for x in 0..rw {
+            output.put_pixel(right_x + x, y, *right.get_pixel(x, y));
+        }
+    }
+    output
 }
 
 /// Blur a small cover-fitted copy, enlarge it bilinearly and darken it.
@@ -559,5 +682,43 @@ mod tests {
                 assert_eq!(frame.dimensions(), (64, 36));
             }
         }
+    }
+
+    #[test]
+    fn focus_shifts_fill_crop_towards_top_or_bottom() {
+        // Portrait 40x80 image: top half bright red, bottom half bright blue.
+        let portrait = DynamicImage::ImageRgb8(RgbImage::from_fn(40, 80, |_, y| {
+            if y < 40 {
+                Rgb([240, 20, 20])
+            } else {
+                Rgb([20, 20, 240])
+            }
+        }));
+        let top = fit_frame_at(&portrait, 1, (40, 20), Fit::Fill, Some((500, 100)));
+        let bottom = fit_frame_at(&portrait, 1, (40, 20), Fit::Fill, Some((500, 900)));
+        assert!(top.get_pixel(20, 10).0[0] > 200);
+        assert!(bottom.get_pixel(20, 10).0[2] > 200);
+        // Center focus matches default covering exactly.
+        assert_eq!(
+            fit_frame_at(&portrait, 1, (40, 20), Fit::Fill, Some((500, 500))),
+            fit_frame(&portrait, 1, (40, 20), Fit::Fill)
+        );
+    }
+
+    #[test]
+    fn blur_backdrop_and_side_by_side_produce_expected_frames() {
+        let src = RgbImage::from_pixel(64, 36, Rgb([200, 160, 120]));
+        let backdrop = blur_backdrop_rgb(&src, (64, 36));
+        assert_eq!(backdrop.dimensions(), (64, 36));
+        assert!(backdrop.get_pixel(32, 18).0[0] < 100);
+
+        let panel_dims = pair_panel_dimensions((1920, 1080));
+        assert_eq!(panel_dims, (954, 1080));
+        let left = RgbImage::from_pixel(24, 20, Rgb([200, 10, 10]));
+        let right = RgbImage::from_pixel(24, 20, Rgb([10, 10, 200]));
+        let joined = join_side_by_side(&left, &right, (60, 20));
+        assert_eq!(joined.get_pixel(5, 10).0, [200, 10, 10]);
+        assert_eq!(joined.get_pixel(30, 10).0, [16, 18, 20]);
+        assert_eq!(joined.get_pixel(55, 10).0, [10, 10, 200]);
     }
 }

@@ -19,6 +19,10 @@ fn score_version(thumbnail_version: &str) -> String {
     format!("windows-face-prominence-v1/{thumbnail_version}")
 }
 
+fn focus_version(thumbnail_version: &str) -> String {
+    format!("windows-face-focus-v1/{thumbnail_version}")
+}
+
 #[derive(Deserialize)]
 pub struct PrepareArgs {
     pub project_id: ProjectId,
@@ -97,22 +101,81 @@ pub fn prepare(catalog: &mut Catalog, mut pending: Vec<Pending>) -> Result<Value
     if thumbnails.is_empty() {
         return Ok(json!({"processed":0,"next_after":next,"available":true}));
     }
-    let Some(scores) = detect_batch(thumbnails) else {
+    let Some(results) = detect_batch(thumbnails) else {
         return Ok(json!({"processed":0,"next_after":null,"available":false}));
     };
-    catalog.project_transaction(|tx| store_scores(tx, &scores))?;
-    Ok(json!({"processed":scores.len(),"next_after":next,"available":true}))
+    catalog.project_transaction(|tx| store_detections(tx, &results))?;
+    Ok(json!({"processed":results.len(),"next_after":next,"available":true}))
 }
 
+#[cfg(test)]
 fn store_scores(tx: &Transaction<'_>, scores: &[(RevisionId, u16)]) -> Result<()> {
-    let mut insert = tx.prepare_cached(
+    let items: Vec<_> = scores.iter().map(|&(r, s)| (r, s, None)).collect();
+    store_detections(tx, &items)
+}
+
+fn store_detections(
+    tx: &Transaction<'_>,
+    results: &[(RevisionId, u16, Option<(u16, u16)>)],
+) -> Result<()> {
+    let mut insert_score = tx.prepare_cached(
         "INSERT OR IGNORE INTO desktop_people_scores (revision_id,version,score) VALUES(?1,?2,?3)",
     )?;
-    let version = score_version(&Catalog::thumbnail_version());
-    for (revision, score) in scores {
-        insert.execute(params![revision.0, version, score])?;
+    let mut insert_focus = tx.prepare_cached(
+        "INSERT OR IGNORE INTO desktop_face_focus (revision_id,version,focus_x,focus_y) VALUES(?1,?2,?3,?4)",
+    )?;
+    let thumb_ver = Catalog::thumbnail_version();
+    let score_ver = score_version(&thumb_ver);
+    let focus_ver = focus_version(&thumb_ver);
+    for (revision, score, focus) in results {
+        insert_score.execute(params![revision.0, score_ver, score])?;
+        insert_focus.execute(params![
+            revision.0,
+            focus_ver,
+            focus.map(|(x, _)| x),
+            focus.map(|(_, y)| y)
+        ])?;
     }
     Ok(())
+}
+
+/// Return the cached or locally detected face focus point (permille 0..=1000)
+/// for smart `Fill` cropping. Never reads the full-size photo or stores crops.
+pub fn face_focus(catalog: &mut Catalog, revision: RevisionId) -> Result<Option<(u16, u16)>> {
+    let thumb_ver = Catalog::thumbnail_version();
+    let focus_ver = focus_version(&thumb_ver);
+    let cached: Option<(Option<u16>, Option<u16>)> =
+        catalog.project_transaction(|tx| -> Result<_> {
+            Ok(tx
+                .query_row(
+                    "SELECT focus_x, focus_y FROM desktop_face_focus WHERE revision_id=?1 AND version=?2",
+                    params![revision.0, focus_ver],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?)
+        })?;
+    if let Some((x, y)) = cached {
+        return Ok(x.zip(y));
+    }
+    let bytes = match catalog.thumbnail(revision) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) | Err(CatalogError::Storage(_) | CatalogError::Unavailable) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let Some(detector) = detector() else {
+        return Ok(None);
+    };
+    let Some((_, focus)) = score_thumbnail(detector, &bytes) else {
+        return Ok(None);
+    };
+    catalog.project_transaction(|tx| -> Result<()> {
+        tx.execute(
+            "INSERT OR IGNORE INTO desktop_face_focus (revision_id,version,focus_x,focus_y) VALUES(?1,?2,?3,?4)",
+            params![revision.0, focus_ver, focus.map(|(x, _)| x), focus.map(|(_, y)| y)],
+        )?;
+        Ok(())
+    })?;
+    Ok(focus)
 }
 
 pub fn apply_scores(catalog: &mut Catalog, items: &mut [CatalogItem]) -> Result<()> {
@@ -149,19 +212,21 @@ fn detector() -> Option<&'static FaceDetector> {
         .as_ref()
 }
 
-fn detect_batch(thumbnails: Vec<(RevisionId, Vec<u8>)>) -> Option<Vec<(RevisionId, u16)>> {
+fn detect_batch(
+    thumbnails: Vec<(RevisionId, Vec<u8>)>,
+) -> Option<Vec<(RevisionId, u16, Option<(u16, u16)>)>> {
     let detector = detector()?;
     Some(
         thumbnails
             .into_iter()
             .filter_map(|(revision, bytes)| {
-                score_thumbnail(detector, &bytes).map(|score| (revision, score))
+                score_thumbnail(detector, &bytes).map(|(score, focus)| (revision, score, focus))
             })
             .collect(),
     )
 }
 
-fn score_thumbnail(detector: &FaceDetector, bytes: &[u8]) -> Option<u16> {
+fn score_thumbnail(detector: &FaceDetector, bytes: &[u8]) -> Option<(u16, Option<(u16, u16)>)> {
     let (width, height) = png_dimensions(bytes).ok()?;
     let gray = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .ok()?
@@ -178,9 +243,13 @@ fn score_thumbnail(detector: &FaceDetector, bytes: &[u8]) -> Option<u16> {
     let faces = detector.DetectFacesAsync(&bitmap).ok()?.join().ok()?;
     let mut largest = 0;
     let mut second = 0;
+    let mut boxes = Vec::new();
     for index in 0..faces.Size().ok()? {
         let bounds = faces.GetAt(index).ok()?.FaceBox().ok()?;
         let area = bounds.Width.min(width) * bounds.Height.min(height);
+        if area > 0 {
+            boxes.push((bounds.X, bounds.Y, bounds.Width, bounds.Height, area));
+        }
         if area >= largest {
             second = largest;
             largest = area;
@@ -188,7 +257,36 @@ fn score_thumbnail(detector: &FaceDetector, bytes: &[u8]) -> Option<u16> {
             second = second.max(area);
         }
     }
-    Some(prominence(width * height, largest, second))
+    let focus = face_centroid(width, height, &boxes);
+    Some((prominence(width * height, largest, second), focus))
+}
+
+fn face_centroid(
+    width: u32,
+    height: u32,
+    boxes: &[(u32, u32, u32, u32, u32)],
+) -> Option<(u16, u16)> {
+    if boxes.is_empty() || width == 0 || height == 0 {
+        return None;
+    }
+    let mut sum_w = 0.0_f64;
+    let mut sum_x = 0.0_f64;
+    let mut sum_y = 0.0_f64;
+    for &(x, y, w, h, area) in boxes {
+        let weight = f64::from(area);
+        let cx = (f64::from(x) + f64::from(w) * 0.5) / f64::from(width);
+        // Bias slightly upward (0.42 of box height) so heads and eyes stay framed.
+        let cy = (f64::from(y) + f64::from(h) * 0.42) / f64::from(height);
+        sum_w += weight;
+        sum_x += cx * weight;
+        sum_y += cy * weight;
+    }
+    if sum_w <= 0.0 {
+        return None;
+    }
+    let fx = ((sum_x / sum_w) * 1000.0).round().clamp(0.0, 1000.0) as u16;
+    let fy = ((sum_y / sum_w) * 1000.0).round().clamp(0.0, 1000.0) as u16;
+    Some((fx, fy))
 }
 
 fn prominence(image_area: u32, largest: u32, second: u32) -> u16 {
@@ -280,7 +378,7 @@ mod tests {
                 (RevisionId(2), vec![]),
             ])
             .expect("supported detector should initialize");
-            assert_eq!(scores, [(RevisionId(1), 0)]);
+            assert_eq!(scores, [(RevisionId(1), 0, None)]);
         }
     }
 }

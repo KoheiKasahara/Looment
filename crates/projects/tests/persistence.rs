@@ -408,6 +408,10 @@ fn time_distribution_reselection_and_manifest_keep_manual_order() {
             burst_separated: false,
             caption_overridden: false,
             chapter_overridden: false,
+            duration_overridden: false,
+            focus_overridden: false,
+            video_start_overridden: false,
+            video_audio_overridden: false,
         })
     );
     assert!(manifest.assets[1..].iter().all(|asset| {
@@ -1468,4 +1472,140 @@ fn deleted_project_ids_stay_retired_across_reopen_and_duplication() {
         transact(&mut db, |tx| current_project(tx, copy.project)).unwrap(),
         copy
     );
+}
+
+#[test]
+fn slot_presentation_overrides_and_new_settings_persist_with_undo() {
+    let (_scratch, mut db) = fixture_database();
+    let mut cfg = settings(2);
+    cfg.photo_fit = PhotoFit::Fill;
+    cfg.smart_crop = true;
+    cfg.video_audio_mix = true;
+    cfg.pair_portrait_photos = true;
+    cfg.opening_slide = Some(TitleSlide {
+        title: "旅の記録".into(),
+        subtitle: "2026年".into(),
+        duration_ms: 2000,
+        theme: SlideTheme::PhotoBlur,
+    });
+    let created = with_project(&mut db, cfg);
+    let a = item(1, 1, Some(capture(1, 5, 1_000)));
+    let b = item(2, 1, Some(capture(1, 6, 1_000)));
+    let snapshot = CatalogSnapshot::new([a.clone(), b.clone()]).unwrap();
+    let base = transact(&mut db, |tx| {
+        regenerate(tx, created.project, created.revision, &snapshot)
+    })
+    .unwrap();
+
+    // Out-of-range duration and focus are rejected cleanly.
+    assert!(matches!(
+        transact(&mut db, |tx| {
+            apply_edits(
+                tx,
+                created.project,
+                base.revision,
+                &[media_edit(&a, MediaEdit::DurationMs(Some(250)))],
+                &snapshot,
+            )
+        }),
+        Err(Error::InvalidEdit)
+    ));
+    assert!(matches!(
+        transact(&mut db, |tx| {
+            apply_edits(
+                tx,
+                created.project,
+                base.revision,
+                &[media_edit(
+                    &a,
+                    MediaEdit::Focus(Some(FocusPoint { x: 1001, y: 500 })),
+                )],
+                &snapshot,
+            )
+        }),
+        Err(Error::InvalidEdit)
+    ));
+
+    let edited = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            created.project,
+            base.revision,
+            &[
+                media_edit(&a, MediaEdit::DurationMs(Some(2500))),
+                media_edit(&a, MediaEdit::Focus(Some(FocusPoint { x: 500, y: 250 }))),
+                media_edit(&b, MediaEdit::VideoStartMs(Some(3000))),
+                media_edit(&b, MediaEdit::VideoAudio(Some(true))),
+            ],
+            &snapshot,
+        )
+    })
+    .unwrap();
+    let planned = transact(&mut db, |tx| {
+        regenerate(tx, created.project, edited.revision, &snapshot)
+    })
+    .unwrap();
+    let slots = transact(&mut db, |tx| {
+        saved_slots(tx, created.project, planned.revision, None, 10)
+    })
+    .unwrap();
+    assert_eq!(slots.len(), 2);
+    assert_eq!(slots[0].duration_ms, Some(2500));
+    assert_eq!(slots[0].focus, Some(FocusPoint { x: 500, y: 250 }));
+    assert_eq!(slots[1].video_start_ms, Some(3000));
+    assert_eq!(slots[1].video_audio, Some(true));
+
+    let manifest = transact(&mut db, |tx| {
+        manifest_seed(tx, created.project, planned.revision)
+    })
+    .unwrap();
+    assert!(manifest.smart_crop && manifest.video_audio_mix && manifest.pair_portrait_photos);
+    assert_eq!(
+        manifest.opening_slide.as_ref().map(|s| s.theme),
+        Some(SlideTheme::PhotoBlur)
+    );
+    // Opening (60) + slot 0 (2.5s = 75) + slot 1 (default 1.0s = 30) = 165 frames.
+    assert_eq!(manifest.frame_count, 60 + 75 + 30);
+    assert_eq!(manifest.assets[0].duration_ms, Some(2500));
+    assert_eq!(
+        manifest.assets[0].focus,
+        Some(FocusPoint { x: 500, y: 250 })
+    );
+    assert_eq!(
+        manifest.assets[0]
+            .manual
+            .as_ref()
+            .map(|m| (m.duration_overridden, m.focus_overridden)),
+        Some((true, true))
+    );
+    assert_eq!(manifest.assets[1].video_start_ms, Some(3000));
+    assert_eq!(manifest.assets[1].video_audio, Some(true));
+
+    // Undo clears all four edits; redo restores them.
+    let undone = transact(&mut db, |tx| undo(tx, created.project, planned.revision)).unwrap();
+    let after_undo = transact(&mut db, |tx| {
+        regenerate(tx, created.project, undone.revision, &snapshot)
+    })
+    .unwrap();
+    let undone_slots = transact(&mut db, |tx| {
+        saved_slots(tx, created.project, after_undo.revision, None, 10)
+    })
+    .unwrap();
+    assert!(
+        undone_slots
+            .iter()
+            .all(|s| s.duration_ms.is_none() && s.focus.is_none() && s.video_audio.is_none())
+    );
+
+    let redone = transact(&mut db, |tx| redo(tx, created.project, after_undo.revision)).unwrap();
+    let after_redo = transact(&mut db, |tx| {
+        regenerate(tx, created.project, redone.revision, &snapshot)
+    })
+    .unwrap();
+    let redone_slots = transact(&mut db, |tx| {
+        saved_slots(tx, created.project, after_redo.revision, None, 10)
+    })
+    .unwrap();
+    assert_eq!(redone_slots[0].duration_ms, Some(2500));
+    assert_eq!(redone_slots[1].video_start_ms, Some(3000));
 }

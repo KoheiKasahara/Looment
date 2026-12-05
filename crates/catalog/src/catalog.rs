@@ -2089,6 +2089,23 @@ impl Catalog {
         code.map(|code| MediaFormat::from_code(&code)).transpose()
     }
 
+    /// Oriented `(width, height)` recorded when this revision was analyzed.
+    pub fn revision_dimensions(&self, revision: RevisionId) -> Result<Option<(u32, u32)>> {
+        let row = self
+            .db
+            .query_row(
+                "SELECT json_extract(data, '$.width'), json_extract(data, '$.height')
+                 FROM features WHERE revision_id=?1 ORDER BY rowid DESC LIMIT 1",
+                [revision.0],
+                |row| Ok((row.get::<_, Option<u32>>(0)?, row.get::<_, Option<u32>>(1)?)),
+            )
+            .optional()?;
+        Ok(match row {
+            Some((Some(w), Some(h))) if w > 0 && h > 0 => Some((w, h)),
+            _ => None,
+        })
+    }
+
     /// The last folder name of a source, as shown when it was registered.
     /// The rest of the path is never returned to the UI.
     pub fn source_display_name(&self, id: &SourceId) -> Result<Option<String>> {

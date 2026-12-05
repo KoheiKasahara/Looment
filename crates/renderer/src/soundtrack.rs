@@ -88,6 +88,13 @@ pub struct SoundtrackInfo {
     pub duration_ms: u64,
 }
 
+/// Compact normalized waveform peaks (`0..=100`) for UI display.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Waveform {
+    pub duration_ms: u64,
+    pub peaks: Vec<u8>,
+}
+
 /// Exact byte evidence of the music file, frozen into the render plan when
 /// the export is requested. The path itself is never part of the plan.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -107,6 +114,12 @@ pub struct SoundtrackOptions {
     pub volume_percent: u16,
     #[serde(default)]
     pub loop_music: bool,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub crossfade_ms: u32,
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 fn full_volume() -> u16 {
@@ -119,6 +132,7 @@ impl Default for SoundtrackOptions {
             start_ms: 0,
             volume_percent: 100,
             loop_music: false,
+            crossfade_ms: 0,
         }
     }
 }
@@ -129,6 +143,7 @@ impl SoundtrackOptions {
             start_ms: self.start_ms,
             volume_percent: self.volume_percent,
             loop_music: self.loop_music,
+            crossfade_ms: self.crossfade_ms,
         }
     }
 }

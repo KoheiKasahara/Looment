@@ -316,6 +316,7 @@ public partial class MainWindow
             : $"{slotStart}〜{slotEnd} / 全 {plan.SlotCount} 枚";
         SyncSelectedSlotCaption();
         SyncSelectedSlotChapter();
+        SyncSelectedSlotAdjust();
         UpdateChapterEditorUi();
         _ = UpdateTimelineSelectedPreviewAsync();
         BurstSlotPicker.ItemsSource = _slots;
@@ -787,6 +788,7 @@ public partial class MainWindow
         }
         SyncSelectedSlotCaption();
         SyncSelectedSlotChapter();
+        SyncSelectedSlotAdjust();
         if (_loaded)
         {
             UpdateControls();
@@ -818,6 +820,18 @@ public partial class MainWindow
         {
             notes.Add($"区切り「{ch.Title}」");
         }
+        if (slot.DurationMs is uint customMs)
+        {
+            notes.Add($"{DurationFormatting.Seconds(customMs)}");
+        }
+        if (slot.Focus is not null)
+        {
+            notes.Add("切り抜き調整済");
+        }
+        if (slot.IsVideo && (slot.VideoStartMs is not null || slot.VideoAudio is not null))
+        {
+            notes.Add("動画設定済");
+        }
         string suffix = notes.Count > 0 ? $"　・　{string.Join(" ／ ", notes)}" : "";
         TimelineSelectedInfo.Text = $"#{slot.Slot + 1}　{kindTag}{slot.Capture?.ShortLabel ?? slot.Selected.Label}{suffix}";
         UpdateSlotEditorDrawerHeaders();
@@ -838,6 +852,9 @@ public partial class MainWindow
     private void ToggleTimelineChapterTab(object sender, RoutedEventArgs args) =>
         SetTimelineDrawerTab(_timelineDrawerTab == "chapter" ? "" : "chapter");
 
+    private void ToggleTimelineAdjustTab(object sender, RoutedEventArgs args) =>
+        SetTimelineDrawerTab(_timelineDrawerTab == "adjust" ? "" : "adjust");
+
     private void CollapseTimelineSlotEditor(object sender, RoutedEventArgs args) =>
         SetTimelineDrawerTab("");
 
@@ -855,6 +872,10 @@ public partial class MainWindow
         if (TimelineChapterEditorPanel is not null)
         {
             TimelineChapterEditorPanel.Visibility = tab == "chapter" ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (TimelineAdjustEditorPanel is not null)
+        {
+            TimelineAdjustEditorPanel.Visibility = tab == "adjust" ? Visibility.Visible : Visibility.Collapsed;
         }
         if (CollapseSlotEditorButton is not null)
         {
@@ -877,6 +898,13 @@ public partial class MainWindow
             bool hasChapter = slot?.Chapter is not null;
             ToggleChapterDrawerButton.Content = hasChapter ? "区切りスライド ●" : "区切りスライド";
             UiHints.SetIsActive(ToggleChapterDrawerButton, _timelineDrawerTab == "chapter");
+        }
+        if (ToggleAdjustDrawerButton is not null)
+        {
+            bool hasAdjust = slot is not null && (slot.DurationMs is not null || slot.Focus is not null
+                || slot.VideoStartMs is not null || slot.VideoAudio is not null);
+            ToggleAdjustDrawerButton.Content = hasAdjust ? "秒数・位置・動画 ●" : "秒数・位置・動画";
+            UiHints.SetIsActive(ToggleAdjustDrawerButton, _timelineDrawerTab == "adjust");
         }
     }
 

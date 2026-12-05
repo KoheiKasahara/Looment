@@ -52,6 +52,11 @@ fn plan(job_id: u64, preset: Preset, assets: &[Vec<u8>]) -> RenderPlan {
                     capture_label: None,
                     kind: SlotKind::Photo,
                     chapter: None,
+                    duration_ms: None,
+                    focus: None,
+                    video_start_ms: None,
+                    video_audio: false,
+                    is_portrait: false,
                 }
             })
             .collect(),
@@ -67,6 +72,7 @@ fn plan(job_id: u64, preset: Preset, assets: &[Vec<u8>]) -> RenderPlan {
         extra_soundtracks: Vec::new(),
         quality: Quality::Standard,
         beat_sync: false,
+        pair_portrait_photos: false,
     }
 }
 
@@ -966,4 +972,150 @@ fn beat_sync_keeps_chapter_slides_in_place() {
     assert_eq!(aligned.lengths[0] + aligned.lengths[1], 120);
     assert_eq!(aligned.lengths[2] + aligned.lengths[3], 120);
     assert_eq!(aligned.on_beat, 2);
+}
+
+#[test]
+fn portrait_pairing_and_per_slot_durations_compute_exact_frames() {
+    let mut spec = plan(
+        10,
+        Preset::Landscape1080p,
+        &[vec![1], vec![2], vec![3], vec![4]],
+    );
+    spec.pair_portrait_photos = true;
+    spec.photo_duration_ms = 2000;
+    // Slots 0 and 1 are consecutive portrait photos on the same day -> paired!
+    spec.slots[0].is_portrait = true;
+    spec.slots[0].capture_label = Some("2026/08/01".into());
+    spec.slots[0].duration_ms = Some(1500);
+    spec.slots[1].is_portrait = true;
+    spec.slots[1].capture_label = Some("2026/08/01".into());
+    spec.slots[1].duration_ms = Some(2500);
+    // Slot 2 is portrait on the same day, slot 3 has a chapter break -> NOT paired!
+    spec.slots[2].is_portrait = true;
+    spec.slots[2].capture_label = Some("2026/08/01".into());
+    spec.slots[3].is_portrait = true;
+    spec.slots[3].capture_label = Some("2026/08/01".into());
+    spec.slots[3].chapter = Some(TitleSlide {
+        title: "次へ".into(),
+        subtitle: String::new(),
+        duration_ms: 1000,
+        theme: SlideTheme::PhotoBlur,
+    });
+
+    assert!(spec.validate().is_ok());
+    let units = spec.visual_units();
+    assert_eq!(units.len(), 3);
+    assert_eq!(units[0].paired, Some(1));
+    assert_eq!(units[0].duration_ms, 4000); // 1500 + 2500
+    assert_eq!(units[1].paired, None);
+    assert_eq!(units[1].duration_ms, 2000);
+    assert_eq!(units[2].paired, None);
+    // Total frames: 4000ms (120) + 2000ms (60) + chapter 1000ms (30) + 2000ms (60) = 270
+    assert_eq!(spec.total_frames(), 270);
+
+    // Invalid per-slot duration and focus are rejected.
+    let mut bad = spec.clone();
+    bad.slots[0].duration_ms = Some(300);
+    assert_eq!(bad.validate(), Err(Error::InvalidManifest));
+    let mut bad_focus = spec.clone();
+    bad_focus.slots[0].focus = Some((1001, 500));
+    assert_eq!(bad_focus.validate(), Err(Error::InvalidManifest));
+    let mut bad_xfade = spec.clone();
+    bad_xfade.soundtrack_options.crossfade_ms = 6_000;
+    assert_eq!(bad_xfade.validate(), Err(Error::InvalidManifest));
+}
+
+#[test]
+fn photo_blur_title_slide_renders_with_backdrop() {
+    let slide = TitleSlide {
+        title: "思い出の旅".into(),
+        subtitle: "2026年夏".into(),
+        duration_ms: 2000,
+        theme: SlideTheme::PhotoBlur,
+    };
+    let mut backdrop = vec![0u8; 320 * 180 * 3];
+    for (idx, chunk) in backdrop.chunks_exact_mut(3).enumerate() {
+        chunk[0] = ((idx * 3) % 200 + 40) as u8;
+        chunk[1] = ((idx * 5) % 180 + 50) as u8;
+        chunk[2] = ((idx * 7) % 160 + 60) as u8;
+    }
+    let with_photo =
+        text::render_title_slide_with_backdrop(&slide, (320, 180), Some(&backdrop)).unwrap();
+    let fallback_dark = text::render_title_slide_with_backdrop(&slide, (320, 180), None).unwrap();
+    assert_eq!(with_photo.len(), 320 * 180 * 3);
+    assert_ne!(with_photo, fallback_dark);
+}
+
+#[test]
+#[ignore = "requires the Windows BGM suite explicitly supplied by the operator"]
+fn enhanced_streaming_render_with_pairing_photoblur_focus_and_crossfade() {
+    let scratch = Scratch::new(3);
+    let renderer = verified_renderer(&scratch);
+    assert!(
+        renderer.encoder.supports_soundtrack(),
+        "supply the BGM suite"
+    );
+    let wav_a = scratch.source.join("track_a.wav");
+    let wav_b = scratch.source.join("track_b.wav");
+    let wav_bytes = synthetic_wav(44_100, 1, 30);
+    fs::write(&wav_a, &wav_bytes).unwrap();
+    fs::write(&wav_b, &wav_bytes).unwrap();
+    let track_a = Soundtrack::inspect(&wav_a).unwrap();
+    let track_b = Soundtrack::inspect(&wav_b).unwrap();
+
+    // Waveform preview works offline via the verified BGM suite.
+    let waveform = renderer
+        .soundtrack_waveform(
+            &[wav_a.as_path(), wav_b.as_path()],
+            &[track_a.clone(), track_b.clone()],
+            16,
+            Duration::from_secs(30),
+            &Control::default(),
+        )
+        .expect("waveform extraction");
+    assert_eq!(waveform.peaks.len(), 16);
+    assert!(waveform.duration_ms >= 5_500);
+    assert!(waveform.peaks.iter().any(|&p| p > 0));
+
+    let mut spec = plan(701, Preset::Landscape1080p, &scratch.assets);
+    spec.photo_fit = PhotoFit::Fill;
+    spec.pair_portrait_photos = true;
+    spec.opening_slide = Some(TitleSlide {
+        title: "旅のアルバム".into(),
+        subtitle: "2026年".into(),
+        duration_ms: 1000,
+        theme: SlideTheme::PhotoBlur,
+    });
+    spec.slots[0].is_portrait = true;
+    spec.slots[0].duration_ms = Some(1500);
+    spec.slots[0].focus = Some((500, 250));
+    spec.slots[1].is_portrait = true;
+    spec.slots[1].duration_ms = Some(1500);
+    spec.slots[2].duration_ms = Some(2000);
+    spec.soundtrack = Some(track_a);
+    spec.extra_soundtracks = vec![track_b];
+    spec.soundtrack_options = SoundtrackOptions {
+        start_ms: 0,
+        volume_percent: 100,
+        loop_music: true,
+        crossfade_ms: 1000,
+    };
+
+    let output = scratch.output.join("enhanced.mp4");
+    let result = renderer
+        .render_with_soundtrack(
+            spec,
+            &output,
+            &[wav_a.as_path(), wav_b.as_path()],
+            &scratch.protected(),
+            Duration::from_secs(90),
+            &Control::default(),
+            |key| scratch.resolve(key),
+        )
+        .expect("enhanced render");
+    // Opening 1s (30) + paired slots 0+1 3s (90) + slot 2 2s (60) = 180 frames = 6s
+    assert_eq!(result.frame_count, 180);
+    assert_eq!(result.duration_seconds, 6);
+    assert!(output.exists());
+    scratch.assert_unchanged();
 }

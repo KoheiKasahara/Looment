@@ -1575,9 +1575,14 @@
                                                                 ToolTip="選んだ写真に字幕（ひとこと文字）を入れます"/>
                                                         <Button x:Name="ToggleChapterDrawerButton" Content="区切りスライド"
                                                                 local:UiHints.Icon="{StaticResource IconBook}"
-                                                                Style="{StaticResource ChipButton}" MinHeight="28" Padding="10,3" Margin="0"
+                                                                Style="{StaticResource ChipButton}" MinHeight="28" Padding="10,3" Margin="0,0,4,0"
                                                                 Click="ToggleTimelineChapterTab"
                                                                 ToolTip="選んだ写真の直前に章タイトル（区切りスライド）を入れます"/>
+                                                        <Button x:Name="ToggleAdjustDrawerButton" Content="秒数・位置・動画"
+                                                                local:UiHints.Icon="{StaticResource IconFilm}"
+                                                                Style="{StaticResource ChipButton}" MinHeight="28" Padding="10,3" Margin="0"
+                                                                Click="ToggleTimelineAdjustTab"
+                                                                ToolTip="選んだ写真・動画ごとの表示秒数、画面いっぱい時の切り抜き位置、動画の切り出し位置と元音声を調整します"/>
                                                         <Button x:Name="CollapseSlotEditorButton" Style="{StaticResource GhostButton}"
                                                                 local:UiHints.Icon="{StaticResource IconChevronDown}"
                                                                 MinHeight="26" MinWidth="26" Padding="4" Margin="4,0,0,0" Visibility="Collapsed"
@@ -1655,6 +1660,53 @@
                                                             </StackPanel>
                                                         </Grid>
                                                     </StackPanel>
+
+                                                    <!-- Tab C: Per-slot duration, crop focus, and video clip options -->
+                                                    <StackPanel x:Name="TimelineAdjustEditorPanel" Visibility="Collapsed">
+                                                        <WrapPanel VerticalAlignment="Center" Margin="0,0,0,6">
+                                                            <TextBlock Text="表示秒数：" Style="{StaticResource Caption}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                            <TextBox x:Name="SlotDurationBox" AutomationProperties.Name="個別の表示秒数" Width="62"
+                                                                     local:UiHints.Placeholder="全体" MinHeight="28" Padding="6,2" Margin="0,0,4,0" VerticalContentAlignment="Center"/>
+                                                            <TextBlock Text="秒" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                            <Button Content="1秒" Style="{StaticResource ChipButton}" MinHeight="26" Padding="7,2" Click="PresetSlotDur10"/>
+                                                            <Button Content="2秒" Style="{StaticResource ChipButton}" MinHeight="26" Padding="7,2" Click="PresetSlotDur20"/>
+                                                            <Button Content="3秒" Style="{StaticResource ChipButton}" MinHeight="26" Padding="7,2" Click="PresetSlotDur30"/>
+                                                            <Button Content="5秒" Style="{StaticResource ChipButton}" MinHeight="26" Padding="7,2" Click="PresetSlotDur50"/>
+                                                            <Button x:Name="SaveSlotDurationButton" Content="秒数を保存" Style="{StaticResource SoftButton}"
+                                                                    MinHeight="28" Padding="9,2" Margin="4,0,2,0" Click="SaveSlotDuration"/>
+                                                            <Button x:Name="ResetSlotDurationButton" Content="全体に戻す" Style="{StaticResource GhostButton}"
+                                                                    MinHeight="28" Padding="7,2" Margin="0" Click="ResetSlotDuration"/>
+                                                        </WrapPanel>
+                                                        <WrapPanel VerticalAlignment="Center" Margin="0,0,0,4">
+                                                            <TextBlock Text="切り抜き中心：" Style="{StaticResource Caption}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                            <Button Content="上寄せ" Style="{StaticResource ChipButton}" MinHeight="26" Padding="7,2" Click="PresetSlotFocusTop"/>
+                                                            <Button Content="中央" Style="{StaticResource ChipButton}" MinHeight="26" Padding="7,2" Click="PresetSlotFocusCenter"/>
+                                                            <Button Content="下寄せ" Style="{StaticResource ChipButton}" MinHeight="26" Padding="7,2" Click="PresetSlotFocusBottom"/>
+                                                            <Button Content="左寄せ" Style="{StaticResource ChipButton}" MinHeight="26" Padding="7,2" Click="PresetSlotFocusLeft"/>
+                                                            <Button Content="右寄せ" Style="{StaticResource ChipButton}" MinHeight="26" Padding="7,2" Click="PresetSlotFocusRight"/>
+                                                            <TextBlock x:Name="SlotFocusLabel" Text="自動" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="6,0,6,0"/>
+                                                            <Button x:Name="ResetSlotFocusButton" Content="自動に戻す" Style="{StaticResource GhostButton}"
+                                                                    MinHeight="26" Padding="7,2" Margin="0" Click="ResetSlotFocus"/>
+                                                            <local:HelpTip Title="切り抜き位置の微調整"
+                                                                           Text="「画面いっぱい」表示のときに写真・動画のどの位置を中心にして残すかを指定します。自動にするとスマートクロップ（顔位置）または中央を使います。"/>
+                                                        </WrapPanel>
+                                                        <WrapPanel x:Name="SlotVideoAdjustPanel" VerticalAlignment="Center" Visibility="Collapsed" Margin="0,2,0,0">
+                                                            <TextBlock Text="動画の開始位置：" Style="{StaticResource Caption}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                            <TextBox x:Name="SlotVideoStartBox" AutomationProperties.Name="動画の切り出し開始位置（秒）" Width="68"
+                                                                     local:UiHints.Placeholder="自動(中央)" MinHeight="28" Padding="6,2" Margin="0,0,4,0" VerticalContentAlignment="Center"/>
+                                                            <TextBlock Text="秒" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                            <TextBlock Text="元音声：" Style="{StaticResource Caption}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                            <ComboBox x:Name="SlotVideoAudioCombo" AutomationProperties.Name="この動画の元音声" Width="136" MinHeight="28" SelectedIndex="0" Margin="0,0,6,0">
+                                                                <ComboBoxItem Content="全体設定に従う"/>
+                                                                <ComboBoxItem Content="元音声を残す"/>
+                                                                <ComboBoxItem Content="消音にする"/>
+                                                            </ComboBox>
+                                                            <Button x:Name="SaveSlotVideoButton" Content="動画設定を保存" Style="{StaticResource SoftButton}"
+                                                                    MinHeight="28" Padding="9,2" Margin="0,0,2,0" Click="SaveSlotVideo"/>
+                                                            <Button x:Name="ResetSlotVideoButton" Content="自動に戻す" Style="{StaticResource GhostButton}"
+                                                                    MinHeight="28" Padding="7,2" Margin="0" Click="ResetSlotVideo"/>
+                                                        </WrapPanel>
+                                                    </StackPanel>
                                                 </Grid>
                                             </StackPanel>
                                         </Border>
@@ -1675,6 +1727,35 @@
                                                     <local:HelpTip Title="仕上げ編集の使い方"
                                                                    Text="写真の見せ方や切替アニメーション、前後のタイトルスライド、自動の章区切りを設定できます。&#x0a;変更したあとは下の「編集内容を動画に反映する」を押してください。"/>
                                                 </StackPanel>
+
+                                                <!-- One-click Style Presets Card -->
+                                                <Border Style="{StaticResource InsetCard}" Padding="14,10" Margin="0,0,0,8">
+                                                    <StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                                            <Border Width="24" Height="24" CornerRadius="12" Background="{StaticResource SoftMoss}" Margin="0,0,8,0"
+                                                                    TextElement.Foreground="{StaticResource Moss}">
+                                                                <Viewbox Width="13" Height="13">
+                                                                    <Path Style="{StaticResource IconPath}" Data="{StaticResource IconSparkle}"/>
+                                                                </Viewbox>
+                                                            </Border>
+                                                            <TextBlock Text="雰囲気プリセット（ワンクリック一括設定）" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+                                                            <local:HelpTip Title="雰囲気プリセット"
+                                                                           Text="切替・収め方・ズーム・秒数・タイトル背景などをまとめて設定します。適用したあと各項目を自由に微調整し、下の「編集内容を動画に反映する」で保存できます。"/>
+                                                        </StackPanel>
+                                                        <WrapPanel>
+                                                            <Button x:Name="StylePresetStandardButton" Content="標準（バランス）" Style="{StaticResource ChipButton}" Click="ApplyStylePresetStandard"
+                                                                    ToolTip="1.5秒・クロスフェード・ぼかし背景"/>
+                                                            <Button x:Name="StylePresetTravelButton" Content="旅のダイジェスト" Style="{StaticResource ChipButton}" Click="ApplyStylePresetTravel"
+                                                                    ToolTip="1.0秒・スライド・顔スマートクロップ・ズーム・ビート同期・何日目区切り"/>
+                                                            <Button x:Name="StylePresetWarmButton" Content="しっとり家族記録" Style="{StaticResource ChipButton}" Click="ApplyStylePresetWarm"
+                                                                    ToolTip="2.5秒・黒フェード・ぼかし背景・ズーム・撮影日・動画音声ミックス"/>
+                                                            <Button x:Name="StylePresetSnsButton" Content="SNS 縦動画" Style="{StaticResource ChipButton}" Click="ApplyStylePresetSns"
+                                                                    ToolTip="0.8秒・クロスフェード・画面いっぱい＋顔寄せ・ズーム・ビート同期"/>
+                                                            <Button x:Name="StylePresetAlbumButton" Content="アルバム風（2枚並べ）" Style="{StaticResource ChipButton}" Click="ApplyStylePresetAlbum"
+                                                                    ToolTip="2.0秒・縦写真2枚並べ・撮影日・日付区切り"/>
+                                                        </WrapPanel>
+                                                    </StackPanel>
+                                                </Border>
 
                                             <!-- Transition & Display Timing Card -->
                                             <Border Style="{StaticResource InsetCard}" Padding="14,10" Margin="0,0,0,8">
@@ -1752,7 +1833,25 @@
                                                         <ComboBoxItem Content="画面いっぱいに大きく見せる（はみ出た部分は切れます）"/>
                                                     </ComboBox>
                                                     <TextBlock x:Name="PhotoFitHint" Visibility="Collapsed"/>
-                                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                                        <CheckBox x:Name="SmartCropCheck" Content="「画面いっぱい」のとき顔の位置を中心に合わせる（スマートクロップ）"
+                                                                  Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
+                                                        <local:HelpTip Title="顔ベース自動センタリング（スマートクロップ）"
+                                                                       Text="「画面いっぱい」を選んだとき、この PC 内で検出した顔の位置を中心に寄せて切り抜きます。写真ごとの手動調整（再生順タブの「秒数・位置・動画」）がある場合は手動を優先します。"/>
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                                        <CheckBox x:Name="PairPortraitCheck" Content="横長（16:9）のとき連続する縦写真 2 枚を並べて表示する"
+                                                                  Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
+                                                        <local:HelpTip Title="縦写真 2 枚ペア表示"
+                                                                       Text="横長（16:9）の動画で同じ日の縦写真が続くとき、2 枚を左右に並べて 1 画面に表示します。区切りスライドの直前では結合しません。"/>
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                                        <CheckBox x:Name="VideoAudioMixCheck" Content="動画素材の元音声を残す（再生中は BGM を自動で小さくする）"
+                                                                  Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
+                                                        <local:HelpTip Title="動画音声ミックスと BGM ダッキング"
+                                                                       Text="MP4・MOV の動画素材に音声がある場合、その元音声を残し、動画が流れている間だけ BGM の音量を自動で下げます。動画ごとの個別切替や切り出し開始位置は「再生順・写真文字」タブの「秒数・位置・動画」で調整できます。"/>
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                                                         <CheckBox x:Name="KenBurnsCheck" Content="写真をゆっくり動かす（少しずつズーム・横に流れる）"
                                                                   Checked="VideoEditorFieldChanged" Unchecked="VideoEditorFieldChanged"/>
                                                         <local:HelpTip Title="ゆっくりズーム"
@@ -1822,6 +1921,7 @@
                                                                             <ComboBoxItem Content="ダーク（落ち着いた黒）"/>
                                                                             <ComboBoxItem Content="あたたか（クリーム）"/>
                                                                             <ComboBoxItem Content="フォレスト（深緑）"/>
+                                                                            <ComboBoxItem Content="写真のぼかし（代表写真）"/>
                                                                         </ComboBox>
                                                                     </StackPanel>
                                                                 </Grid>
@@ -1894,6 +1994,7 @@
                                                                         <ComboBoxItem Content="ダーク（落ち着いた黒）"/>
                                                                         <ComboBoxItem Content="あたたか（クリーム）"/>
                                                                         <ComboBoxItem Content="フォレスト（深緑）"/>
+                                                                        <ComboBoxItem Content="写真のぼかし（代表写真）"/>
                                                                     </ComboBox>
                                                                 </StackPanel>
                                                             </Grid>
@@ -1960,6 +2061,7 @@
                                                                             <ComboBoxItem Content="ダーク（落ち着いた黒）"/>
                                                                             <ComboBoxItem Content="あたたか（クリーム）"/>
                                                                             <ComboBoxItem Content="フォレスト（深緑）"/>
+                                                                            <ComboBoxItem Content="写真のぼかし（代表写真）"/>
                                                                         </ComboBox>
                                                                     </StackPanel>
                                                                 </Grid>
@@ -2101,6 +2203,16 @@
                                                         <TextBox x:Name="MusicStartBox" AutomationProperties.Name="曲の開始位置（秒）" Text="0"
                                                                  MinHeight="32" Padding="9,4" Margin="0,0,0,6"
                                                                  local:UiHints.Placeholder="0" TextChanged="MusicOptionsChanged"/>
+                                                        <Border x:Name="BgmWaveformBorder" Visibility="Collapsed"
+                                                                Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                                                CornerRadius="{StaticResource RadiusSm}" Padding="6,4" Margin="0,0,0,6"
+                                                                Cursor="Hand" MouseLeftButtonDown="BgmWaveformClicked"
+                                                                ToolTip="波形をクリックして BGM の開始位置を合わせられます">
+                                                            <StackPanel>
+                                                                <Canvas x:Name="BgmWaveformCanvas" Height="38" ClipToBounds="True" SizeChanged="BgmWaveformResized"/>
+                                                                <TextBlock x:Name="BgmWaveformHint" Text="波形をクリックして開始位置を指定" Style="{StaticResource Caption}" FontSize="10.5" Margin="0,2,0,0"/>
+                                                            </StackPanel>
+                                                        </Border>
                                                         <StackPanel Orientation="Horizontal">
                                                             <Label x:Name="MusicVolumeLabel" Content="音量：100%" Target="{Binding ElementName=MusicVolumeSlider}" Padding="0,2,0,2"/>
                                                             <local:HelpTip Title="BGMの音量" Text="100% が元の音量です。小さめにすると落ち着いた雰囲気になります。"/>
@@ -2112,6 +2224,19 @@
                                                             <CheckBox x:Name="MusicLoopCheck" Content="短いときはくり返し流す"
                                                                       Checked="MusicOptionsToggled" Unchecked="MusicOptionsToggled"/>
                                                             <local:HelpTip Title="BGMのくり返し" Text="オフのときは曲が終わったあと無音になります。最後の2秒はどちらも自然に小さくなります。"/>
+                                                        </StackPanel>
+                                                        <StackPanel x:Name="MusicCrossfadePanel" Margin="0,6,0,0">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Label Content="複数曲のつなぎ目クロスフェード" Target="{Binding ElementName=MusicCrossfadeCombo}" Padding="0,2,0,2"/>
+                                                                <local:HelpTip Title="曲間のクロスフェード" Text="2曲以上つなげて流すとき、前の曲の終わりと次の曲の始まりをなめらかに重ねてつなぎます。"/>
+                                                            </StackPanel>
+                                                            <ComboBox x:Name="MusicCrossfadeCombo" AutomationProperties.Name="複数曲のクロスフェード"
+                                                                      SelectedIndex="0" SelectionChanged="MusicCrossfadeChanged">
+                                                                <ComboBoxItem Content="なし（そのまま連結）"/>
+                                                                <ComboBoxItem Content="1秒クロスフェード"/>
+                                                                <ComboBoxItem Content="2秒クロスフェード（おすすめ）"/>
+                                                                <ComboBoxItem Content="3秒クロスフェード"/>
+                                                            </ComboBox>
                                                         </StackPanel>
                                                     </StackPanel>
                                                 </Expander>
@@ -2507,6 +2632,16 @@
                                             <ComboBoxItem Content="横長（テレビ・PC向け　16:9）"/>
                                             <ComboBoxItem Content="縦長（スマホ向け　9:16）"/>
                                             <ComboBoxItem Content="正方形（SNS向け　1:1）"/>
+                                        </ComboBox>
+                                        <Label Content="雰囲気プリセット（任意）" Target="{Binding ElementName=SimpleStylePreset}" Margin="0,10,0,0"/>
+                                        <ComboBox x:Name="SimpleStylePreset" AutomationProperties.Name="かんたんモード雰囲気プリセット" SelectedIndex="0"
+                                                  SelectionChanged="SimpleStylePresetChanged">
+                                            <ComboBoxItem Content="現在の設定のまま"/>
+                                            <ComboBoxItem Content="標準（バランス・ぼかし背景）"/>
+                                            <ComboBoxItem Content="旅のダイジェスト（軽快・顔寄せ・ズーム）"/>
+                                            <ComboBoxItem Content="しっとり家族記録（黒フェード・動画音声）"/>
+                                            <ComboBoxItem Content="SNS 縦動画（9:16・ビート同期）"/>
+                                            <ComboBoxItem Content="アルバム風（横長・縦写真2枚並べ）"/>
                                         </ComboBox>
                                     </StackPanel>
                                 </Grid>

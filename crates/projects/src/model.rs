@@ -27,6 +27,20 @@ pub const MAX_TRANSITION_DURATION_MS: u32 = 1500;
 pub const MAX_SLIDE_TITLE_CHARS: usize = 80;
 pub const MAX_SLIDE_SUBTITLE_CHARS: usize = 120;
 pub const MAX_CAPTION_CHARS: usize = 80;
+pub const MAX_VIDEO_START_MS: u32 = 86_400_000;
+
+/// Framing focus point in permille (`0..=1000` on each axis; `(500, 500)` is center).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct FocusPoint {
+    pub x: u16,
+    pub y: u16,
+}
+
+impl FocusPoint {
+    pub fn valid(self) -> bool {
+        self.x <= 1000 && self.y <= 1000
+    }
+}
 
 fn default_photo_duration_ms() -> u32 {
     DEFAULT_PHOTO_DURATION_MS
@@ -71,6 +85,7 @@ pub enum SlideTheme {
     Dark,
     Warm,
     Forest,
+    PhotoBlur,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -298,6 +313,15 @@ pub struct ProjectSettings {
     pub beat_sync: bool,
     #[serde(default, skip_serializing_if = "is_default")]
     pub export_quality: ExportQuality,
+    /// Center `PhotoFit::Fill` crops around detected faces when available.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smart_crop: bool,
+    /// Keep original audio from video clips while automatically ducking the BGM.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub video_audio_mix: bool,
+    /// Pair consecutive portrait photos side by side in 16:9 landscape movies.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pair_portrait_photos: bool,
 }
 
 impl ProjectSettings {
@@ -326,6 +350,9 @@ impl ProjectSettings {
             chapters: ChapterSettings::default(),
             beat_sync: false,
             export_quality: ExportQuality::Standard,
+            smart_crop: false,
+            video_audio_mix: false,
+            pair_portrait_photos: false,
         }
     }
 
@@ -447,6 +474,14 @@ pub enum MediaEdit {
     Caption(Option<String>),
     /// The divider before this photo: `None` follows the automatic rule.
     Chapter(Option<ChapterMark>),
+    /// Per-photo/clip display duration override in ms (`None` follows project default).
+    DurationMs(Option<u32>),
+    /// Manual crop focus point in permille (`None` uses automatic smart crop or center).
+    Focus(Option<FocusPoint>),
+    /// Start offset in ms for video clip trimming (`None` cuts from the middle).
+    VideoStartMs(Option<u32>),
+    /// Whether to mix original video clip audio (`None` follows project default).
+    VideoAudio(Option<bool>),
     Clear,
 }
 
@@ -480,6 +515,14 @@ pub struct ActiveMediaEdit {
     pub caption: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chapter: Option<ChapterMark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<FocusPoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_start_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_audio: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -574,6 +617,14 @@ pub struct ManualProvenance {
     pub caption_overridden: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chapter_overridden: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub duration_overridden: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub focus_overridden: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub video_start_overridden: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub video_audio_overridden: bool,
 }
 
 impl From<&ActiveMediaEdit> for ManualProvenance {
@@ -586,6 +637,10 @@ impl From<&ActiveMediaEdit> for ManualProvenance {
             burst_separated: edit.burst_separated,
             caption_overridden: edit.caption.is_some(),
             chapter_overridden: edit.chapter.is_some(),
+            duration_overridden: edit.duration_ms.is_some(),
+            focus_overridden: edit.focus.is_some(),
+            video_start_overridden: edit.video_start_ms.is_some(),
+            video_audio_overridden: edit.video_audio.is_some(),
         }
     }
 }
@@ -616,6 +671,18 @@ pub struct SavedSlot {
     /// Why the picture stood out. Absent in plans saved before it was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<SlotDetail>,
+    /// Per-slot display duration override in ms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u32>,
+    /// Manual crop focus point override (permille).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<FocusPoint>,
+    /// Start offset in ms for video clip trimming.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_start_ms: Option<u32>,
+    /// Override for mixing original video clip audio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_audio: Option<bool>,
 }
 
 fn is_zero(value: &u32) -> bool {
@@ -740,6 +807,14 @@ pub struct ManifestAsset {
     /// Divider slide shown before this photo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chapter: Option<SlotChapter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<FocusPoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_start_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_audio: Option<bool>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -784,5 +859,11 @@ pub struct ManifestSeed {
     pub beat_sync: bool,
     #[serde(default, skip_serializing_if = "is_default")]
     pub export_quality: ExportQuality,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smart_crop: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub video_audio_mix: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pair_portrait_photos: bool,
     pub assets: Vec<ManifestAsset>,
 }

@@ -128,7 +128,7 @@
       "reply": {"$ref":"#/$defs/Thumbnail"}
     },
     "preview_frame": {
-      "args": {"type":"object","properties":{"asset":{"$ref":"#/$defs/AssetKey"},"output":{"$ref":"#/$defs/Layout"},"photo_fit":{"$ref":"#/$defs/PhotoFit"},"view":{"enum":["standard","movie","photo","detail"]}},"required":["asset","output"],"additionalProperties":false},
+      "args": {"type":"object","properties":{"asset":{"$ref":"#/$defs/AssetKey"},"output":{"$ref":"#/$defs/Layout"},"photo_fit":{"$ref":"#/$defs/PhotoFit"},"view":{"enum":["standard","movie","photo","detail"]},"focus":{"anyOf":[{"$ref":"#/$defs/FocusPoint"},{"type":"null"}]},"smart_crop":{"type":"boolean"}},"required":["asset","output"],"additionalProperties":false},
       "reply": {"$ref":"#/$defs/PreviewFrame"}
     },
     "plan_page": {
@@ -260,6 +260,19 @@
         "additionalProperties": false
       },
       "reply": {"$ref":"#/$defs/MusicInfo"}
+    },
+    "music_waveform": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "music_path": {"type":"string","minLength":1,"maxLength":32767},
+          "extra_music_paths": {"type":"array","maxItems":4,"items":{"type":"string","minLength":1,"maxLength":32767}},
+          "bars": {"type":"integer","minimum":16,"maximum":240}
+        },
+        "required": ["music_path"],
+        "additionalProperties": false
+      },
+      "reply": {"$ref":"#/$defs/MusicWaveform"}
     },
     "beat_cuts": {
       "args": {
@@ -482,18 +495,28 @@
     "Layout": {"enum":["Landscape1080p","Portrait1080p","Square1080p"]},
     "PhotoFit": {"enum":["Letterbox","BlurredBackground","Fill"]},
     "Motion": {"enum":["None","KenBurns"]},
+    "FocusPoint": {
+      "type": "object",
+      "properties": {
+        "x": {"type":"integer","minimum":0,"maximum":1000},
+        "y": {"type":"integer","minimum":0,"maximum":1000}
+      },
+      "required": ["x","y"],
+      "additionalProperties": false
+    },
     "MusicOptions": {
       "type": "object",
       "properties": {
         "start_ms": {"type":"integer","minimum":0,"maximum":3600000},
         "volume_percent": {"type":"integer","minimum":10,"maximum":200},
-        "loop_music": {"type":"boolean"}
+        "loop_music": {"type":"boolean"},
+        "crossfade_ms": {"type":"integer","minimum":0,"maximum":5000}
       },
       "required": ["start_ms","volume_percent","loop_music"],
       "additionalProperties": false
     },
     "TransitionKind": {"enum":["None","Crossfade","FadeBlack","SlideLeft"]},
-    "SlideTheme": {"enum":["Dark","Warm","Forest"]},
+    "SlideTheme": {"enum":["Dark","Warm","Forest","PhotoBlur"]},
     "TitleSlide": {
       "type": "object",
       "properties": {
@@ -554,6 +577,15 @@
       "required": ["format","duration_ms"],
       "additionalProperties": false
     },
+    "MusicWaveform": {
+      "type": "object",
+      "properties": {
+        "duration_ms": {"type":"integer","minimum":0},
+        "peaks": {"type":"array","minItems":1,"maxItems":240,"items":{"type":"integer","minimum":0,"maximum":100}}
+      },
+      "required": ["duration_ms","peaks"],
+      "additionalProperties": false
+    },
     "BeatCuts": {
       "type": "object",
       "properties": {
@@ -590,7 +622,10 @@
         "motion": {"$ref":"#/$defs/Motion"},
         "chapters": {"$ref":"#/$defs/ChapterSettings"},
         "beat_sync": {"type":"boolean","default":false},
-        "export_quality": {"$ref":"#/$defs/ExportQuality"}
+        "export_quality": {"$ref":"#/$defs/ExportQuality"},
+        "smart_crop": {"type":"boolean","default":false},
+        "video_audio_mix": {"type":"boolean","default":false},
+        "pair_portrait_photos": {"type":"boolean","default":false}
       },
       "required": ["name","first","last","target","per_month","per_day","per_event","group_bursts","output"],
       "additionalProperties": false
@@ -702,7 +737,11 @@
         "event_overridden": {"type":"boolean"},
         "burst_separated": {"type":"boolean"},
         "caption_overridden": {"type":"boolean"},
-        "chapter_overridden": {"type":"boolean"}
+        "chapter_overridden": {"type":"boolean"},
+        "duration_overridden": {"type":"boolean"},
+        "focus_overridden": {"type":"boolean"},
+        "video_start_overridden": {"type":"boolean"},
+        "video_audio_overridden": {"type":"boolean"}
       },
       "required": ["decision","order","capture_overridden","event_overridden"],
       "additionalProperties": false
@@ -741,7 +780,12 @@
         "chapter": {"$ref":"#/$defs/SlotChapter"},
         "chapters_before": {"type":"integer","minimum":0},
         "format": {"enum":["video"]},
-        "detail": {"anyOf":[{"$ref":"#/$defs/SlotDetail"},{"type":"null"}]}
+        "is_portrait": {"type":"boolean"},
+        "detail": {"anyOf":[{"$ref":"#/$defs/SlotDetail"},{"type":"null"}]},
+        "duration_ms": {"anyOf":[{"type":"integer","minimum":500,"maximum":10000},{"type":"null"}]},
+        "focus": {"anyOf":[{"$ref":"#/$defs/FocusPoint"},{"type":"null"}]},
+        "video_start_ms": {"anyOf":[{"type":"integer","minimum":0,"maximum":86400000},{"type":"null"}]},
+        "video_audio": {"anyOf":[{"type":"boolean"},{"type":"null"}]}
       },
       "required": ["slot","selected","source","content","reason","manual","capture","event","burst_anchor","quality"],
       "additionalProperties": false
@@ -867,6 +911,30 @@
           "type": "object",
           "properties": {"Chapter":{"anyOf":[{"$ref":"#/$defs/ChapterMark"},{"type":"null"}]}},
           "required": ["Chapter"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"DurationMs":{"anyOf":[{"type":"integer","minimum":500,"maximum":10000},{"type":"null"}]}},
+          "required": ["DurationMs"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"Focus":{"anyOf":[{"$ref":"#/$defs/FocusPoint"},{"type":"null"}]}},
+          "required": ["Focus"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"VideoStartMs":{"anyOf":[{"type":"integer","minimum":0,"maximum":86400000},{"type":"null"}]}},
+          "required": ["VideoStartMs"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"VideoAudio":{"anyOf":[{"type":"boolean"},{"type":"null"}]}},
+          "required": ["VideoAudio"],
           "additionalProperties": false
         },
         {"const":"Clear"}
@@ -1163,6 +1231,7 @@
             "encoder_configure",
             "export_start",
             "music_inspect",
+            "music_waveform",
             "beat_cuts",
             "job_get",
             "job_cancel",
@@ -1282,6 +1351,10 @@
         {
           "if": {"properties":{"op":{"const":"music_inspect"}}},
           "then": {"properties":{"args":{"$ref":"#/x-operations/music_inspect/args"}}}
+        },
+        {
+          "if": {"properties":{"op":{"const":"music_waveform"}}},
+          "then": {"properties":{"args":{"$ref":"#/x-operations/music_waveform/args"}}}
         },
         {
           "if": {"properties":{"op":{"const":"beat_cuts"}}},

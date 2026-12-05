@@ -58,6 +58,59 @@ impl Stage<'_> {
         self.process_frame(slot, ppm_stem, locate, false)
     }
 
+    /// Stage a side-by-side pair of two portrait photo slots into `{ppm_stem}.ppm`.
+    pub(crate) fn process_pair(
+        &self,
+        left: &Slot,
+        right: &Slot,
+        ppm_stem: &str,
+        locate: &mut impl FnMut(AssetKey) -> Option<SourceLocation>,
+        with_text: bool,
+    ) -> Result<(), Error> {
+        let (width, height) = self.manifest.dimensions;
+        let fit = self.manifest.plan.photo_fit;
+        let panel_dims = looment_images::pair_panel_dimensions((width, height));
+        let left_path = self.snapshot(left, locate)?;
+        let left_img = decode_verified(left_path.as_ref(), left.sha256, self.budget)
+            .map_err(|reason| Error::Image {
+                position: left.position,
+                reason,
+            })?
+            .into_panel(panel_dims, fit.image(), left.focus)
+            .map_err(|reason| Error::Image {
+                position: left.position,
+                reason,
+            })?
+            .into_image();
+        drop(left_path);
+        let right_path = self.snapshot(right, locate)?;
+        let right_img = decode_verified(right_path.as_ref(), right.sha256, self.budget)
+            .map_err(|reason| Error::Image {
+                position: right.position,
+                reason,
+            })?
+            .into_panel(panel_dims, fit.image(), right.focus)
+            .map_err(|reason| Error::Image {
+                position: right.position,
+                reason,
+            })?
+            .into_image();
+        drop(right_path);
+        let mut frame =
+            looment_images::join_side_by_side(&left_img, &right_img, (width, height)).into_raw();
+        if with_text {
+            let caption =
+                crate::combine_captions(left.caption.as_deref(), right.caption.as_deref());
+            let label = left
+                .capture_label
+                .as_deref()
+                .or(right.capture_label.as_deref());
+            text::overlay_photo_text(&mut frame, (width, height), caption.as_deref(), label)?;
+        }
+        self.write_ppm(ppm_stem, &frame, (width, height))?;
+        Ok(())
+    }
+
     /// Copy a video slot's exact bytes into the attempt as `name`.
     pub(crate) fn snapshot_clip(
         &self,
@@ -109,7 +162,7 @@ impl Stage<'_> {
             }
         })?;
         let pixels = image
-            .into_frame((width, height), fit.image())
+            .into_frame_at((width, height), fit.image(), slot.focus)
             .map_err(|reason| Error::Image {
                 position: slot.position,
                 reason,
@@ -124,7 +177,7 @@ impl Stage<'_> {
             original_bytes: slot.byte_length,
             png_sha256: Sha256::digest(&png).into(),
             png_bytes: png.len() as u64,
-            normalization: fit.image().render_normalization().into(),
+            normalization: slot_normalization(fit, slot.focus),
             dimensions: (width, height),
         };
         let receipt = serde_json::to_vec(&receipt).map_err(|_| Error::InvalidManifest)?;
@@ -282,7 +335,7 @@ impl Stage<'_> {
         let receipt: Receipt = serde_json::from_slice(&bytes).ok()?;
         if receipt.original_bytes != slot.byte_length
             || receipt.original_sha256 != slot.sha256
-            || receipt.normalization != self.manifest.plan.photo_fit.image().render_normalization()
+            || receipt.normalization != slot_normalization(self.manifest.plan.photo_fit, slot.focus)
             || receipt.dimensions != self.manifest.dimensions
             || !(1..=MAX_PNG).contains(&receipt.png_bytes)
         {
@@ -474,6 +527,17 @@ pub(crate) fn soundtrack_input(index: usize) -> String {
     } else {
         format!("soundtrack-{}.bin", index + 1)
     }
+}
+
+fn slot_normalization(fit: crate::PhotoFit, focus: Option<(u16, u16)>) -> String {
+    let base = fit.image().render_normalization();
+    if fit == crate::PhotoFit::Fill
+        && let Some((fx, fy)) = focus
+        && (fx, fy) != (500, 500)
+    {
+        return format!("{base}+focus-{fx}-{fy}");
+    }
+    base.to_owned()
 }
 
 #[derive(Serialize, Deserialize)]

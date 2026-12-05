@@ -182,8 +182,29 @@ internal static partial class Program
             { SelectionStyle: "Variety", PreferPeople: true }, "people and selection style roundtrip");
         Check(fixtures.Data("project_settings_beat_quality").Deserialize<ProjectView>(Protocol.Json)?.Project.Settings is
             { BeatSync: true, ExportQuality: "Light" }, "beat sync and export quality roundtrip");
+        Check(fixtures.Data("project_settings_enhancements").Deserialize<ProjectView>(Protocol.Json)?.Project.Settings is
+            { SmartCrop: true, VideoAudioMix: true, PairPortraitPhotos: true, OpeningSlide.Theme: "PhotoBlur" },
+            "visual and audio enhancements roundtrip");
         Check(fixtures.Data("project_get").Deserialize<ProjectView>(Protocol.Json)?.Project.Settings is
-            { BeatSync: false, ExportQuality: "Standard" }, "earlier settings keep even cuts and standard quality");
+            { BeatSync: false, ExportQuality: "Standard", SmartCrop: false, VideoAudioMix: false, PairPortraitPhotos: false },
+            "earlier settings keep defaults for enhancements");
+        ProjectSettings baseSettings = fixtures.Data("project_get").Deserialize<ProjectView>(Protocol.Json)!.Project.Settings;
+        ProjectSettings travelPreset = StylePresets.Apply(baseSettings, "Travel");
+        Check(StylePresets.All.Count == 5 && travelPreset is { SmartCrop: true, OpeningSlide.Theme: "PhotoBlur" },
+            "style presets are defined");
+        PreviewItem[] variableItems =
+        [
+            new("slide", null, null, null, null, new TitleSlide("始まり", DurationMs: 2000, Theme: "PhotoBlur"), -1),
+            new("photo", new AssetKey(1, 1), new AssetKey(1, 1), null, null, null, 0, DurationMs: 1500),
+            new("photo", new AssetKey(2, 1), new AssetKey(2, 1), null, null, null, 1, DurationMs: 2500)
+        ];
+        Check(PreviewWindow.Durations(variableItems, 1000, null).SequenceEqual([2000.0, 1500.0, 2500.0]),
+            "per-slot durations are respected in the preview");
+        Check(PreviewWindow.MusicPositionAt(
+            [new("a.mp3", 10_000), new("b.mp3", 10_000)],
+            new MusicOptions(0, 100, true, CrossfadeMs: 2000),
+            9000) is { Track: 1, PositionMs: 1000 },
+            "multi-track crossfade advances into the second track earlier");
         SelectionSlot explained = fixtures.Data("plan_page_detail").Deserialize<Page<SelectionSlot>>(Protocol.Json)!.Items[0];
         Check(explained.Insight == "連写・似た写真 5 枚から1枚 ・ 手振れの少ない写真を優先 ・ 撮影場所が変わった場面 ・ この場面の候補 4 件から",
             "selection reasons are shown in plain words");
@@ -223,6 +244,7 @@ internal static partial class Program
             !Labels.Error("host_job_failed").Contains("host_job_failed", StringComparison.Ordinal), "job failures have labels");
         Check(HostProcess.TimeoutFor("export_start") > HostProcess.TimeoutFor("thumbnail"), "music hashing gets a longer timeout");
         Check(HostProcess.TimeoutFor("music_inspect") > HostProcess.TimeoutFor("thumbnail"), "music duration inspect gets a longer timeout");
+        Check(HostProcess.TimeoutFor("music_waveform") > HostProcess.TimeoutFor("thumbnail"), "music waveform analysis gets a longer timeout");
         Check(HostProcess.TimeoutFor("beat_cuts") > HostProcess.TimeoutFor("thumbnail"), "beat analysis gets a longer timeout");
         Check(new[] { "encoder_soundtrack_required", "export_music_unavailable", "export_music_changed",
             "export_music_path_unsafe", "export_music_unsupported", "export_duration_limit" }.All(code => !Labels.Error(code).Contains(code, StringComparison.Ordinal)),
@@ -278,6 +300,10 @@ internal static partial class Program
             case "music_inspect":
                 MusicInfo musicInfo = Protocol.Decode<MusicInfo>(raw, id);
                 Check(musicInfo.Format == "mp3" && musicInfo.DurationMs == 92500, "music inspect response");
+                break;
+            case "music_waveform":
+                MusicWaveform waveform = Protocol.Decode<MusicWaveform>(raw, id);
+                Check(waveform.DurationMs == 92500 && waveform.Peaks.Count == 16, "music waveform response");
                 break;
             case "beat_cuts":
                 BeatCuts cuts = Protocol.Decode<BeatCuts>(raw, id);

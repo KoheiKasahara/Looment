@@ -181,6 +181,10 @@ struct PreviewArgs {
     photo_fit: projects::PhotoFit,
     #[serde(default)]
     view: looment_renderer::PreviewView,
+    #[serde(default)]
+    focus: Option<projects::FocusPoint>,
+    #[serde(default)]
+    smart_crop: bool,
 }
 
 #[derive(Deserialize)]
@@ -882,6 +886,16 @@ impl Core {
             projects::PhotoFit::BlurredBackground => looment_renderer::PhotoFit::BlurredBackground,
             projects::PhotoFit::Fill => looment_renderer::PhotoFit::Fill,
         };
+        let effective_focus = match args.focus {
+            Some(point) if point.valid() => Some((point.x, point.y)),
+            Some(_) => return Err(Fault::new("invalid_request")),
+            None if args.smart_crop && args.photo_fit == projects::PhotoFit::Fill => {
+                crate::people::face_focus(&mut self.catalog, RevisionId(args.asset.revision_id))
+                    .ok()
+                    .flatten()
+            }
+            None => None,
+        };
         let frame = if matches!(
             args.view,
             looment_renderer::PreviewView::Photo | looment_renderer::PreviewView::Detail
@@ -894,7 +908,7 @@ impl Core {
                 args.view,
             )
         } else {
-            looment_renderer::preview_frame(
+            looment_renderer::preview_frame_at(
                 self.workspace.render_path(),
                 &location,
                 evidence.byte_length,
@@ -902,6 +916,7 @@ impl Core {
                 preset,
                 fit,
                 args.view,
+                effective_focus,
             )
         }
         .map_err(|_| Fault::new("preview_unavailable"))?;
@@ -1140,15 +1155,21 @@ impl Core {
                     )?;
                     Ok(page(rows, args.limit, |row| row.slot))
                 })?;
-                // Tell the UI which slots are video clips.
+                // Tell the UI which slots are video clips or portrait photos.
                 if let Some(items) = reply["items"].as_array_mut() {
                     for item in items {
                         let revision = item["source"]["revision_id"].as_i64();
-                        if let Some(revision) = revision
-                            && self.catalog.revision_format(RevisionId(revision))?
+                        if let Some(revision) = revision {
+                            if self.catalog.revision_format(RevisionId(revision))?
                                 == Some(looment_catalog::MediaFormat::Video)
-                        {
-                            item["format"] = json!("video");
+                            {
+                                item["format"] = json!("video");
+                            } else if let Some((w, h)) =
+                                self.catalog.revision_dimensions(RevisionId(revision))?
+                                && h > w
+                            {
+                                item["is_portrait"] = json!(true);
+                            }
                         }
                     }
                 }

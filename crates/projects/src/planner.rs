@@ -530,6 +530,26 @@ fn presented(
         .iter()
         .filter_map(|edit| Some((edit.base, edit.chapter.clone()?)))
         .collect();
+    let durations: BTreeMap<_, _> = active
+        .media
+        .iter()
+        .filter_map(|edit| Some((edit.base, edit.duration_ms?)))
+        .collect();
+    let focuses: BTreeMap<_, _> = active
+        .media
+        .iter()
+        .filter_map(|edit| Some((edit.base, edit.focus?)))
+        .collect();
+    let video_starts: BTreeMap<_, _> = active
+        .media
+        .iter()
+        .filter_map(|edit| Some((edit.base, edit.video_start_ms?)))
+        .collect();
+    let video_audios: BTreeMap<_, _> = active
+        .media
+        .iter()
+        .filter_map(|edit| Some((edit.base, edit.video_audio?)))
+        .collect();
     let mut slots = Vec::with_capacity(plan.slots.len());
     for (ordinal, slot) in plan.slots.iter().enumerate() {
         let selected = logical(slot.key);
@@ -552,6 +572,10 @@ fn presented(
             chapter: None,
             chapters_before: 0,
             detail: Some(slot.detail.into()),
+            duration_ms: durations.get(&selected).copied(),
+            focus: focuses.get(&selected).copied(),
+            video_start_ms: video_starts.get(&selected).copied(),
+            video_audio: video_audios.get(&selected).copied(),
         });
     }
     assign_chapters(&mut slots, chapter_mode);

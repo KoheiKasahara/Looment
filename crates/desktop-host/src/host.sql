@@ -37,6 +37,17 @@ CREATE TABLE IF NOT EXISTS desktop_people_scores (
     PRIMARY KEY(revision_id, version)
 ) STRICT;
 
+-- Normalized face framing center (permille 0..=1000) for smart Fill cropping.
+-- NULL means checked and no prominent face was found. No crops or identities are stored.
+CREATE TABLE IF NOT EXISTS desktop_face_focus (
+    revision_id INTEGER NOT NULL REFERENCES revisions(id),
+    version TEXT NOT NULL,
+    focus_x INTEGER CHECK(focus_x IS NULL OR focus_x BETWEEN 0 AND 1000),
+    focus_y INTEGER CHECK(focus_y IS NULL OR focus_y BETWEEN 0 AND 1000),
+    CHECK((focus_x IS NULL) = (focus_y IS NULL)),
+    PRIMARY KEY(revision_id, version)
+) STRICT;
+
 -- Store new plans here. Historical retries still read desktop_jobs.plan.
 CREATE TABLE IF NOT EXISTS desktop_export_plans (
     job_id INTEGER PRIMARY KEY REFERENCES desktop_jobs(id) ON DELETE CASCADE,
