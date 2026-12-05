@@ -221,16 +221,18 @@ pub(crate) struct ClipInfo {
     pub width: u32,
     pub height: u32,
     pub duration_ms: u32,
+    pub has_audio: bool,
 }
 
 /// Parse `ffprobe -show_streams -show_format -of json` for the first video
 /// stream. Rotation comes from the display matrix (or the legacy tag).
 pub(crate) fn clip_info(bytes: &[u8]) -> Option<ClipInfo> {
     let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    let stream = value["streams"]
-        .as_array()?
+    let streams = value["streams"].as_array()?;
+    let stream = streams
         .iter()
         .find(|stream| stream["codec_type"] == "video")?;
+    let has_audio = streams.iter().any(|stream| stream["codec_type"] == "audio");
     let width = u32::try_from(stream["width"].as_u64()?).ok()?;
     let height = u32::try_from(stream["height"].as_u64()?).ok()?;
     if !(16..=8192).contains(&width) || !(16..=8192).contains(&height) {
@@ -257,5 +259,6 @@ pub(crate) fn clip_info(bytes: &[u8]) -> Option<ClipInfo> {
         width,
         height,
         duration_ms: (duration * 1000.0) as u32,
+        has_audio,
     })
 }

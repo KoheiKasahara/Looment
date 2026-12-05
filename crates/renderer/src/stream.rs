@@ -27,7 +27,10 @@ pub(crate) struct Text {
 }
 
 pub(crate) enum Source {
-    Slide(TitleSlide),
+    Slide {
+        slide: TitleSlide,
+        backdrop: Option<PathBuf>,
+    },
     Photo {
         ppm: PathBuf,
         text: Text,
@@ -37,6 +40,8 @@ pub(crate) enum Source {
     Clip {
         name: String,
         text: Text,
+        start_ms: Option<u32>,
+        focus: Option<(u16, u16)>,
     },
 }
 
@@ -69,6 +74,7 @@ enum Loaded {
         size: (u32, u32),
         count: u64,
         overlay: Option<Overlay>,
+        focus: Option<(u16, u16)>,
     },
 }
 
@@ -187,6 +193,7 @@ impl Composer<'_> {
                 size,
                 count,
                 overlay,
+                focus,
                 ..
             } => {
                 let index = layer.local.clamp(0, *count as i64 - 1) as u64;
@@ -198,7 +205,7 @@ impl Composer<'_> {
                 let fitted = if *size == dimensions {
                     frame
                 } else {
-                    looment_images::fit_rgb(&frame, dimensions, fit.image())
+                    looment_images::fit_rgb_at(&frame, dimensions, fit.image(), *focus)
                 };
                 out.copy_from_slice(fitted.as_raw());
                 if let Some(overlay) = overlay {
@@ -219,7 +226,19 @@ impl Composer<'_> {
     fn load(&self, segment: usize) -> Result<Loaded, Error> {
         let dimensions = self.dimensions;
         match &self.sources[segment] {
-            Source::Slide(slide) => Ok(Loaded::Still(text::render_title_slide(slide, dimensions)?)),
+            Source::Slide { slide, backdrop } => {
+                let bg = match backdrop {
+                    Some(path) if slide.theme == crate::SlideTheme::PhotoBlur => {
+                        read_ppm_rgb(path, dimensions).ok()
+                    }
+                    _ => None,
+                };
+                Ok(Loaded::Still(text::render_title_slide_with_backdrop(
+                    slide,
+                    dimensions,
+                    bg.as_deref(),
+                )?))
+            }
             Source::Photo { ppm, text, motion } => {
                 let mut base = read_ppm_rgb(ppm, dimensions)?;
                 let overlay = overlay(text, dimensions)?;
@@ -238,19 +257,30 @@ impl Composer<'_> {
                     }),
                 }
             }
-            Source::Clip { name, text } => self.decode(segment, name, text),
+            Source::Clip {
+                name,
+                text,
+                start_ms,
+                focus,
+            } => self.decode(segment, name, text, *start_ms, *focus),
         }
     }
 
-    fn decode(&self, segment: usize, name: &str, text: &Text) -> Result<Loaded, Error> {
+    fn decode(
+        &self,
+        segment: usize,
+        name: &str,
+        text: &Text,
+        custom_start: Option<u32>,
+        focus: Option<(u16, u16)>,
+    ) -> Result<Loaded, Error> {
         let job = self.job;
         let input = format!("{name}.bin");
         let output = format!("{name}.rgb");
         let info = job.encoder.probe_clip(job.runner, job.attempt, &input)?;
         let frames = self.lengths[segment];
-        let clip_ms = frames / 3 * 100;
-        // Cut from the middle, where phone videos usually have the moment.
-        let start_ms = info.duration_ms.saturating_sub(clip_ms) / 2;
+        let clip_ms = ((u64::from(frames) * 1000) / 30) as u32;
+        let start_ms = crate::clip_start_ms(info.duration_ms, clip_ms, custom_start);
         let size = clip_size((info.width, info.height), self.dimensions, job.fit);
         job.encoder.decode_clip(
             job.runner,
@@ -275,6 +305,7 @@ impl Composer<'_> {
             size,
             count,
             overlay: overlay(text, self.dimensions)?,
+            focus,
         })
     }
 }

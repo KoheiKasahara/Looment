@@ -259,24 +259,44 @@ pub struct Aligned {
 }
 
 pub fn align(photo_frames: u32, photos: usize, start: u32, beats: &[f64]) -> Aligned {
-    let mut lengths = vec![photo_frames; photos];
-    if photos < 2 || beats.is_empty() || photo_frames < 3 {
+    let nominal = vec![photo_frames; photos];
+    align_variable(&nominal, start, beats)
+}
+
+/// Move each cut between slots onto a nearby beat while supporting per-slot
+/// nominal durations. Preserves the exact sum of `nominal_frames`.
+pub fn align_variable(nominal_frames: &[u32], start: u32, beats: &[f64]) -> Aligned {
+    let mut lengths = nominal_frames.to_vec();
+    let photos = nominal_frames.len();
+    if photos < 2 || beats.is_empty() || nominal_frames.iter().any(|&f| f < 3) {
         return Aligned {
             lengths,
             on_beat: 0,
         };
     }
-    // A cut moves at most this far, so a photo keeps at least the rest.
-    let window = (photo_frames * 2 / 5).clamp(1, MAX_SHIFT_FRAMES);
-    let shortest = photo_frames - window;
-    let end = u64::from(start) + photos as u64 * u64::from(photo_frames);
+    let windows: Vec<u32> = nominal_frames
+        .iter()
+        .map(|&f| (f * 2 / 5).clamp(1, MAX_SHIFT_FRAMES))
+        .collect();
+    let shortest: Vec<u32> = nominal_frames
+        .iter()
+        .zip(&windows)
+        .map(|(&f, &w)| f - w)
+        .collect();
+    let mut suffix_shortest = vec![0_u64; photos + 1];
+    for i in (0..photos).rev() {
+        suffix_shortest[i] = suffix_shortest[i + 1] + u64::from(shortest[i]);
+    }
+    let total: u64 = nominal_frames.iter().map(|&f| u64::from(f)).sum();
+    let end = u64::from(start) + total;
     let mut cut = u64::from(start);
+    let mut nominal = u64::from(start);
     let mut on_beat = 0;
-    for (index, length) in lengths.iter_mut().enumerate().take(photos - 1) {
-        let nominal = u64::from(start) + (index as u64 + 1) * u64::from(photo_frames);
-        let low = (nominal - u64::from(window)).max(cut + u64::from(shortest));
-        let high = (nominal + u64::from(window))
-            .min(end - (photos - index - 1) as u64 * u64::from(shortest));
+    for index in 0..photos - 1 {
+        nominal += u64::from(nominal_frames[index]);
+        let window = windows[index].min(windows[index + 1]);
+        let low = (nominal - u64::from(window)).max(cut + u64::from(shortest[index]));
+        let high = (nominal + u64::from(window)).min(end - suffix_shortest[index + 1]);
         let nearest = beats
             .iter()
             .map(|beat| beat.round().max(0.0) as u64)
@@ -289,7 +309,7 @@ pub fn align(photo_frames: u32, photos: usize, start: u32, beats: &[f64]) -> Ali
             }
             None => nominal.clamp(low, high),
         };
-        *length = (next - cut) as u32;
+        lengths[index] = (next - cut) as u32;
         cut = next;
     }
     lengths[photos - 1] = (end - cut) as u32;

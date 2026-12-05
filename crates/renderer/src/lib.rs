@@ -30,7 +30,7 @@ use looment_windows_privacy::{Image, check_local_dumps};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 pub use soundtrack::{
-    MAX_SOUNDTRACK_BYTES, Soundtrack, SoundtrackFormat, SoundtrackInfo, SoundtrackOptions,
+    MAX_SOUNDTRACK_BYTES, Soundtrack, SoundtrackFormat, SoundtrackInfo, SoundtrackOptions, Waveform,
 };
 
 use crate::{
@@ -87,6 +87,7 @@ pub enum SlideTheme {
     Dark,
     Warm,
     Forest,
+    PhotoBlur,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -213,6 +214,21 @@ pub struct Slot {
     /// A divider slide shown just before this slot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chapter: Option<TitleSlide>,
+    /// Per-slot display duration override in ms (`None` uses `plan.photo_duration_ms`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u32>,
+    /// Crop focus point in permille `(0..=1000, 0..=1000)` for `PhotoFit::Fill`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<(u16, u16)>,
+    /// Explicit start offset in ms when trimming a video clip (`None` cuts from middle).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_start_ms: Option<u32>,
+    /// Mix this video clip's original audio into the output (with BGM ducking).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub video_audio: bool,
+    /// True when the oriented source dimensions are taller than wide (used for portrait pairing).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_portrait: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -286,9 +302,97 @@ pub struct RenderPlan {
     /// Requires a soundtrack; absent keeps earlier manifests unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub beat_sync: bool,
+    /// Pair consecutive portrait photos side by side in 16:9 landscape exports.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pair_portrait_photos: bool,
+}
+
+/// One visual slide/clip in the rendered sequence after optional portrait pairing.
+#[derive(Clone, Debug)]
+pub(crate) struct VisualUnit {
+    pub primary: usize,
+    pub paired: Option<usize>,
+    pub duration_ms: u32,
+    pub chapter: Option<TitleSlide>,
+}
+
+pub(crate) fn combine_captions(a: Option<&str>, b: Option<&str>) -> Option<String> {
+    match (
+        a.map(str::trim).filter(|s| !s.is_empty()),
+        b.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (Some(a), Some(b)) if a == b => Some(a.to_owned()),
+        (Some(a), Some(b)) => Some(format!("{a}  /  {b}")),
+        (Some(a), None) => Some(a.to_owned()),
+        (None, Some(b)) => Some(b.to_owned()),
+        (None, None) => None,
+    }
+}
+
+pub(crate) fn clip_start_ms(duration_ms: u32, clip_ms: u32, custom_start: Option<u32>) -> u32 {
+    let max_start = duration_ms.saturating_sub(clip_ms);
+    match custom_start {
+        Some(ms) => ms.min(max_start),
+        None => max_start / 2,
+    }
 }
 
 impl RenderPlan {
+    pub fn slot_duration_ms(&self, slot: &Slot) -> u32 {
+        slot.duration_ms.unwrap_or(self.photo_duration_ms)
+    }
+
+    pub fn has_audio(&self) -> bool {
+        self.soundtrack.is_some()
+            || self
+                .slots
+                .iter()
+                .any(|slot| slot.kind == SlotKind::Video && slot.video_audio)
+    }
+
+    /// Group consecutive portrait photos into side-by-side pairs when enabled for 16:9.
+    pub(crate) fn visual_units(&self) -> Vec<VisualUnit> {
+        let mut units = Vec::with_capacity(self.slots.len());
+        let pair_allowed = self.pair_portrait_photos && self.preset == Preset::Landscape1080p;
+        let mut i = 0;
+        while i < self.slots.len() {
+            let a = &self.slots[i];
+            if pair_allowed
+                && i + 1 < self.slots.len()
+                && a.kind == SlotKind::Photo
+                && a.is_portrait
+            {
+                let b = &self.slots[i + 1];
+                if b.kind == SlotKind::Photo
+                    && b.is_portrait
+                    && b.chapter.is_none()
+                    && a.capture_label == b.capture_label
+                {
+                    let combined = self
+                        .slot_duration_ms(a)
+                        .saturating_add(self.slot_duration_ms(b))
+                        .min(MAX_PHOTO_DURATION_MS);
+                    units.push(VisualUnit {
+                        primary: i,
+                        paired: Some(i + 1),
+                        duration_ms: combined,
+                        chapter: a.chapter.clone(),
+                    });
+                    i += 2;
+                    continue;
+                }
+            }
+            units.push(VisualUnit {
+                primary: i,
+                paired: None,
+                duration_ms: self.slot_duration_ms(a),
+                chapter: a.chapter.clone(),
+            });
+            i += 1;
+        }
+        units
+    }
+
     /// Moving photos and video clips are composed frame by frame and piped to
     /// the extended encoder suite instead of using an image sequence.
     pub fn needs_streaming(&self) -> bool {
@@ -300,11 +404,13 @@ impl RenderPlan {
     pub fn total_duration_ms(&self) -> u32 {
         let opening = self.opening_slide.as_ref().map_or(0, |s| s.duration_ms);
         let ending = self.ending_slide.as_ref().map_or(0, |s| s.duration_ms);
-        let photos = (self.slots.len() as u32).saturating_mul(self.photo_duration_ms);
-        let chapters = self
-            .slots
+        let units = self.visual_units();
+        let photos = units
             .iter()
-            .filter_map(|slot| slot.chapter.as_ref())
+            .fold(0_u32, |sum, u| sum.saturating_add(u.duration_ms));
+        let chapters = units
+            .iter()
+            .filter_map(|u| u.chapter.as_ref())
             .fold(0_u32, |sum, slide| sum.saturating_add(slide.duration_ms));
         opening
             .saturating_add(photos)
@@ -321,7 +427,11 @@ impl RenderPlan {
             && self.transition == Transition::None
             && self.opening_slide.is_none()
             && self.ending_slide.is_none()
-            && self.slots.iter().all(|slot| slot.chapter.is_none())
+            && !self.pair_portrait_photos
+            && self
+                .slots
+                .iter()
+                .all(|slot| slot.chapter.is_none() && slot.duration_ms.is_none())
     }
 
     fn validate(&self) -> Result<(), Error> {
@@ -361,6 +471,12 @@ impl RenderPlan {
                         text.trim().is_empty() || text.contains('\0') || text.chars().count() > 40
                     })
                     || slot.chapter.as_ref().is_some_and(|slide| !slide.valid())
+                    || slot.duration_ms.is_some_and(|ms| {
+                        !(MIN_PHOTO_DURATION_MS..=MAX_PHOTO_DURATION_MS).contains(&ms)
+                            || !ms.is_multiple_of(DURATION_STEP_MS)
+                    })
+                    || slot.focus.is_some_and(|(x, y)| x > 1000 || y > 1000)
+                    || slot.video_start_ms.is_some_and(|ms| ms > 86_400_000)
             })
             || [
                 &self.versions.normalization,
@@ -589,7 +705,8 @@ impl Renderer {
         mut locate: impl FnMut(AssetKey) -> Option<SourceLocation>,
     ) -> Result<Rendered, Error> {
         plan.validate()?;
-        if plan.soundtrack.is_some() && !self.encoder.supports_soundtrack() {
+        let has_audio = plan.has_audio();
+        if has_audio && !self.encoder.supports_soundtrack() {
             return Err(Error::SoundtrackEncoder);
         }
         if plan.needs_streaming() && !self.encoder.supports_extended() {
@@ -644,7 +761,7 @@ impl Renderer {
             fps: FPS,
             dimensions: plan.preset.dimensions(),
             destination_id: destination.finalize().into(),
-            soundtrack: plan.soundtrack.as_ref().map(|_| {
+            soundtrack: has_audio.then(|| {
                 soundtrack::SoundtrackOutput::new(total_duration_ms, encoder::SOUNDTRACK_BITRATE)
             }),
             plan,
@@ -681,58 +798,117 @@ impl Renderer {
             encoder_root: self.encoder.directory(),
         };
         let mut reused_frames = 0;
-        let with_soundtrack = manifest.plan.soundtrack.is_some();
+        let with_soundtrack = manifest.plan.has_audio();
         let mut reused_soundtrack = false;
+        let units = manifest.plan.visual_units();
         if manifest.plan.needs_streaming() {
-            let mut sources = Vec::with_capacity(manifest.plan.slots.len() + 2);
-            let mut lengths = Vec::with_capacity(manifest.plan.slots.len() + 2);
+            // Stage every visual unit first so PhotoBlur slides can reference real photos.
+            let mut unit_ppms: Vec<Option<PathBuf>> = vec![None; units.len()];
+            let mut staged_units = Vec::with_capacity(units.len());
+            for (u_idx, unit) in units.iter().enumerate() {
+                runner.check()?;
+                let primary = &manifest.plan.slots[unit.primary];
+                control.set(Phase::Stage, primary.position, slots);
+                let stem = format!("seg-{:06}", u_idx + 1);
+                if let Some(second_idx) = unit.paired {
+                    let right = &manifest.plan.slots[second_idx];
+                    stage.process_pair(primary, right, &stem, &mut locate, false)?;
+                    let ppm = attempt.path().join(format!("{stem}.ppm"));
+                    unit_ppms[u_idx] = Some(ppm.clone());
+                    let text = stream::Text {
+                        caption: combine_captions(
+                            primary.caption.as_deref(),
+                            right.caption.as_deref(),
+                        ),
+                        capture_label: primary
+                            .capture_label
+                            .clone()
+                            .or_else(|| right.capture_label.clone()),
+                    };
+                    staged_units.push(stream::Source::Photo {
+                        ppm,
+                        text,
+                        motion: (manifest.plan.motion == Motion::KenBurns)
+                            .then(|| looment_frames::KenBurns::for_position(u_idx as u32)),
+                    });
+                } else {
+                    let text = stream::Text {
+                        caption: primary.caption.clone(),
+                        capture_label: primary.capture_label.clone(),
+                    };
+                    match primary.kind {
+                        SlotKind::Photo => {
+                            let reused = stage.process_base(primary, &stem, &mut locate)?;
+                            reused_frames += usize::from(reused);
+                            let ppm = attempt.path().join(format!("{stem}.ppm"));
+                            unit_ppms[u_idx] = Some(ppm.clone());
+                            staged_units.push(stream::Source::Photo {
+                                ppm,
+                                text,
+                                motion: (manifest.plan.motion == Motion::KenBurns)
+                                    .then(|| looment_frames::KenBurns::for_position(u_idx as u32)),
+                            });
+                        }
+                        SlotKind::Video => {
+                            let name = format!("clip-{:06}", primary.position + 1);
+                            stage.snapshot_clip(primary, &format!("{name}.bin"), &mut locate)?;
+                            staged_units.push(stream::Source::Clip {
+                                name,
+                                text,
+                                start_ms: primary.video_start_ms,
+                                focus: primary.focus,
+                            });
+                        }
+                    }
+                }
+            }
+            let first_ppm = unit_ppms.iter().find_map(Option::clone);
+            let last_ppm = unit_ppms.iter().rev().find_map(Option::clone);
+            let chapter_ppm = |u_idx: usize| -> Option<PathBuf> {
+                unit_ppms[u_idx..]
+                    .iter()
+                    .find_map(Option::clone)
+                    .or_else(|| first_ppm.clone())
+            };
+
+            let mut sources = Vec::with_capacity(units.len() + 2);
+            let mut lengths = Vec::with_capacity(units.len() + 2);
             if let Some(opening) = &manifest.plan.opening_slide {
-                sources.push(stream::Source::Slide(opening.clone()));
+                sources.push(stream::Source::Slide {
+                    slide: opening.clone(),
+                    backdrop: first_ppm.clone(),
+                });
                 lengths.push((opening.duration_ms / DURATION_STEP_MS) * 3);
             }
-            let photo_frames = (manifest.plan.photo_duration_ms / DURATION_STEP_MS) * 3;
-            // Where each slot's own segment sits among the slides.
-            let mut photo_segments = Vec::with_capacity(manifest.plan.slots.len());
-            for slot in &manifest.plan.slots {
-                runner.check()?;
-                control.set(Phase::Stage, slot.position, slots);
-                if let Some(chapter) = &slot.chapter {
-                    sources.push(stream::Source::Slide(chapter.clone()));
+            let mut photo_segments = Vec::with_capacity(units.len());
+            for (u_idx, (unit, source)) in units.iter().zip(staged_units).enumerate() {
+                if let Some(chapter) = &unit.chapter {
+                    sources.push(stream::Source::Slide {
+                        slide: chapter.clone(),
+                        backdrop: chapter_ppm(u_idx),
+                    });
                     lengths.push((chapter.duration_ms / DURATION_STEP_MS) * 3);
                 }
                 photo_segments.push(lengths.len());
-                let stem = format!("seg-{:06}", slot.position + 1);
-                let text = stream::Text {
-                    caption: slot.caption.clone(),
-                    capture_label: slot.capture_label.clone(),
-                };
-                match slot.kind {
-                    SlotKind::Photo => {
-                        let reused = stage.process_base(slot, &stem, &mut locate)?;
-                        reused_frames += usize::from(reused);
-                        sources.push(stream::Source::Photo {
-                            ppm: attempt.path().join(format!("{stem}.ppm")),
-                            text,
-                            motion: (manifest.plan.motion == Motion::KenBurns)
-                                .then(|| looment_frames::KenBurns::for_position(slot.position)),
-                        });
-                    }
-                    SlotKind::Video => {
-                        let name = format!("clip-{:06}", slot.position + 1);
-                        stage.snapshot_clip(slot, &format!("{name}.bin"), &mut locate)?;
-                        sources.push(stream::Source::Clip { name, text });
-                    }
-                }
-                lengths.push(photo_frames);
+                sources.push(source);
+                lengths.push((unit.duration_ms / DURATION_STEP_MS) * 3);
             }
             if let Some(ending) = &manifest.plan.ending_slide {
-                sources.push(stream::Source::Slide(ending.clone()));
+                sources.push(stream::Source::Slide {
+                    slide: ending.clone(),
+                    backdrop: last_ppm.clone(),
+                });
                 lengths.push((ending.duration_ms / DURATION_STEP_MS) * 3);
             }
             if let Some(track) = &manifest.plan.soundtrack {
                 runner.check()?;
                 control.set(Phase::Soundtrack, 0, 1);
                 reused_soundtrack = stage.soundtrack(track, soundtrack, &self.encoder)?;
+            } else if with_soundtrack {
+                runner.check()?;
+                control.set(Phase::Soundtrack, 0, 1);
+                let silence = vec![0_u8; soundtrack::pcm_bytes(total_duration_ms) as usize];
+                fs::write(attempt.path().join("audio.pcm"), &silence)?;
             }
             if manifest.plan.beat_sync {
                 // The verified PCM is the same for every attempt of this
@@ -742,6 +918,66 @@ impl Renderer {
                 let aligned = align_to_beats(&manifest.plan, &beats.frames);
                 for (&segment, length) in photo_segments.iter().zip(aligned.lengths) {
                     lengths[segment] = length;
+                }
+            }
+            // Mix original audio of enabled video clips (with smooth BGM ducking).
+            if manifest
+                .plan
+                .slots
+                .iter()
+                .any(|slot| slot.kind == SlotKind::Video && slot.video_audio)
+            {
+                runner.check()?;
+                let mut clip_audios: Vec<(usize, Vec<u8>)> = Vec::new();
+                let samples_per_frame = soundtrack::SAMPLE_RATE / FPS;
+                let mut frame_cursor = 0_u64;
+                for (seg_idx, &seg_frames) in lengths.iter().enumerate() {
+                    if let stream::Source::Clip { name, start_ms, .. } = &sources[seg_idx] {
+                        // Match back to the owning slot to see if video_audio is on.
+                        let unit_pos = photo_segments.iter().position(|&s| s == seg_idx);
+                        let slot = unit_pos.map(|u| &manifest.plan.slots[units[u].primary]);
+                        if slot.is_some_and(|s| s.video_audio) {
+                            let input = format!("{name}.bin");
+                            let info = self.encoder.probe_clip(&runner, &attempt, &input)?;
+                            if info.has_audio {
+                                let clip_ms =
+                                    ((u64::from(seg_frames) * 1000) / u64::from(FPS)) as u32;
+                                let offset_ms = clip_start_ms(info.duration_ms, clip_ms, *start_ms);
+                                let samples = seg_frames.saturating_mul(samples_per_frame);
+                                let pcm_name = format!("{name}-audio.pcm");
+                                if self
+                                    .encoder
+                                    .decode_clip_audio(
+                                        &runner, &attempt, &input, offset_ms, samples, &pcm_name,
+                                    )
+                                    .is_ok()
+                                {
+                                    let pcm_path = attempt.path().join(&pcm_name);
+                                    if let Ok(bytes) = fs::read(&pcm_path) {
+                                        let start_sample =
+                                            (frame_cursor * u64::from(samples_per_frame)) as usize;
+                                        clip_audios.push((start_sample, bytes));
+                                    }
+                                    let _ = fs::remove_file(&pcm_path);
+                                }
+                            }
+                        }
+                    }
+                    frame_cursor += u64::from(seg_frames);
+                }
+                if !clip_audios.is_empty() {
+                    let audio_path = attempt.path().join("audio.pcm");
+                    let mut master = fs::read(&audio_path)?;
+                    let slices: Vec<(usize, &[u8])> = clip_audios
+                        .iter()
+                        .map(|(start, buf)| (*start, buf.as_slice()))
+                        .collect();
+                    looment_frames::audio::mix_clips_with_ducking(
+                        &mut master,
+                        &slices,
+                        manifest.plan.soundtrack.is_some(),
+                    );
+                    fs::write(&audio_path, &master)?;
                 }
             }
             stream::render(
@@ -773,10 +1009,40 @@ impl Renderer {
                 }
                 "1".to_owned()
             } else {
-                let mut segments = Vec::with_capacity(manifest.plan.slots.len() + 2);
+                // Stage unit frames first so PhotoBlur slides can reference them.
+                let mut unit_ppms: Vec<PathBuf> = Vec::with_capacity(units.len());
+                for (u_idx, unit) in units.iter().enumerate() {
+                    runner.check()?;
+                    let primary = &manifest.plan.slots[unit.primary];
+                    control.set(Phase::Stage, primary.position, slots);
+                    let stem = format!("seg-{:06}", u_idx + 1);
+                    if let Some(second_idx) = unit.paired {
+                        let right = &manifest.plan.slots[second_idx];
+                        stage.process_pair(primary, right, &stem, &mut locate, true)?;
+                    } else {
+                        let reused = stage.process(primary, &stem, &mut locate)?;
+                        reused_frames += usize::from(reused);
+                    }
+                    unit_ppms.push(attempt.path().join(format!("{stem}.ppm")));
+                }
+                let render_slide =
+                    |slide: &TitleSlide, backdrop: Option<&Path>| -> Result<Vec<u8>, Error> {
+                        let bg = match backdrop {
+                            Some(path) if slide.theme == SlideTheme::PhotoBlur => {
+                                compose::read_ppm_rgb(path, manifest.dimensions).ok()
+                            }
+                            _ => None,
+                        };
+                        text::render_title_slide_with_backdrop(
+                            slide,
+                            manifest.dimensions,
+                            bg.as_deref(),
+                        )
+                    };
+                let mut segments = Vec::with_capacity(units.len() + 2);
                 if let Some(opening) = &manifest.plan.opening_slide {
                     runner.check()?;
-                    let pixels = text::render_title_slide(opening, manifest.dimensions)?;
+                    let pixels = render_slide(opening, unit_ppms.first().map(PathBuf::as_path))?;
                     let path = attempt.path().join("seg-opening.ppm");
                     write_ppm_file(&path, &pixels, manifest.dimensions)?;
                     segments.push(TimelineSegment {
@@ -784,32 +1050,27 @@ impl Renderer {
                         duration_frames: (opening.duration_ms / DURATION_STEP_MS) * 3,
                     });
                 }
-                let photo_frames = (manifest.plan.photo_duration_ms / DURATION_STEP_MS) * 3;
-                for slot in &manifest.plan.slots {
+                for (u_idx, unit) in units.iter().enumerate() {
                     runner.check()?;
-                    control.set(Phase::Stage, slot.position, slots);
-                    if let Some(chapter) = &slot.chapter {
-                        let pixels = text::render_title_slide(chapter, manifest.dimensions)?;
+                    if let Some(chapter) = &unit.chapter {
+                        let pixels = render_slide(chapter, Some(unit_ppms[u_idx].as_path()))?;
                         let path = attempt
                             .path()
-                            .join(format!("seg-{:06}-chapter.ppm", slot.position + 1));
+                            .join(format!("seg-{:06}-chapter.ppm", u_idx + 1));
                         write_ppm_file(&path, &pixels, manifest.dimensions)?;
                         segments.push(TimelineSegment {
                             base_ppm: path,
                             duration_frames: (chapter.duration_ms / DURATION_STEP_MS) * 3,
                         });
                     }
-                    let stem = format!("seg-{:06}", slot.position + 1);
-                    let reused = stage.process(slot, &stem, &mut locate)?;
-                    reused_frames += usize::from(reused);
                     segments.push(TimelineSegment {
-                        base_ppm: attempt.path().join(format!("{stem}.ppm")),
-                        duration_frames: photo_frames,
+                        base_ppm: unit_ppms[u_idx].clone(),
+                        duration_frames: (unit.duration_ms / DURATION_STEP_MS) * 3,
                     });
                 }
                 if let Some(ending) = &manifest.plan.ending_slide {
                     runner.check()?;
-                    let pixels = text::render_title_slide(ending, manifest.dimensions)?;
+                    let pixels = render_slide(ending, unit_ppms.last().map(PathBuf::as_path))?;
                     let path = attempt.path().join("seg-ending.ppm");
                     write_ppm_file(&path, &pixels, manifest.dimensions)?;
                     segments.push(TimelineSegment {
@@ -935,21 +1196,25 @@ fn opening_frames(plan: &RenderPlan) -> u32 {
 /// their place and length, so every run of photos between them is aligned on
 /// its own and keeps its total length.
 fn align_to_beats(plan: &RenderPlan, beats: &[f64]) -> looment_frames::beats::Aligned {
-    let photo_frames = (plan.photo_duration_ms / DURATION_STEP_MS) * 3;
-    let mut lengths = Vec::with_capacity(plan.slots.len());
+    let units = plan.visual_units();
+    let mut lengths = Vec::with_capacity(units.len());
     let mut on_beat = 0;
     let mut start = opening_frames(plan);
     let mut index = 0;
-    while index < plan.slots.len() {
-        if let Some(chapter) = &plan.slots[index].chapter {
+    while index < units.len() {
+        if let Some(chapter) = &units[index].chapter {
             start += (chapter.duration_ms / DURATION_STEP_MS) * 3;
         }
-        let run = 1 + plan.slots[index + 1..]
+        let run = 1 + units[index + 1..]
             .iter()
-            .take_while(|slot| slot.chapter.is_none())
+            .take_while(|unit| unit.chapter.is_none())
             .count();
-        let aligned = looment_frames::beats::align(photo_frames, run, start, beats);
-        start += photo_frames * run as u32;
+        let nominal: Vec<u32> = units[index..index + run]
+            .iter()
+            .map(|u| (u.duration_ms / DURATION_STEP_MS) * 3)
+            .collect();
+        let aligned = looment_frames::beats::align_variable(&nominal, start, beats);
+        start += nominal.iter().sum::<u32>();
         on_beat += aligned.on_beat;
         lengths.extend(aligned.lengths);
         index += run;
@@ -1027,6 +1292,65 @@ impl Renderer {
             tempo_bpm: beats.tempo_bpm,
             on_beat: aligned.on_beat,
         })
+    }
+
+    /// Decode 1..5 verified music tracks at low sample rate and compute
+    /// normalized waveform peaks (`0..=100`) for interactive BGM start selection.
+    pub fn soundtrack_waveform(
+        &self,
+        paths: &[&Path],
+        tracks: &[Soundtrack],
+        bars: u32,
+        timeout: Duration,
+        control: &Control,
+    ) -> Result<Waveform, Error> {
+        if tracks.is_empty()
+            || tracks.len() > MAX_SOUNDTRACK_TRACKS
+            || tracks.len() != paths.len()
+            || !(16..=240).contains(&bars)
+        {
+            return Err(Error::InvalidManifest);
+        }
+        if !self.encoder.supports_soundtrack() {
+            return Err(Error::SoundtrackEncoder);
+        }
+        let runner = Runner {
+            cancel: &control.cancelled,
+            deadline: Instant::now().checked_add(timeout).ok_or(Error::TimedOut)?,
+        };
+        let work = Directory::open(&self.work_root, false)?;
+        let _renderer_lock = work.lock()?;
+        let check = check_local_dumps;
+        #[cfg(test)]
+        let check = self.dump_policy.unwrap_or(check);
+        check(Image::Ffmpeg).map_err(|_| Error::DumpPolicy)?;
+        let scratch = tempfile::Builder::new()
+            .prefix("wave-")
+            .tempdir_in(work.path())?;
+        let attempt = Directory::open(scratch.path(), false)?;
+        let mut inputs = Vec::with_capacity(tracks.len());
+        for (index, (track, path)) in tracks.iter().zip(paths).enumerate() {
+            let name = staging::soundtrack_input(index);
+            staging::snapshot_music(
+                &runner,
+                &attempt,
+                [work.path(), self.encoder.directory()],
+                track,
+                path,
+                &name,
+            )?;
+            inputs.push((track.format, name));
+        }
+        self.encoder
+            .decode_waveform_pcm(&runner, &attempt, &inputs, "wave.pcm")
+            .map_err(|error| match error {
+                Error::EncoderExit { .. } => Error::SoundtrackUnsupported,
+                other => other,
+            })?;
+        let pcm = fs::read(attempt.path().join("wave.pcm"))?;
+        let duration_ms = ((pcm.len() / 4) as u64 * 1000) / 8000;
+        let peaks = looment_frames::audio::waveform_peaks(&pcm, bars as usize);
+        Ok(Waveform { duration_ms, peaks })
     }
 }
 
@@ -1145,7 +1469,7 @@ impl PhotoPreviewCache {
             self.entries.push_back(entry);
             return Ok(frame);
         }
-        let frame = encode_preview(file, sha256, None, view)?;
+        let frame = encode_preview(file, sha256, None, view, None)?;
         // Bound both total compressed bytes and entry count.
         while self.entries.len() >= 8
             || self
@@ -1184,13 +1508,36 @@ pub fn preview_frame(
     fit: PhotoFit,
     view: PreviewView,
 ) -> Result<PreviewFrame, Error> {
+    preview_frame_at(
+        work_root,
+        location,
+        byte_length,
+        sha256,
+        preset,
+        fit,
+        view,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn preview_frame_at(
+    work_root: &Path,
+    location: &SourceLocation,
+    byte_length: u64,
+    sha256: [u8; 32],
+    preset: Preset,
+    fit: PhotoFit,
+    view: PreviewView,
+    focus: Option<(u16, u16)>,
+) -> Result<PreviewFrame, Error> {
     let (file, _parent) = open_preview(work_root, location, byte_length)?;
     let movie = Some((preset.dimensions(), fit.image()));
     let layout = match view {
         PreviewView::Standard | PreviewView::Movie => movie,
         PreviewView::Photo | PreviewView::Detail => None,
     };
-    encode_preview(file, sha256, layout, view)
+    encode_preview(file, sha256, layout, view, focus)
 }
 
 fn encode_preview(
@@ -1198,6 +1545,7 @@ fn encode_preview(
     sha256: [u8; 32],
     layout: Option<((u32, u32), looment_images::Fit)>,
     view: PreviewView,
+    focus: Option<(u16, u16)>,
 ) -> Result<PreviewFrame, Error> {
     let (long_side, quality, max_bytes) = match view {
         PreviewView::Standard => (960, 85, 750_000),
@@ -1207,7 +1555,7 @@ fn encode_preview(
     };
     let budget = WorkerBudget::default();
     let mut image = looment_images::decode_verified_file(file, sha256, &budget)
-        .and_then(|image| image.into_preview(layout, long_side))
+        .and_then(|image| image.into_preview_at(layout, long_side, focus))
         .map_err(|reason| Error::Image {
             position: 0,
             reason,

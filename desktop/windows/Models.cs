@@ -38,7 +38,11 @@ internal sealed record Capture(WireDay Day, int Millis, int? OffsetMinutes)
 internal sealed record TitleSlide(
     string Title, string Subtitle = "", uint DurationMs = 3000, string Theme = "Dark");
 
+internal sealed record FocusPoint(ushort X, ushort Y);
+
 internal sealed record MusicInfo(string Format, ulong DurationMs);
+
+internal sealed record MusicWaveform(ulong DurationMs, List<byte> Peaks);
 
 /// Divider slides between photos. `Mode` places them automatically by date;
 /// dividers added on individual photos work in every mode.
@@ -62,7 +66,10 @@ internal sealed record ProjectSettings(
     string SelectionStyle = "Balanced", bool PreferPeople = false,
     bool BeatSync = false, string ExportQuality = "Standard",
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChapterSettings? Chapters = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<string>? SourceIds = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<string>? SourceIds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SmartCrop = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool VideoAudioMix = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PairPortraitPhotos = false)
 {
     internal string PeriodLabel => (First, Last) switch
     {
@@ -237,7 +244,9 @@ internal sealed record Quality(int Sharpness, int Exposure, int Resolution, int 
 
 internal sealed record ManualProvenance(
     string? Decision, int? Order, bool CaptureOverridden, bool EventOverridden,
-    bool BurstSeparated = false, bool CaptionOverridden = false, bool ChapterOverridden = false);
+    bool BurstSeparated = false, bool CaptionOverridden = false, bool ChapterOverridden = false,
+    bool DurationOverridden = false, bool FocusOverridden = false,
+    bool VideoStartOverridden = false, bool VideoAudioOverridden = false);
 
 /// Why an automatic choice stood out; absent in plans saved by earlier versions.
 internal sealed record SlotDetail(
@@ -246,7 +255,9 @@ internal sealed record SlotDetail(
 internal sealed record SelectionSlot(
     int Slot, AssetKey Selected, AssetKey Source, string Reason, ManualProvenance? Manual, Capture? Capture,
     JsonElement Event, AssetKey? BurstAnchor, Quality Quality, string? Caption = null, string? Format = null,
-    SlotDetail? Detail = null, SlotChapter? Chapter = null, int ChaptersBefore = 0)
+    SlotDetail? Detail = null, SlotChapter? Chapter = null, int ChaptersBefore = 0,
+    uint? DurationMs = null, FocusPoint? Focus = null, uint? VideoStartMs = null, bool? VideoAudio = null,
+    bool IsPortrait = false)
 {
     internal bool IsVideo => Format == "video";
     internal bool ChapterOverridden => Manual?.ChapterOverridden == true;
@@ -333,8 +344,10 @@ internal sealed record Notice(AssetKey Target, JsonElement Kind, bool BlocksExpo
 
 internal sealed record EncoderInfo(string State, string? Code, bool Soundtrack, bool Extended = false);
 
-// Start, volume and repeat of the BGM, sent with export_start.
-internal sealed record MusicOptions(uint StartMs, ushort VolumePercent, bool LoopMusic);
+// Start, volume, repeat and track crossfade of the BGM, sent with export_start.
+internal sealed record MusicOptions(
+    uint StartMs, ushort VolumePercent, bool LoopMusic,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] uint CrossfadeMs = 0);
 internal sealed record JobPage(List<JobInfo> Items, long? NextBefore);
 internal sealed record ImportPreviewItem(int Position, long LocationId, string Bytes);
 internal sealed record ImportPreviewPage(int Offset, int Total, List<ImportPreviewItem> Items);
@@ -351,7 +364,10 @@ internal sealed record JobInfo(string Kind, long JobId, string State, ulong Comp
     public string HistoryLabel => $"{Label}　{Labels.Job(State)}";
 }
 
-internal sealed record PreviewFrameRequest(AssetKey Asset, string Output, string PhotoFit, string View);
+internal sealed record PreviewFrameRequest(
+    AssetKey Asset, string Output, string PhotoFit, string View,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FocusPoint? Focus = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SmartCrop = false);
 
 internal sealed record PreviewFrameReply(AssetKey Asset, string Mime, int Width, int Height, string Bytes)
 {
@@ -518,4 +534,12 @@ internal static class Edits
 
     /// Follow the automatic rule again.
     internal static object AutoChapter(AssetKey asset) => Media(asset, "Chapter", null);
+
+    internal static object DurationMs(AssetKey asset, uint? durationMs) => Media(asset, "DurationMs", durationMs);
+
+    internal static object Focus(AssetKey asset, FocusPoint? focus) => Media(asset, "Focus", focus);
+
+    internal static object VideoStartMs(AssetKey asset, uint? startMs) => Media(asset, "VideoStartMs", startMs);
+
+    internal static object VideoAudio(AssetKey asset, bool? enabled) => Media(asset, "VideoAudio", enabled);
 }

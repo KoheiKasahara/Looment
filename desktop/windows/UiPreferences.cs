@@ -9,7 +9,8 @@ internal sealed record SavedProjectMusic(
     [property: JsonPropertyName("tracks")] List<string>? Tracks = null,
     [property: JsonPropertyName("start_ms")] uint StartMs = 0,
     [property: JsonPropertyName("volume_percent")] ushort VolumePercent = 100,
-    [property: JsonPropertyName("loop_music")] bool LoopMusic = false);
+    [property: JsonPropertyName("loop_music")] bool LoopMusic = false,
+    [property: JsonPropertyName("crossfade_ms")] uint CrossfadeMs = 0);
 
 internal sealed record UiPreferencesData(
     [property: JsonPropertyName("hide_welcome_guide")] bool HideWelcomeGuide = false,

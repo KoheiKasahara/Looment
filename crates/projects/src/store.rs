@@ -646,6 +646,10 @@ pub fn manifest_seed(
                 capture: slot.capture,
                 caption: slot.caption,
                 chapter: None,
+                duration_ms: slot.duration_ms,
+                focus: slot.focus,
+                video_start_ms: slot.video_start_ms,
+                video_audio: slot.video_audio,
             });
             marks.push(slot.chapter_mark);
         }
@@ -675,10 +679,11 @@ pub fn manifest_seed(
         .ending_slide
         .as_ref()
         .map_or(0, |slide| duration_ms_to_frames(slide.duration_ms));
-    let frame_count = opening_frames
-        + u64::from(plan.slot_count) * u64::from(frames_per_asset)
-        + chapter_frames
-        + ending_frames;
+    let photo_frames: u64 = assets
+        .iter()
+        .map(|asset| duration_ms_to_frames(asset.duration_ms.unwrap_or(settings.photo_duration_ms)))
+        .sum();
+    let frame_count = opening_frames + photo_frames + chapter_frames + ending_frames;
     Ok(ManifestSeed {
         schema_version: MANIFEST_SEED_VERSION,
         project,
@@ -703,6 +708,9 @@ pub fn manifest_seed(
         chapters: settings.chapters,
         beat_sync: settings.beat_sync,
         export_quality: settings.export_quality,
+        smart_crop: settings.smart_crop,
+        video_audio_mix: settings.video_audio_mix,
+        pair_portrait_photos: settings.pair_portrait_photos,
         assets,
     })
 }

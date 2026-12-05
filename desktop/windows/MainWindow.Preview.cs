@@ -50,25 +50,62 @@ public partial class MainWindow
             return;
         }
 
+        var orderedSlots = slots.OrderBy(slot => slot.Slot).ToList();
         var items = new List<PreviewItem>();
+        AssetKey? firstPhoto = orderedSlots.FirstOrDefault(s => !s.IsVideo)?.Source;
+        AssetKey? lastPhoto = orderedSlots.LastOrDefault(s => !s.IsVideo)?.Source;
         if (settings.OpeningSlide is { } opening)
         {
-            items.Add(new PreviewItem("opening", null, null, null, null, opening, -1));
+            items.Add(new PreviewItem("opening", null, null, null, null, opening, -1,
+                BackdropSource: opening.Theme == "PhotoBlur" ? firstPhoto : null));
         }
         string chapterTheme = settings.Chapters?.Theme ?? "Dark";
-        foreach (SelectionSlot slot in slots.OrderBy(slot => slot.Slot))
+        bool pairPortraits = settings.PairPortraitPhotos && settings.Output == "Landscape1080p";
+        int idx = 0;
+        while (idx < orderedSlots.Count)
         {
+            SelectionSlot slot = orderedSlots[idx];
             if (slot.Chapter is { } chapter)
             {
+                AssetKey? chBg = chapterTheme == "PhotoBlur"
+                    ? (orderedSlots.Skip(idx).FirstOrDefault(s => !s.IsVideo)?.Source ?? firstPhoto)
+                    : null;
                 items.Add(new PreviewItem("chapter", null, null, null, null,
-                    new TitleSlide(chapter.Title, chapter.Subtitle, settings.ChapterMs, chapterTheme), slot.Slot));
+                    new TitleSlide(chapter.Title, chapter.Subtitle, settings.ChapterMs, chapterTheme), slot.Slot,
+                    BackdropSource: chBg));
             }
-            string? date = settings.ShowCaptureDate ? slot.Capture?.Day.ToString() : null;
-            items.Add(new PreviewItem(slot.IsVideo ? "video" : "photo", slot.Source, slot.Selected, slot.Caption, date, null, slot.Slot));
+            string? dateA = settings.ShowCaptureDate ? slot.Capture?.Day.ToString() : null;
+            if (pairPortraits && idx + 1 < orderedSlots.Count && !slot.IsVideo && slot.IsPortrait)
+            {
+                SelectionSlot next = orderedSlots[idx + 1];
+                string? dateB = settings.ShowCaptureDate ? next.Capture?.Day.ToString() : null;
+                if (!next.IsVideo && next.IsPortrait && next.Chapter is null && dateA == dateB)
+                {
+                    uint durA = slot.DurationMs ?? settings.PhotoDurationMs;
+                    uint durB = next.DurationMs ?? settings.PhotoDurationMs;
+                    uint combinedMs = Math.Min(BgmPlanner.MaxPhotoDurationMs, durA + durB);
+                    string? combinedCaption = (string.IsNullOrWhiteSpace(slot.Caption), string.IsNullOrWhiteSpace(next.Caption)) switch
+                    {
+                        (false, false) when slot.Caption!.Trim() == next.Caption!.Trim() => slot.Caption.Trim(),
+                        (false, false) => $"{slot.Caption!.Trim()}  /  {next.Caption!.Trim()}",
+                        (false, true) => slot.Caption!.Trim(),
+                        (true, false) => next.Caption!.Trim(),
+                        _ => null
+                    };
+                    items.Add(new PreviewItem("photo", slot.Source, slot.Selected, combinedCaption, dateA ?? dateB, null, slot.Slot,
+                        DurationMs: combinedMs, Focus: slot.Focus, SecondSource: next.Source, SecondFocus: next.Focus));
+                    idx += 2;
+                    continue;
+                }
+            }
+            items.Add(new PreviewItem(slot.IsVideo ? "video" : "photo", slot.Source, slot.Selected, slot.Caption, dateA, null, slot.Slot,
+                DurationMs: slot.DurationMs, Focus: slot.Focus));
+            idx++;
         }
         if (settings.EndingSlide is { } ending)
         {
-            items.Add(new PreviewItem("ending", null, null, null, null, ending, -1));
+            items.Add(new PreviewItem("ending", null, null, null, null, ending, -1,
+                BackdropSource: ending.Theme == "PhotoBlur" ? lastPhoto : null));
         }
 
         var tracks = new List<PreviewTrack>();
@@ -94,7 +131,8 @@ public partial class MainWindow
                     music_options = options
                 });
             }, clearStatus: false);
-            if (cuts is { PhotoFrames.Count: > 0 } found && found.PhotoFrames.Count == slots.Count)
+            int visualUnits = items.Count(item => item.Slide is null);
+            if (cuts is { PhotoFrames.Count: > 0 } found && found.PhotoFrames.Count == visualUnits)
             {
                 StatusBar.Visibility = Visibility.Collapsed;
                 photoFrames = found.PhotoFrames;
@@ -111,8 +149,8 @@ public partial class MainWindow
         PreviewWindow? window = null;
         window = new PreviewWindow(this, settings, items,
             (item, token) => LoadPreviewFrameAsync(item, settings, token), tracks, options,
-            item => item.Source is { } key ? _thumbnailCache.GetValueOrDefault(key) : null,
-            (item, token) => item.Source is { } key ? TryThumbnailAsync(key, token, foreground: true)
+            item => (item.BackdropSource ?? item.Source) is { } key ? _thumbnailCache.GetValueOrDefault(key) : null,
+            (item, token) => (item.BackdropSource ?? item.Source) is { } key ? TryThumbnailAsync(key, token, foreground: true)
                 : Task.FromResult<BitmapSource?>(null),
             photoFrames, note, startSlot,
             request => EditFromPreviewAsync(window!, plan, request));
@@ -176,6 +214,17 @@ public partial class MainWindow
     /// photos the host cannot read fall back to the catalog thumbnail.
     private async Task<BitmapSource?> LoadPreviewFrameAsync(PreviewItem item, ProjectSettings settings, CancellationToken cancellation)
     {
+        if (item.Slide is { Theme: "PhotoBlur" } && item.BackdropSource is { } backdrop)
+        {
+            try
+            {
+                return await ReadPreviewFrameAsync(backdrop, settings.Output, "Fill", "movie", cancellation, null, false);
+            }
+            catch (HostFault)
+            {
+                return await TryThumbnailAsync(backdrop, cancellation);
+            }
+        }
         if (item.Source is not { } source)
         {
             return null;
@@ -184,7 +233,13 @@ public partial class MainWindow
         {
             try
             {
-                return await ReadPreviewFrameAsync(source, settings.Output, settings.PhotoFit, "movie", cancellation);
+                if (item.SecondSource is { } second)
+                {
+                    BitmapSource left = await ReadPreviewFrameAsync(source, "Portrait1080p", settings.PhotoFit, "movie", cancellation, item.Focus, settings.SmartCrop);
+                    BitmapSource right = await ReadPreviewFrameAsync(second, "Portrait1080p", settings.PhotoFit, "movie", cancellation, item.SecondFocus, settings.SmartCrop);
+                    return ComposePreviewPair(left, right);
+                }
+                return await ReadPreviewFrameAsync(source, settings.Output, settings.PhotoFit, "movie", cancellation, item.Focus, settings.SmartCrop);
             }
             catch (HostFault)
             {
@@ -194,12 +249,40 @@ public partial class MainWindow
         return await TryThumbnailAsync(item.Selected ?? source, cancellation);
     }
 
+    private static BitmapSource ComposePreviewPair(BitmapSource left, BitmapSource right)
+    {
+        const int width = 1280;
+        const int height = 720;
+        const int gap = 8;
+        int panelW = (width - gap) / 2;
+        var visual = new System.Windows.Media.DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 18, 20)), null, new Rect(0, 0, width, height));
+            DrawFittedPanel(dc, left, new Rect(0, 0, panelW, height));
+            DrawFittedPanel(dc, right, new Rect(panelW + gap, 0, panelW, height));
+        }
+        var rtb = new RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        rtb.Render(visual);
+        rtb.Freeze();
+        return rtb;
+    }
+
+    private static void DrawFittedPanel(System.Windows.Media.DrawingContext dc, BitmapSource image, Rect target)
+    {
+        double scale = Math.Min(target.Width / Math.Max(1, image.PixelWidth), target.Height / Math.Max(1, image.PixelHeight));
+        double drawW = image.PixelWidth * scale;
+        double drawH = image.PixelHeight * scale;
+        var rect = new Rect(target.X + (target.Width - drawW) / 2, target.Y + (target.Height - drawH) / 2, drawW, drawH);
+        dc.DrawImage(image, rect);
+    }
+
     private async Task<BitmapSource> ReadPreviewFrameAsync(AssetKey key, string output, string fit, string view,
-        CancellationToken cancellation)
+        CancellationToken cancellation, FocusPoint? focus = null, bool smartCrop = false)
     {
         // Go straight to the single host command queue, ahead of queued grid thumbnails.
         PreviewFrameReply reply = await CallAsync<PreviewFrameReply>("preview_frame",
-            new PreviewFrameRequest(key, output, fit, view), cancellation);
+            new PreviewFrameRequest(key, output, fit, view, focus, smartCrop), cancellation);
         return await Task.Run(() => reply.Decode(key, view == "detail"), cancellation);
     }
 }

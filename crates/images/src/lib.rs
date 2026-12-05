@@ -37,7 +37,8 @@ pub use early_preview::{
 pub use inventory::{ExtensionCounts, count_extensions};
 pub use metadata::{CaptureTime, ExifSource, ExifStatus, OffsetStatus};
 pub use normalize::{
-    Fit, HASH_VERSION, NORMALIZATION_VERSION, RENDER_NORMALIZATION_VERSION, fit_rgb,
+    Fit, HASH_VERSION, NORMALIZATION_VERSION, PAIR_GAP_PX, RENDER_NORMALIZATION_VERSION,
+    blur_backdrop_rgb, fit_rgb, fit_rgb_at, join_side_by_side, pair_panel_dimensions,
 };
 pub use source::write_new_thumbnail;
 pub use video::extension as video_extension;
@@ -455,10 +456,33 @@ impl<'a> VerifiedImage<'a> {
 
     /// Normalize one opaque 1080p frame using the requested fit.
     pub fn into_frame(self, dimensions: (u32, u32), fit: Fit) -> Result<RenderPixels<'a>, Skip> {
+        self.into_frame_at(dimensions, fit, None)
+    }
+
+    /// Normalize one opaque 1080p frame with an optional focus point (permille) for `Fit::Fill`.
+    pub fn into_frame_at(
+        self,
+        dimensions: (u32, u32),
+        fit: Fit,
+        focus: Option<(u16, u16)>,
+    ) -> Result<RenderPixels<'a>, Skip> {
         if !RENDER_DIMENSIONS.contains(&dimensions) {
             return Err(Skip::PixelLimit);
         }
-        Ok(self.fit(dimensions, fit))
+        Ok(self.fit_at(dimensions, fit, focus))
+    }
+
+    /// Normalize one panel of a side-by-side pair (within 1080p bounds).
+    pub fn into_panel(
+        self,
+        dimensions: (u32, u32),
+        fit: Fit,
+        focus: Option<(u16, u16)>,
+    ) -> Result<RenderPixels<'a>, Skip> {
+        if dimensions.0 == 0 || dimensions.1 == 0 || dimensions.0 > 1920 || dimensions.1 > 1920 {
+            return Err(Skip::PixelLimit);
+        }
+        Ok(self.fit_at(dimensions, fit, focus))
     }
 
     /// Sample directly at display resolution. A photo viewed on its own
@@ -467,6 +491,16 @@ impl<'a> VerifiedImage<'a> {
         self,
         movie: Option<((u32, u32), Fit)>,
         long_side: u32,
+    ) -> Result<RenderPixels<'a>, Skip> {
+        self.into_preview_at(movie, long_side, None)
+    }
+
+    /// As `into_preview`, with an optional focus point (permille) for `Fit::Fill`.
+    pub fn into_preview_at(
+        self,
+        movie: Option<((u32, u32), Fit)>,
+        long_side: u32,
+        focus: Option<(u16, u16)>,
     ) -> Result<RenderPixels<'a>, Skip> {
         if !(1..=3200).contains(&long_side) {
             return Err(Skip::PixelLimit);
@@ -488,16 +522,22 @@ impl<'a> VerifiedImage<'a> {
             ((u64::from(side) * u64::from(target) + u64::from(dominant / 2)) / u64::from(dominant))
                 .max(1) as u32
         };
-        Ok(self.fit((scale(dimensions.0), scale(dimensions.1)), fit))
+        Ok(self.fit_at((scale(dimensions.0), scale(dimensions.1)), fit, focus))
     }
 
-    fn fit(self, dimensions: (u32, u32), fit: Fit) -> RenderPixels<'a> {
+    fn fit_at(
+        self,
+        dimensions: (u32, u32),
+        fit: Fit,
+        focus: Option<(u16, u16)>,
+    ) -> RenderPixels<'a> {
         let decoded = self.decoded;
-        let image = normalize::fit_frame(
+        let image = normalize::fit_frame_at(
             &decoded.pixels,
             decoded.metadata.orientation,
             dimensions,
             fit,
+            focus,
         );
         RenderPixels {
             image,

@@ -165,6 +165,61 @@ impl VerifiedEncoder {
     ) -> Result<(), Error> {
         let samples = samples_for_duration_ms(duration_ms);
         let fade = fade_out_samples(duration_ms);
+        if inputs.len() > 1 && options.crossfade_ms > 0 {
+            let mut decoded_tracks = Vec::with_capacity(inputs.len());
+            let normalize =
+                format!("aresample={SAMPLE_RATE},aformat=sample_fmts=s16:channel_layouts=stereo");
+            for (index, (format, name)) in inputs.iter().enumerate() {
+                let pcm_name = format!("track-{index}.pcm");
+                let args: Vec<&str> = vec![
+                    "-hide_banner",
+                    "-v",
+                    "error",
+                    "-xerror",
+                    "-nostdin",
+                    "-n",
+                    "-protocol_whitelist",
+                    "file",
+                    "-f",
+                    format.demuxer(),
+                    "-i",
+                    name.as_str(),
+                    "-map",
+                    "0:a:0",
+                    "-af",
+                    normalize.as_str(),
+                    "-map_metadata",
+                    "-1",
+                    "-map_chapters",
+                    "-1",
+                    "-vn",
+                    "-sn",
+                    "-dn",
+                    "-c:a",
+                    "pcm_s16le",
+                    "-f",
+                    "s16le",
+                    pcm_name.as_str(),
+                ];
+                runner.run(
+                    &self.ffmpeg,
+                    work.path(),
+                    &args,
+                    Phase::Soundtrack,
+                    0,
+                    || {},
+                )?;
+                let pcm_path = work.path().join(&pcm_name);
+                let bytes = fs::read(&pcm_path)?;
+                let _ = fs::remove_file(&pcm_path);
+                decoded_tracks.push(bytes);
+            }
+            let joined =
+                looment_frames::audio::join_pcm_tracks(&decoded_tracks, options, samples, fade)
+                    .ok_or(Error::InvalidManifest)?;
+            fs::write(work.path().join("audio.pcm"), &joined)?;
+            return Ok(());
+        }
         let (filter, complex) =
             looment_frames::audio::soundtrack_filter(inputs.len(), options, samples, fade)
                 .ok_or(Error::InvalidManifest)?;
@@ -412,8 +467,6 @@ impl VerifiedEncoder {
                 "file",
                 "-f",
                 "mov",
-                "-select_streams",
-                "v:0",
                 "-show_streams",
                 "-show_format",
                 "-of",
@@ -490,6 +543,155 @@ impl VerifiedEncoder {
                 Error::EncoderExit { .. } => Error::VideoClip,
                 other => other,
             })?;
+        Ok(())
+    }
+
+    /// Decode `samples` stereo 48 kHz s16le samples of the first audio stream
+    /// of a copied video clip, starting at `start_ms`, into `output`.
+    pub(crate) fn decode_clip_audio(
+        &self,
+        runner: &Runner<'_>,
+        work: &Directory,
+        input: &str,
+        start_ms: u32,
+        samples: u32,
+        output: &str,
+    ) -> Result<(), Error> {
+        if !self.supports_extended() {
+            return Err(Error::ExtendedEncoder);
+        }
+        let start = format!("{}.{:03}", start_ms / 1000, start_ms % 1000);
+        let filter = format!(
+            "aresample={SAMPLE_RATE},aformat=sample_fmts=s16:channel_layouts=stereo,\
+             atrim=end_sample={samples},apad=whole_len={samples}"
+        );
+        runner
+            .run(
+                &self.ffmpeg,
+                work.path(),
+                &[
+                    "-hide_banner",
+                    "-v",
+                    "error",
+                    "-nostdin",
+                    "-n",
+                    "-protocol_whitelist",
+                    "file",
+                    "-ss",
+                    &start,
+                    "-f",
+                    "mov",
+                    "-i",
+                    input,
+                    "-map",
+                    "0:a:0",
+                    "-map_metadata",
+                    "-1",
+                    "-vn",
+                    "-sn",
+                    "-dn",
+                    "-af",
+                    &filter,
+                    "-c:a",
+                    "pcm_s16le",
+                    "-f",
+                    "s16le",
+                    output,
+                ],
+                Phase::Soundtrack,
+                0,
+                || {},
+            )
+            .map_err(|error| match error {
+                Error::EncoderExit { .. } => Error::VideoClip,
+                other => other,
+            })?;
+        Ok(())
+    }
+
+    /// Decode 1..5 music tracks at 8 kHz stereo s16le for fast waveform analysis.
+    pub(crate) fn decode_waveform_pcm(
+        &self,
+        runner: &Runner<'_>,
+        work: &Directory,
+        inputs: &[(SoundtrackFormat, String)],
+        output: &str,
+    ) -> Result<(), Error> {
+        if !self.supports_soundtrack() {
+            return Err(Error::SoundtrackEncoder);
+        }
+        let normalize = "aresample=8000,aformat=sample_fmts=s16:channel_layouts=stereo";
+        let mut args: Vec<String> = [
+            "-hide_banner",
+            "-v",
+            "error",
+            "-xerror",
+            "-nostdin",
+            "-n",
+            "-protocol_whitelist",
+            "file",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        for (format, name) in inputs {
+            args.extend([
+                "-f".to_owned(),
+                format.demuxer().to_owned(),
+                "-i".to_owned(),
+                name.clone(),
+            ]);
+        }
+        if inputs.len() == 1 {
+            args.extend([
+                "-map".to_owned(),
+                "0:a:0".to_owned(),
+                "-af".to_owned(),
+                normalize.to_owned(),
+            ]);
+        } else {
+            let mut graph = String::new();
+            for i in 0..inputs.len() {
+                let _ = write!(&mut graph, "[{i}:a:0]{normalize}[t{i}];");
+            }
+            for i in 0..inputs.len() {
+                let _ = write!(&mut graph, "[t{i}]");
+            }
+            let _ = write!(&mut graph, "concat=n={}:v=0:a=1[out]", inputs.len());
+            args.extend([
+                "-filter_complex".to_owned(),
+                graph,
+                "-map".to_owned(),
+                "[out]".to_owned(),
+            ]);
+        }
+        args.extend(
+            [
+                "-map_metadata",
+                "-1",
+                "-map_chapters",
+                "-1",
+                "-vn",
+                "-sn",
+                "-dn",
+                "-c:a",
+                "pcm_s16le",
+                "-f",
+                "s16le",
+                output,
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        runner.run(
+            &self.ffmpeg,
+            work.path(),
+            &arg_refs,
+            Phase::Soundtrack,
+            0,
+            || {},
+        )?;
         Ok(())
     }
 

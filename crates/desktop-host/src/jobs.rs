@@ -170,7 +170,7 @@ impl Encoder {
         if !self.verified {
             return Err(Fault::new("encoder_unverified"));
         }
-        if plan.soundtrack.is_some() && !self.soundtrack {
+        if plan.has_audio() && !self.soundtrack {
             return Err(Fault::new("encoder_soundtrack_required"));
         }
         if plan.needs_streaming() && !self.extended {
@@ -217,6 +217,15 @@ struct BeatCutsArg {
 #[derive(Deserialize)]
 struct MusicInspectArg {
     music_path: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct MusicWaveformArg {
+    music_path: PathBuf,
+    #[serde(default)]
+    extra_music_paths: Vec<PathBuf>,
+    #[serde(default)]
+    bars: Option<u32>,
 }
 
 enum Work {
@@ -399,14 +408,7 @@ impl Host {
                     }
                     .into());
                 }
-                let header = projects::plan_header(tx, current.project, current.revision)?;
-                let settings = &current.settings;
-                let duration = u64::from(header.slot_count) * u64::from(settings.photo_duration_ms)
-                    + u64::from(settings.opening_slide.as_ref().map_or(0, |s| s.duration_ms))
-                    + u64::from(settings.ending_slide.as_ref().map_or(0, |s| s.duration_ms));
-                if duration > u64::from(renderer::MAX_DURATION_MS) {
-                    return Err(Fault::new("export_duration_limit"));
-                }
+                let _ = projects::plan_header(tx, current.project, current.revision)?;
                 Ok(projects::manifest_seed(
                     tx,
                     current.project,
@@ -417,19 +419,29 @@ impl Host {
             return Err(Fault::new("encoder_unverified"));
         }
         let beat_sync = seed.beat_sync;
+        let smart_crop = seed.smart_crop;
         let mut plan = render_plan(seed);
+        for slot in &mut plan.slots {
+            let rev = RevisionId(slot.source.revision_id);
+            let core = self.core()?;
+            if core.catalog.revision_format(rev)? == Some(looment_catalog::MediaFormat::Video) {
+                slot.kind = renderer::SlotKind::Video;
+            } else {
+                if let Some((w, h)) = core.catalog.revision_dimensions(rev)?
+                    && h > w
+                {
+                    slot.is_portrait = true;
+                }
+                if smart_crop && plan.photo_fit == renderer::PhotoFit::Fill && slot.focus.is_none()
+                {
+                    slot.focus = crate::people::face_focus(&mut core.catalog, rev)
+                        .ok()
+                        .flatten();
+                }
+            }
+        }
         if plan.total_duration_ms() > renderer::MAX_DURATION_MS {
             return Err(Fault::new("export_duration_limit"));
-        }
-        for slot in &mut plan.slots {
-            if self
-                .core()?
-                .catalog
-                .revision_format(RevisionId(slot.source.revision_id))?
-                == Some(looment_catalog::MediaFormat::Video)
-            {
-                slot.kind = renderer::SlotKind::Video;
-            }
         }
         let mut music = Vec::new();
         if let Some(first) = music_path {
@@ -576,6 +588,56 @@ impl Host {
                 Ok(json!({
                     "format": info.format.code(),
                     "duration_ms": info.duration_ms
+                }))
+            }
+            "music_waveform" => {
+                let arg: MusicWaveformArg = request.decode()?;
+                if self.active.is_some() {
+                    return Err(Fault::new("host_busy"));
+                }
+                if arg.extra_music_paths.len() + 1 > renderer::MAX_SOUNDTRACK_TRACKS {
+                    return Err(Fault::new("export_music_track_limit"));
+                }
+                let mut paths = Vec::with_capacity(arg.extra_music_paths.len() + 1);
+                paths.push(arg.music_path);
+                paths.extend(arg.extra_music_paths);
+                for path in &paths {
+                    validate_native_path(path)
+                        .map_err(|_| Fault::new("export_music_path_unsafe"))?;
+                }
+                if !self.encoder.verified {
+                    return Err(Fault::new("encoder_unverified"));
+                }
+                if !self.encoder.soundtrack {
+                    return Err(Fault::new("encoder_soundtrack_required"));
+                }
+                let mut tracks = Vec::with_capacity(paths.len());
+                for path in &paths {
+                    tracks.push(Soundtrack::inspect(path).map_err(render_fault)?);
+                }
+                let encoder = VerifiedEncoder::open(
+                    self.encoder
+                        .directory
+                        .as_deref()
+                        .ok_or_else(|| Fault::new("encoder_unverified"))?,
+                )
+                .map_err(|_| Fault::new("encoder_unverified"))?;
+                let core = self.core()?;
+                let renderer =
+                    Renderer::new(core.workspace.render_path(), encoder).map_err(render_fault)?;
+                let path_refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+                let wave = renderer
+                    .soundtrack_waveform(
+                        &path_refs,
+                        &tracks,
+                        arg.bars.unwrap_or(120),
+                        BEAT_TIME,
+                        &renderer::Control::default(),
+                    )
+                    .map_err(render_fault)?;
+                Ok(json!({
+                    "duration_ms": wave.duration_ms,
+                    "peaks": wave.peaks
                 }))
             }
             "export_start" => {
@@ -1140,6 +1202,7 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
         projects::SlideTheme::Dark => renderer::SlideTheme::Dark,
         projects::SlideTheme::Warm => renderer::SlideTheme::Warm,
         projects::SlideTheme::Forest => renderer::SlideTheme::Forest,
+        projects::SlideTheme::PhotoBlur => renderer::SlideTheme::PhotoBlur,
     };
     let convert_slide = |slide: projects::TitleSlide| renderer::TitleSlide {
         title: slide.title,
@@ -1149,6 +1212,8 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
     };
     let chapters = seed.chapters;
     let show_date = seed.show_capture_date;
+    let default_video_audio = seed.video_audio_mix;
+    let pair_portrait_photos = seed.pair_portrait_photos;
     RenderPlan {
         job_id: 0,
         project_id: seed.project.0,
@@ -1194,6 +1259,11 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
                         duration_ms: chapters.duration_ms,
                         theme: theme(chapters.theme),
                     }),
+                    duration_ms: asset.duration_ms,
+                    focus: asset.focus.map(|p| (p.x, p.y)),
+                    video_start_ms: asset.video_start_ms,
+                    video_audio: asset.video_audio.unwrap_or(default_video_audio),
+                    is_portrait: false,
                 }
             })
             .collect(),
@@ -1226,6 +1296,7 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
         },
         // Set only once a soundtrack is attached to the plan.
         beat_sync: false,
+        pair_portrait_photos,
     }
 }
 

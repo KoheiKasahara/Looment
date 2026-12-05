@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::store::{Heads, append_version, can_split_burst, mutate, read_version};
 use crate::{
     ActiveEdits, ActiveMediaEdit, AssetKey, CatalogItem, CatalogSnapshot, ContentEvidence,
-    Decision, Edit, Error, MAX_CAPTION_CHARS, MediaEdit, ProjectId, ProjectState, Revision,
+    DURATION_STEP_MS, Decision, Edit, Error, MAX_CAPTION_CHARS, MAX_PHOTO_DURATION_MS,
+    MAX_VIDEO_START_MS, MIN_PHOTO_DURATION_MS, MediaEdit, ProjectId, ProjectState, Revision,
     RevisionKind,
 };
 
@@ -49,6 +50,10 @@ impl EditState {
                     MediaEdit::Event(event) => current.event = event,
                     MediaEdit::Caption(caption) => current.caption = caption,
                     MediaEdit::Chapter(chapter) => current.chapter = chapter,
+                    MediaEdit::DurationMs(duration_ms) => current.duration_ms = duration_ms,
+                    MediaEdit::Focus(focus) => current.focus = focus,
+                    MediaEdit::VideoStartMs(start_ms) => current.video_start_ms = start_ms,
+                    MediaEdit::VideoAudio(audio) => current.video_audio = audio,
                     MediaEdit::Clear => unreachable!("clear handled above"),
                 }
                 if current.decision.is_none()
@@ -57,6 +62,10 @@ impl EditState {
                     && current.event.is_none()
                     && current.caption.is_none()
                     && current.chapter.is_none()
+                    && current.duration_ms.is_none()
+                    && current.focus.is_none()
+                    && current.video_start_ms.is_none()
+                    && current.video_audio.is_none()
                     && !current.burst_separated
                 {
                     self.media.remove(&base.media_id);
@@ -84,6 +93,10 @@ impl EditState {
             burst_separated: false,
             caption: None,
             chapter: None,
+            duration_ms: None,
+            focus: None,
+            video_start_ms: None,
+            video_audio: None,
         });
         if current.base != base {
             return Err(Error::StaleEdit { base: current.base });
@@ -190,6 +203,22 @@ fn validate(
                 return Err(Error::InvalidEdit);
             }
             if matches!(change, MediaEdit::Chapter(Some(mark)) if !mark.valid()) {
+                return Err(Error::InvalidEdit);
+            }
+            if let MediaEdit::DurationMs(Some(ms)) = change
+                && (!(MIN_PHOTO_DURATION_MS..=MAX_PHOTO_DURATION_MS).contains(ms)
+                    || !ms.is_multiple_of(DURATION_STEP_MS))
+            {
+                return Err(Error::InvalidEdit);
+            }
+            if let MediaEdit::Focus(Some(point)) = change
+                && !point.valid()
+            {
+                return Err(Error::InvalidEdit);
+            }
+            if let MediaEdit::VideoStartMs(Some(ms)) = change
+                && *ms > MAX_VIDEO_START_MS
+            {
                 return Err(Error::InvalidEdit);
             }
             if matches!(

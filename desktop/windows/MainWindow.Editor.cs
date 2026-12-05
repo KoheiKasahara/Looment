@@ -32,6 +32,7 @@ public partial class MainWindow
     {
         1 => "Warm",
         2 => "Forest",
+        3 => "PhotoBlur",
         _ => "Dark"
     };
 
@@ -39,6 +40,7 @@ public partial class MainWindow
     {
         "Warm" => 1,
         "Forest" => 2,
+        "PhotoBlur" => 3,
         _ => 0
     };
 
@@ -105,6 +107,9 @@ public partial class MainWindow
             TransitionDurationBox.Text = FormatSecondsInput(settings.TransitionDurationMs);
             ShowCaptureDateCheck.IsChecked = settings.ShowCaptureDate;
             PhotoFitCombo.SelectedIndex = PhotoFitIndexFromCode(settings.PhotoFit);
+            if (SmartCropCheck is not null) SmartCropCheck.IsChecked = settings.SmartCrop;
+            if (PairPortraitCheck is not null) PairPortraitCheck.IsChecked = settings.PairPortraitPhotos;
+            if (VideoAudioMixCheck is not null) VideoAudioMixCheck.IsChecked = settings.VideoAudioMix;
             KenBurnsCheck.IsChecked = settings.Motion == "KenBurns";
             BeatSyncCheck.IsChecked = settings.BeatSync;
             ExportQualityCombo.SelectedIndex = QualityIndexFromCode(settings.ExportQuality);
@@ -161,6 +166,18 @@ public partial class MainWindow
         if (settings.PhotoFit != "Letterbox")
         {
             parts.Add($"収め方：{Labels.PhotoFit(settings.PhotoFit)}");
+        }
+        if (settings.SmartCrop && settings.PhotoFit == "Fill")
+        {
+            parts.Add("顔スマートクロップON");
+        }
+        if (settings.PairPortraitPhotos && settings.Output == "Landscape1080p")
+        {
+            parts.Add("縦写真2枚並べON");
+        }
+        if (settings.VideoAudioMix)
+        {
+            parts.Add("動画元音声ON");
         }
         if (settings.Motion == "KenBurns")
         {
@@ -272,7 +289,10 @@ public partial class MainWindow
             return true;
         }
         if ((BeatSyncCheck.IsChecked == true) != s.BeatSync ||
-            QualityCodeFromIndex(ExportQualityCombo.SelectedIndex) != s.ExportQuality)
+            QualityCodeFromIndex(ExportQualityCombo.SelectedIndex) != s.ExportQuality ||
+            (SmartCropCheck?.IsChecked == true) != s.SmartCrop ||
+            (PairPortraitCheck?.IsChecked == true) != s.PairPortraitPhotos ||
+            (VideoAudioMixCheck?.IsChecked == true) != s.VideoAudioMix)
         {
             return true;
         }
@@ -359,6 +379,8 @@ public partial class MainWindow
                 Color.FromRgb(0x62, 0x5A, 0x50), Color.FromRgb(0x4B, 0x7A, 0x5E)),
             "Forest" => (Color.FromRgb(0x1E, 0x33, 0x27), Color.FromRgb(0xF7, 0xFA, 0xF8),
                 Color.FromRgb(0xB8, 0xCE, 0xC0), Color.FromRgb(0x86, 0xB8, 0x98)),
+            "PhotoBlur" => (Color.FromRgb(0x2B, 0x36, 0x3F), Color.FromRgb(0xFF, 0xFF, 0xFF),
+                Color.FromRgb(0xE0, 0xE6, 0xE3), Color.FromRgb(0xA4, 0xD6, 0xB4)),
             _ => (Color.FromRgb(0x18, 0x1D, 0x20), Color.FromRgb(0xF8, 0xF6, 0xF2),
                 Color.FromRgb(0xC5, 0xCC, 0xC8), Color.FromRgb(0x7F, 0xA8, 0x8C))
         };
@@ -492,6 +514,24 @@ public partial class MainWindow
     private void PresetTrans08(object sender, RoutedEventArgs args) => TransitionDurationBox.Text = "0.8";
     private void PresetTrans10(object sender, RoutedEventArgs args) => TransitionDurationBox.Text = "1.0";
 
+    private void ApplyStylePresetStandard(object sender, RoutedEventArgs args) => ApplyEditorStylePreset("Standard");
+    private void ApplyStylePresetTravel(object sender, RoutedEventArgs args) => ApplyEditorStylePreset("Travel");
+    private void ApplyStylePresetWarm(object sender, RoutedEventArgs args) => ApplyEditorStylePreset("WarmFamily");
+    private void ApplyStylePresetSns(object sender, RoutedEventArgs args) => ApplyEditorStylePreset("SnsVertical");
+    private void ApplyStylePresetAlbum(object sender, RoutedEventArgs args) => ApplyEditorStylePreset("AlbumPair");
+
+    private void ApplyEditorStylePreset(string presetId)
+    {
+        if (_view?.Project.Settings is not { } current)
+        {
+            return;
+        }
+        ProjectSettings preview = StylePresets.Apply(current, presetId, includeOutput: false);
+        FillVideoEditor(preview);
+        string name = StylePresets.All.FirstOrDefault(p => p.Id == presetId)?.Name ?? presetId;
+        ShowStatus($"雰囲気プリセット「{name}」をセットしました。必要に応じて微調整し、「編集内容を動画に反映する」で保存してください。");
+    }
+
     private void FillOpeningWithProjectName(object sender, RoutedEventArgs args)
     {
         if (_view?.Project.Settings is { } settings)
@@ -619,6 +659,7 @@ public partial class MainWindow
             UpdateBgmMatchHint();
         }
         UpdateDurationPreview();
+        _ = LoadBgmWaveformAsync();
         string fileName = Path.GetFileName(path);
         uint photoMs = CurrentPhotoDurationMsOrDefault();
         uint openingMs = _view?.Project.Settings.OpeningMs ?? 0;
@@ -686,6 +727,140 @@ public partial class MainWindow
             return;
         }
         await RunAsync(() => ApplyCoreAsync([Edits.Caption(slot.Selected, null)], slot.Selected, slot.Slot));
+    }
+
+    private void SyncSelectedSlotAdjust()
+    {
+        if (SlotDurationBox is null)
+        {
+            return;
+        }
+        SelectionSlot? slot = CurrentSlot();
+        SlotDurationBox.Text = slot?.DurationMs is uint ms ? FormatSecondsInput(ms) : "";
+        if (SlotFocusLabel is not null)
+        {
+            SlotFocusLabel.Text = slot?.Focus is { } f
+                ? $"X {f.X / 10}% ・ Y {f.Y / 10}%"
+                : "自動";
+        }
+        if (SlotVideoAdjustPanel is not null)
+        {
+            SlotVideoAdjustPanel.Visibility = slot?.IsVideo == true ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (SlotVideoStartBox is not null)
+        {
+            SlotVideoStartBox.Text = slot?.VideoStartMs is uint vs
+                ? (vs / 1000.0).ToString("0.#", CultureInfo.InvariantCulture)
+                : "";
+        }
+        if (SlotVideoAudioCombo is not null)
+        {
+            SlotVideoAudioCombo.SelectedIndex = slot?.VideoAudio switch
+            {
+                true => 1,
+                false => 2,
+                null => 0
+            };
+        }
+        UpdateSlotEditorDrawerHeaders();
+    }
+
+    private void PresetSlotDur10(object sender, RoutedEventArgs args) { if (SlotDurationBox is not null) SlotDurationBox.Text = "1.0"; }
+    private void PresetSlotDur20(object sender, RoutedEventArgs args) { if (SlotDurationBox is not null) SlotDurationBox.Text = "2.0"; }
+    private void PresetSlotDur30(object sender, RoutedEventArgs args) { if (SlotDurationBox is not null) SlotDurationBox.Text = "3.0"; }
+    private void PresetSlotDur50(object sender, RoutedEventArgs args) { if (SlotDurationBox is not null) SlotDurationBox.Text = "5.0"; }
+
+    private async void SaveSlotDuration(object sender, RoutedEventArgs args)
+    {
+        if (CurrentSlot() is not { } slot)
+        {
+            return;
+        }
+        string raw = SlotDurationBox.Text.Trim();
+        if (string.IsNullOrEmpty(raw))
+        {
+            await RunAsync(() => ApplyCoreAsync([Edits.DurationMs(slot.Selected, null)], slot.Selected, slot.Slot));
+            return;
+        }
+        if (!DurationFormatting.TryParseSecondsToMs(raw, BgmPlanner.MinPhotoDurationMs, BgmPlanner.MaxPhotoDurationMs, out uint ms))
+        {
+            ShowStatus("個別の表示秒数は 0.5〜10.0 秒（0.1秒刻み）で入力してください。", warning: true);
+            return;
+        }
+        await RunAsync(() => ApplyCoreAsync([Edits.DurationMs(slot.Selected, ms)], slot.Selected, slot.Slot));
+    }
+
+    private async void ResetSlotDuration(object sender, RoutedEventArgs args)
+    {
+        if (CurrentSlot() is not { DurationMs: not null } slot)
+        {
+            return;
+        }
+        await RunAsync(() => ApplyCoreAsync([Edits.DurationMs(slot.Selected, null)], slot.Selected, slot.Slot));
+    }
+
+    private async void PresetSlotFocusTop(object sender, RoutedEventArgs args) => await ApplySlotFocusAsync(new FocusPoint(500, 200));
+    private async void PresetSlotFocusCenter(object sender, RoutedEventArgs args) => await ApplySlotFocusAsync(new FocusPoint(500, 500));
+    private async void PresetSlotFocusBottom(object sender, RoutedEventArgs args) => await ApplySlotFocusAsync(new FocusPoint(500, 800));
+    private async void PresetSlotFocusLeft(object sender, RoutedEventArgs args) => await ApplySlotFocusAsync(new FocusPoint(200, 500));
+    private async void PresetSlotFocusRight(object sender, RoutedEventArgs args) => await ApplySlotFocusAsync(new FocusPoint(800, 500));
+
+    private async Task ApplySlotFocusAsync(FocusPoint point)
+    {
+        if (CurrentSlot() is not { } slot)
+        {
+            return;
+        }
+        await RunAsync(() => ApplyCoreAsync([Edits.Focus(slot.Selected, point)], slot.Selected, slot.Slot));
+    }
+
+    private async void ResetSlotFocus(object sender, RoutedEventArgs args)
+    {
+        if (CurrentSlot() is not { Focus: not null } slot)
+        {
+            return;
+        }
+        await RunAsync(() => ApplyCoreAsync([Edits.Focus(slot.Selected, null)], slot.Selected, slot.Slot));
+    }
+
+    private async void SaveSlotVideo(object sender, RoutedEventArgs args)
+    {
+        if (CurrentSlot() is not { IsVideo: true } slot)
+        {
+            return;
+        }
+        string raw = SlotVideoStartBox.Text.Trim();
+        uint? startMs = null;
+        if (!string.IsNullOrEmpty(raw))
+        {
+            if (!decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal sec)
+                || sec < 0 || sec > 86400)
+            {
+                ShowStatus("動画の切り出し開始位置は 0 以上の秒数で入力してください。", warning: true);
+                return;
+            }
+            startMs = (uint)Math.Round(sec * 1000m);
+        }
+        bool? audio = SlotVideoAudioCombo.SelectedIndex switch
+        {
+            1 => true,
+            2 => false,
+            _ => null
+        };
+        await RunAsync(() => ApplyCoreAsync(
+            [Edits.VideoStartMs(slot.Selected, startMs), Edits.VideoAudio(slot.Selected, audio)],
+            slot.Selected, slot.Slot));
+    }
+
+    private async void ResetSlotVideo(object sender, RoutedEventArgs args)
+    {
+        if (CurrentSlot() is not { IsVideo: true } slot)
+        {
+            return;
+        }
+        await RunAsync(() => ApplyCoreAsync(
+            [Edits.VideoStartMs(slot.Selected, null), Edits.VideoAudio(slot.Selected, null)],
+            slot.Selected, slot.Slot));
     }
 
     private async void SaveVideoEditSettings(object sender, RoutedEventArgs args) =>
@@ -773,7 +948,10 @@ public partial class MainWindow
             PhotoFit = PhotoFitCodeFromIndex(PhotoFitCombo.SelectedIndex),
             Motion = KenBurnsCheck.IsChecked == true ? "KenBurns" : "None",
             BeatSync = BeatSyncCheck.IsChecked == true,
-            ExportQuality = QualityCodeFromIndex(ExportQualityCombo.SelectedIndex)
+            ExportQuality = QualityCodeFromIndex(ExportQualityCombo.SelectedIndex),
+            SmartCrop = SmartCropCheck?.IsChecked == true,
+            VideoAudioMix = VideoAudioMixCheck?.IsChecked == true,
+            PairPortraitPhotos = PairPortraitCheck?.IsChecked == true
         };
         bool hadPlan = _view.Plan is not null;
         bool saved = false;
