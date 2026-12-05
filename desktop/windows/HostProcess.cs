@@ -12,6 +12,8 @@ internal sealed class HostProcess : IHostSession
     // These run synchronously in the host: hashing the encoder suite or replanning a
     // large catalog can pass 15 s on a slow disk, and a timeout restarts the host.
     private static readonly TimeSpan LongRequestTimeout = TimeSpan.FromSeconds(60);
+    // Copying many full-size photos/videos to a local or removable folder can exceed 60 s.
+    private static readonly TimeSpan BatchExportTimeout = TimeSpan.FromSeconds(300);
     private readonly Process _process;
     private readonly Stream _requests;
     private readonly FramedReader _replies;
@@ -208,11 +210,14 @@ internal sealed class HostProcess : IHostSession
         }
     }
 
-    internal static TimeSpan TimeoutFor(string operation) => operation is
+    internal static TimeSpan TimeoutFor(string operation) => operation switch
+    {
+        "export_photos" => BatchExportTimeout,
         // export_start hashes the chosen music file; music_inspect scans local audio duration;
-        // music_waveform and beat_cuts copy and decode the music; preview_frame decodes a full-size photo.
-        "encoder_configure" or "demo_create" or "project_settings" or "people_prepare" or "reselect" or "apply_edits" or "undo" or "redo" or "export_start" or "music_inspect" or "music_waveform" or "beat_cuts" or "preview_frame"
-        ? LongRequestTimeout : RequestTimeout;
+        // music_waveform and beat_cuts copy and decode the music; preview_frame and export_cover decode full-size photos.
+        "encoder_configure" or "demo_create" or "project_settings" or "people_prepare" or "reselect" or "apply_edits" or "undo" or "redo" or "export_start" or "export_cover" or "music_inspect" or "music_waveform" or "beat_cuts" or "preview_frame" => LongRequestTimeout,
+        _ => RequestTimeout
+    };
 
     public async ValueTask DisposeAsync()
     {

@@ -1047,6 +1047,188 @@ fn photo_blur_title_slide_renders_with_backdrop() {
 }
 
 #[test]
+fn export_selected_files_copies_verified_bytes_read_only_and_avoids_overwrites() {
+    let scratch = Scratch::new(2);
+    let key_for = |i: usize| AssetKey {
+        media_id: i as i64,
+        revision_id: 31,
+    };
+    let items: Vec<SelectedFileExport> = scratch
+        .assets
+        .iter()
+        .enumerate()
+        .map(|(i, bytes)| SelectedFileExport {
+            position: i as u32,
+            byte_length: bytes.len() as u64,
+            sha256: Sha256::digest(bytes).into(),
+            capture_date: if i == 0 { Some((2026, 7, 19)) } else { None },
+            location: scratch.resolve(key_for(i)).unwrap(),
+        })
+        .collect();
+
+    // Protected source folder is rejected before touching anything.
+    assert_eq!(
+        export_selected_files(&scratch.work, &scratch.source, &scratch.protected(), &items),
+        Err(Error::UnsafePath)
+    );
+
+    let copied =
+        export_selected_files(&scratch.work, &scratch.output, &scratch.protected(), &items)
+            .expect("first batch copy");
+    assert_eq!(copied, 2);
+
+    let mut names: Vec<String> = fs::read_dir(&scratch.output)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 2);
+    assert!(names[0].starts_with("001_20260719_"));
+    assert!(names[1].starts_with("002_"));
+    assert_eq!(
+        fs::read(scratch.output.join(&names[0])).unwrap(),
+        scratch.assets[0]
+    );
+    assert_eq!(
+        fs::read(scratch.output.join(&names[1])).unwrap(),
+        scratch.assets[1]
+    );
+
+    // Repeating into the same folder numbers collisions rather than overwriting.
+    let copied_again =
+        export_selected_files(&scratch.work, &scratch.output, &scratch.protected(), &items)
+            .expect("second batch copy without overwrite");
+    assert_eq!(copied_again, 2);
+    let total_files = fs::read_dir(&scratch.output).unwrap().count();
+    assert_eq!(total_files, 4);
+
+    // Tampered SHA-256 expectation is rejected without publishing.
+    let mut bad = vec![SelectedFileExport {
+        position: 0,
+        byte_length: scratch.assets[0].len() as u64,
+        sha256: [0xAB; 32],
+        capture_date: None,
+        location: scratch.resolve(key_for(0)).unwrap(),
+    }];
+    assert_eq!(
+        export_selected_files(&scratch.work, &scratch.output, &scratch.protected(), &bad),
+        Err(Error::SourceChanged { position: 0 })
+    );
+    bad.clear();
+    assert_eq!(
+        export_selected_files(&scratch.work, &scratch.output, &scratch.protected(), &bad),
+        Err(Error::InvalidManifest)
+    );
+    scratch.assert_unchanged();
+}
+
+#[test]
+fn export_cover_image_renders_jpeg_and_png_for_all_modes_without_overwriting() {
+    let scratch = Scratch::new(1);
+    let bytes = &scratch.assets[0];
+    let key = AssetKey {
+        media_id: 0,
+        revision_id: 31,
+    };
+    let sha256: [u8; 32] = Sha256::digest(bytes).into();
+    let make_photo = || CoverPhoto {
+        location: scratch.resolve(key).unwrap(),
+        byte_length: bytes.len() as u64,
+        sha256,
+        focus: Some((500, 400)),
+    };
+
+    // 1. Opening slide with PhotoBlur backdrop exported as JPEG.
+    let op_jpg = scratch.output.join("opening.jpg");
+    let res = export_cover_image(
+        &scratch.work,
+        &op_jpg,
+        &scratch.protected(),
+        Preset::Landscape1080p,
+        PhotoFit::BlurredBackground,
+        CoverSpec::OpeningSlide {
+            slide: TitleSlide {
+                title: "2026年 夏の思い出".into(),
+                subtitle: "家族で行った海".into(),
+                duration_ms: 3000,
+                theme: SlideTheme::PhotoBlur,
+            },
+            backdrop: Some(make_photo()),
+        },
+    )
+    .expect("opening slide jpg");
+    assert_eq!(res.width, 1920);
+    assert_eq!(res.height, 1080);
+    assert_eq!(res.format, CoverFormat::Jpeg);
+    let jpg_bytes = fs::read(&op_jpg).unwrap();
+    assert!(jpg_bytes.starts_with(&[0xFF, 0xD8]) && jpg_bytes.len() as u64 == res.bytes);
+
+    // Existing file is never overwritten.
+    assert_eq!(
+        export_cover_image(
+            &scratch.work,
+            &op_jpg,
+            &scratch.protected(),
+            Preset::Landscape1080p,
+            PhotoFit::Letterbox,
+            CoverSpec::PhotoOnly {
+                photo: make_photo(),
+            },
+        ),
+        Err(Error::OutputExists)
+    );
+
+    // 2. Photo with cover title exported as PNG in 9:16 portrait.
+    let photo_png = scratch.output.join("cover_portrait.png");
+    let png_res = export_cover_image(
+        &scratch.work,
+        &photo_png,
+        &scratch.protected(),
+        Preset::Portrait1080p,
+        PhotoFit::Fill,
+        CoverSpec::PhotoWithTitle {
+            photo: make_photo(),
+            title: "夏の記録".into(),
+            subtitle: "2026/07/19".into(),
+        },
+    )
+    .expect("photo cover png");
+    assert_eq!((png_res.width, png_res.height), (1080, 1920));
+    assert_eq!(png_res.format, CoverFormat::Png);
+    let png_bytes = fs::read(&photo_png).unwrap();
+    assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    // Protected root and unsupported extension are rejected.
+    assert_eq!(
+        export_cover_image(
+            &scratch.work,
+            &scratch.source.join("bad.jpg"),
+            &scratch.protected(),
+            Preset::Square1080p,
+            PhotoFit::Letterbox,
+            CoverSpec::PhotoOnly {
+                photo: make_photo(),
+            },
+        ),
+        Err(Error::UnsafePath)
+    );
+    assert_eq!(
+        export_cover_image(
+            &scratch.work,
+            &scratch.output.join("bad.bmp"),
+            &scratch.protected(),
+            Preset::Square1080p,
+            PhotoFit::Letterbox,
+            CoverSpec::PhotoOnly {
+                photo: make_photo(),
+            },
+        ),
+        Err(Error::UnsafePath)
+    );
+    scratch.assert_unchanged();
+}
+
+#[test]
 #[ignore = "requires the Windows BGM suite explicitly supplied by the operator"]
 fn enhanced_streaming_render_with_pairing_photoblur_focus_and_crossfade() {
     let scratch = Scratch::new(3);

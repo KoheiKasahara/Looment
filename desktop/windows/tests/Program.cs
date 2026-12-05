@@ -246,6 +246,19 @@ internal static partial class Program
         Check(HostProcess.TimeoutFor("music_inspect") > HostProcess.TimeoutFor("thumbnail"), "music duration inspect gets a longer timeout");
         Check(HostProcess.TimeoutFor("music_waveform") > HostProcess.TimeoutFor("thumbnail"), "music waveform analysis gets a longer timeout");
         Check(HostProcess.TimeoutFor("beat_cuts") > HostProcess.TimeoutFor("thumbnail"), "beat analysis gets a longer timeout");
+        Check(HostProcess.TimeoutFor("export_cover") > HostProcess.TimeoutFor("thumbnail"), "cover export gets a longer timeout");
+        Check(HostProcess.TimeoutFor("export_photos") > HostProcess.TimeoutFor("export_cover"), "batch photo export gets a generous timeout");
+        Check(!Labels.Error("cover_requires_photo").Contains("cover_requires_photo", StringComparison.Ordinal), "cover_requires_photo has a label");
+        Check(MainWindow.DefaultCoverFileName("2026 夏の旅行") == "2026 夏の旅行_cover.jpg" &&
+            MainWindow.DefaultCoverFileName("   ") == "Looment_cover.jpg", "default cover filename");
+        SavedProjectTemplate template = SavedProjectTemplate.From(
+            baseSettings with { Output = "Portrait1080p", PhotoDurationMs = 1500, Transition = "Crossfade", ShowCaptureDate = true, ExportQuality = "High" },
+            new SavedProjectMusic(["C:\\bgm\\a.mp3"], 1000, 80, true, 2000));
+        ProjectSettings templated = template.ApplyTo(baseSettings);
+        Check(templated is { Output: "Portrait1080p", PhotoDurationMs: 1500, Transition: "Crossfade", ShowCaptureDate: true, ExportQuality: "High" } &&
+            templated.Name == baseSettings.Name && template.Summary().Contains("縦長 9:16", StringComparison.Ordinal) &&
+            template.Summary().Contains("BGM 1曲", StringComparison.Ordinal),
+            "project default template preserves name and applies presentation defaults");
         Check(new[] { "encoder_soundtrack_required", "export_music_unavailable", "export_music_changed",
             "export_music_path_unsafe", "export_music_unsupported", "export_duration_limit" }.All(code => !Labels.Error(code).Contains(code, StringComparison.Ordinal)),
             "music and duration failures have labels");
@@ -318,6 +331,13 @@ internal static partial class Program
             case "project_delete":
                 Check(Protocol.Decode<ProjectDeleted>(raw, id).Deleted, "project_delete response");
                 break;
+            case "export_photos":
+                Check(Protocol.Decode<PhotosExportReply>(raw, id).Copied == 2, "export_photos response");
+                break;
+            case "export_cover":
+                CoverExportReply cover = Protocol.Decode<CoverExportReply>(raw, id);
+                Check(cover.Width == 1920 && cover.Height == 1080 && cover.Format == "jpeg" && cover.Bytes > 0, "export_cover response");
+                break;
             case "people_prepare":
                 Protocol.Decode<PeoplePreparation>(raw, id);
                 break;
@@ -369,7 +389,14 @@ internal static partial class Program
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var fixtureHost = new FixtureHost(fixtures, pagedEntries: true);
-        var window = new MainWindow(fixtureHost, syntheticTest: true, preferences: UiPreferences.ForPath(null)) { Title = "Looment — 合成通信テスト" };
+        string tempPrefDir = Path.Combine(Path.GetTempPath(), $"LoomentRunWindowPref-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempPrefDir);
+        var windowPrefs = UiPreferences.ForPath(Path.Combine(tempPrefDir, "Looment", "ui-preferences.json"));
+        var window = new MainWindow(fixtureHost, syntheticTest: true, preferences: windowPrefs)
+        {
+            Title = "Looment — 合成通信テスト",
+            ChoosePhotosExportFolder = () => @"C:\LoomentDemo\SelectedPhotos"
+        };
         int status = 1;
         app.Startup += async (_, _) =>
         {
@@ -497,6 +524,37 @@ internal static partial class Program
                 Rect exportBounds = exportBtn.TransformToAncestor(rootEl).TransformBounds(new Rect(exportBtn.RenderSize));
                 Check(!exportBounds.IsEmpty && new Rect(rootEl.RenderSize).Contains(exportBounds),
                     "ExportButton fits within minimum 900x620 viewport");
+
+                // Exercise batch photo export, default template save/reset, and one-click aspect duplication.
+                Check(Element<Button>(window, "ExportPhotosButton").IsEnabled &&
+                    Element<Button>(window, "ExportCoverButton").IsEnabled,
+                    "batch photo copy and cover export buttons are enabled with a clean plan");
+                Click(window, "ExportPhotosButton");
+                await UntilAsync(() => fixtureHost.LastPhotosExport is not null);
+                Check(fixtureHost.LastPhotosExport!["output_directory"]!.GetValue<string>() == @"C:\LoomentDemo\SelectedPhotos",
+                    "batch photo copy sends selected folder to export_photos");
+
+                Element<TabControl>(window, "TimelineTabs").SelectedIndex = 1;
+                Click(window, "SaveDefaultTemplateButton");
+                await UntilAsync(() => windowPrefs.GetDefaultTemplate() is not null);
+                Check(Element<Button>(window, "ResetDefaultTemplateButton").Visibility == Visibility.Visible,
+                    "saving default template reveals reset button");
+                Click(window, "ResetDefaultTemplateButton");
+                Check(windowPrefs.GetDefaultTemplate() is null &&
+                    Element<Button>(window, "ResetDefaultTemplateButton").Visibility == Visibility.Collapsed,
+                    "resetting default template clears preference");
+
+                Check((string)Element<Button>(window, "DuplicateAspect1Button").Content == "縦長 9:16 で複製",
+                    "landscape project offers one-click 9:16 duplication");
+                Click(window, "DuplicateAspect1Button");
+                await UntilAsync(() => fixtureHost.LastDuplicate is not null);
+                Check(fixtureHost.LastDuplicate!["include_plan"]?.GetValue<bool>() == true &&
+                    fixtureHost.LastDuplicate!["output"]?.GetValue<string>() == "Portrait1080p",
+                    "one-click aspect duplication sends include_plan and target output");
+                if (Directory.Exists(tempPrefDir))
+                {
+                    Directory.Delete(tempPrefDir, recursive: true);
+                }
 
                 var samples = new List<double>();
                 for (int count = 0; count < 36; count++)
@@ -883,6 +941,8 @@ internal static partial class Program
         private readonly Stack<Dictionary<long, string>> _redo = new();
         internal JsonObject? LastEdits { get; set; }
         internal JsonObject? LastSettings { get; set; }
+        internal JsonObject? LastPhotosExport { get; set; }
+        internal JsonObject? LastDuplicate { get; set; }
         internal int PeoplePages { get; private set; }
         public Task<T> CallAsync<T>(string operation, object arguments, CancellationToken cancellation = default)
         {
@@ -922,6 +982,18 @@ internal static partial class Program
             if (operation == "thumbnail")
             {
                 data["asset"] = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!["asset"]!.DeepClone();
+            }
+            if (operation == "export_photos")
+            {
+                LastPhotosExport = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!.AsObject();
+            }
+            if (operation == "project_duplicate")
+            {
+                LastDuplicate = JsonSerializer.SerializeToNode(arguments, Protocol.Json)!.AsObject();
+                if (LastDuplicate["include_plan"]?.GetValue<bool>() == true)
+                {
+                    data = fixtures.Data("project_duplicate_with_plan");
+                }
             }
             if (operation is "catalog_page" or "project_candidates_page")
             {

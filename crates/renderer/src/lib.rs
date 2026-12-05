@@ -1584,6 +1584,307 @@ fn encode_preview(
     }
 }
 
+/// One approved source asset to copy verbatim into a user-chosen folder.
+pub struct SelectedFileExport {
+    pub position: u32,
+    pub byte_length: u64,
+    pub sha256: [u8; 32],
+    pub capture_date: Option<(u16, u8, u8)>,
+    pub location: SourceLocation,
+}
+
+/// Copy every selected source file read-only into `output_directory` with
+/// play-order prefixes (`001_YYYYMMDD_original.ext`), verifying exact SHA-256
+/// and never overwriting existing files or writing inside protected roots.
+pub fn export_selected_files(
+    work_root: &Path,
+    output_directory: &Path,
+    protected: &[ProtectedRoot],
+    items: &[SelectedFileExport],
+) -> Result<u32, Error> {
+    if items.is_empty() {
+        return Err(Error::InvalidManifest);
+    }
+    guard::validate_lexical(work_root, output_directory, protected)?;
+    let work = Directory::open(work_root, false)?;
+    let dest = Directory::open(output_directory, true)?;
+    guard::validate(&work, &dest, protected)?;
+    if overlaps(work.path(), dest.path()) {
+        return Err(Error::UnsafePath);
+    }
+
+    let pad = if items.len() >= 1000 { 4 } else { 3 };
+    let mut copied = 0_u32;
+    for item in items {
+        let (mut input, _parent) = staging::open_approved_source(
+            &item.location,
+            item.position,
+            item.byte_length,
+            &[dest.path()],
+            &[work.path()],
+        )?;
+        let mut owned = tempfile::NamedTempFile::new_in(dest.path())?;
+        let changed = || Error::SourceChanged {
+            position: item.position,
+        };
+        let digest =
+            transfer(&mut input, &mut owned, item.byte_length, || Ok(())).map_err(|error| {
+                if error == Error::InvalidManifest {
+                    changed()
+                } else {
+                    error
+                }
+            })?;
+        if digest != item.sha256 {
+            return Err(changed());
+        }
+        owned.as_file().sync_all()?;
+        let temp_path = owned.into_temp_path();
+
+        let (base, ext) = selected_export_name_parts(
+            item.position + 1,
+            pad,
+            item.capture_date,
+            &item.location.relative_file,
+        );
+        let mut published = false;
+        for attempt in 1_u32..=9999 {
+            let name = if attempt == 1 {
+                format!("{base}.{ext}")
+            } else {
+                format!("{base} ({attempt}).{ext}")
+            };
+            if check_name(OsStr::new(&name)).is_err() {
+                return Err(Error::UnsafePath);
+            }
+            let target = dest.path().join(&name);
+            match move_same_volume(temp_path.as_ref(), &target, false) {
+                Ok(()) => {
+                    published = true;
+                    break;
+                }
+                Err(Error::OutputExists) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        if !published {
+            return Err(Error::OutputExists);
+        }
+        copied += 1;
+    }
+    Ok(copied)
+}
+
+fn selected_export_name_parts(
+    one_based: u32,
+    pad: usize,
+    capture_date: Option<(u16, u8, u8)>,
+    relative: &Path,
+) -> (String, String) {
+    let raw_stem = relative
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("media");
+    let clean_stem: String = raw_stem
+        .chars()
+        .map(|ch| {
+            if matches!(
+                ch,
+                '\0'..='\x1f' | ':' | '/' | '\\' | '"' | '*' | '?' | '<' | '>' | '|'
+            ) {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .take(100)
+        .collect::<String>()
+        .trim_matches([' ', '.'])
+        .to_owned();
+    let raw_ext = relative
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("bin");
+    let clean_ext: String = raw_ext
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .take(10)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let ext = if clean_ext.is_empty() {
+        "bin".to_owned()
+    } else {
+        clean_ext
+    };
+    let prefix = match capture_date {
+        Some((y, m, d)) => format!("{one_based:0pad$}_{y:04}{m:02}{d:02}"),
+        None => format!("{one_based:0pad$}"),
+    };
+    let base = if clean_stem.is_empty() {
+        prefix
+    } else {
+        format!("{prefix}_{clean_stem}")
+    };
+    (base, ext)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CoverFormat {
+    Jpeg,
+    Png,
+}
+
+impl CoverFormat {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Jpeg => "jpeg",
+            Self::Png => "png",
+        }
+    }
+}
+
+pub struct CoverPhoto {
+    pub location: SourceLocation,
+    pub byte_length: u64,
+    pub sha256: [u8; 32],
+    pub focus: Option<(u16, u16)>,
+}
+
+pub enum CoverSpec {
+    OpeningSlide {
+        slide: TitleSlide,
+        backdrop: Option<CoverPhoto>,
+    },
+    PhotoWithTitle {
+        photo: CoverPhoto,
+        title: String,
+        subtitle: String,
+    },
+    PhotoOnly {
+        photo: CoverPhoto,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CoverResult {
+    pub width: u32,
+    pub height: u32,
+    pub format: CoverFormat,
+    pub bytes: u64,
+}
+
+/// Render and atomically write a cover/thumbnail image (JPEG or PNG) at the
+/// project's output resolution, never overwriting existing files or writing
+/// into protected source roots.
+pub fn export_cover_image(
+    work_root: &Path,
+    output_path: &Path,
+    protected: &[ProtectedRoot],
+    preset: Preset,
+    fit: PhotoFit,
+    spec: CoverSpec,
+) -> Result<CoverResult, Error> {
+    let format = match output_path.extension().and_then(|s| s.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") => {
+            CoverFormat::Jpeg
+        }
+        Some(ext) if ext.eq_ignore_ascii_case("png") => CoverFormat::Png,
+        _ => return Err(Error::UnsafePath),
+    };
+    let file_name = output_path.file_name().ok_or(Error::UnsafePath)?;
+    check_name(file_name)?;
+    let parent_path = output_path.parent().ok_or(Error::UnsafePath)?;
+    guard::validate_lexical(work_root, parent_path, protected)?;
+    let work = Directory::open(work_root, false)?;
+    let dest = Directory::open(parent_path, true)?;
+    guard::validate(&work, &dest, protected)?;
+    if overlaps(work.path(), dest.path()) {
+        return Err(Error::UnsafePath);
+    }
+
+    let (width, height) = preset.dimensions();
+    let budget = WorkerBudget::default();
+    let decode_cover = |photo: &CoverPhoto, photo_fit: PhotoFit| -> Result<Vec<u8>, Error> {
+        if !(1..=MAX_ENCODED_BYTES).contains(&photo.byte_length) {
+            return Err(Error::InvalidManifest);
+        }
+        let (file, _parent) = staging::open_approved_source(
+            &photo.location,
+            0,
+            photo.byte_length,
+            &[dest.path()],
+            &[work.path()],
+        )?;
+        let decoded = looment_images::decode_verified_file(file, photo.sha256, &budget).map_err(
+            |reason| Error::Image {
+                position: 0,
+                reason,
+            },
+        )?;
+        let frame = decoded
+            .into_frame_at((width, height), photo_fit.image(), photo.focus)
+            .map_err(|reason| Error::Image {
+                position: 0,
+                reason,
+            })?;
+        Ok(frame.as_rgb8().to_vec())
+    };
+
+    let rgb = match spec {
+        CoverSpec::OpeningSlide { slide, backdrop } => {
+            let bg = if slide.theme == SlideTheme::PhotoBlur {
+                match backdrop {
+                    Some(photo) => Some(decode_cover(&photo, PhotoFit::Fill)?),
+                    None => None,
+                }
+            } else {
+                None
+            };
+            text::render_title_slide_with_backdrop(&slide, (width, height), bg.as_deref())?
+        }
+        CoverSpec::PhotoWithTitle {
+            photo,
+            title,
+            subtitle,
+        } => {
+            let mut rgb = decode_cover(&photo, fit)?;
+            text::overlay_cover_title(&mut rgb, (width, height), &title, &subtitle)?;
+            rgb
+        }
+        CoverSpec::PhotoOnly { photo } => decode_cover(&photo, fit)?,
+    };
+
+    let img = image::RgbImage::from_raw(width, height, rgb).ok_or(Error::InvalidVideo)?;
+    let mut encoded = Vec::new();
+    match format {
+        CoverFormat::Jpeg => {
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 92)
+                .encode_image(&img)
+                .map_err(|_| Error::InvalidVideo)?;
+        }
+        CoverFormat::Png => {
+            use image::ImageEncoder;
+            image::codecs::png::PngEncoder::new(&mut encoded)
+                .write_image(img.as_raw(), width, height, image::ExtendedColorType::Rgb8)
+                .map_err(|_| Error::InvalidVideo)?;
+        }
+    }
+
+    let mut temp = tempfile::NamedTempFile::new_in(dest.path())?;
+    temp.write_all(&encoded)?;
+    temp.as_file().sync_all()?;
+    let temp_path = temp.into_temp_path();
+    let target = dest.path().join(file_name);
+    move_same_volume(temp_path.as_ref(), &target, false)?;
+
+    Ok(CoverResult {
+        width,
+        height,
+        format,
+        bytes: encoded.len() as u64,
+    })
+}
+
 fn recover_publication(
     work: &Directory,
     job_name: &str,

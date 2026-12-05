@@ -568,6 +568,145 @@ pub(crate) fn overlay_photo_text(
     Ok(())
 }
 
+/// Overlay a bold cover title and optional subtitle over a photo frame with a
+/// smooth dark bottom gradient scrim for clean legibility on any photo.
+pub(crate) fn overlay_cover_title(
+    rgb: &mut [u8],
+    (width, height): (u32, u32),
+    title: &str,
+    subtitle: &str,
+) -> Result<(), Error> {
+    let title = title.trim();
+    let subtitle = subtitle.trim();
+    if title.is_empty() && subtitle.is_empty() {
+        return Ok(());
+    }
+
+    let portrait = height > width;
+    let margin_x = (width as f32 * 0.08) as u32;
+    let max_text_w = width.saturating_sub(margin_x * 2).max(64);
+    let title_px = if portrait { 62 } else { 76 };
+    let subtitle_px = if portrait { 32 } else { 38 };
+
+    let title_mask = if title.is_empty() {
+        None
+    } else {
+        Some(rasterize_text(
+            title,
+            title_px,
+            FW_BOLD,
+            max_text_w,
+            DT_CENTER | DT_WORDBREAK,
+        )?)
+    };
+    let subtitle_mask = if subtitle.is_empty() {
+        None
+    } else {
+        Some(rasterize_text(
+            subtitle,
+            subtitle_px,
+            FW_SEMIBOLD,
+            max_text_w,
+            DT_CENTER | DT_WORDBREAK,
+        )?)
+    };
+
+    let bar_w = if portrait { 96_u32 } else { 128_u32 };
+    let bar_h = 4_u32;
+    let gap = 18_u32;
+    let bottom_margin = if portrait { 110_u32 } else { 72_u32 };
+
+    let mut block_h = 0_u32;
+    if let Some(t) = &title_mask {
+        block_h += t.height;
+    }
+    if title_mask.is_some() && subtitle_mask.is_some() {
+        block_h += gap + bar_h + gap;
+    }
+    if let Some(s) = &subtitle_mask {
+        block_h += s.height;
+    }
+
+    let band_height = (block_h + bottom_margin + 180).min((height * 60) / 100);
+    let band_start = height.saturating_sub(band_height);
+    for y in band_start..height {
+        let progress = (y - band_start) as f32 / band_height.max(1) as f32;
+        let alpha = (progress * progress * 195.0) as u8;
+        if alpha == 0 {
+            continue;
+        }
+        let row = &mut rgb[y as usize * width as usize * 3..(y as usize + 1) * width as usize * 3];
+        let inv = 255 - u32::from(alpha);
+        for px in row.chunks_exact_mut(3) {
+            px[0] = ((u32::from(px[0]) * inv) / 255) as u8;
+            px[1] = ((u32::from(px[1]) * inv) / 255) as u8;
+            px[2] = ((u32::from(px[2]) * inv) / 255) as u8;
+        }
+    }
+
+    let mut cursor_y = height.saturating_sub(block_h + bottom_margin);
+    if let Some(t) = &title_mask {
+        let tx = width.saturating_sub(t.width) / 2;
+        blend_mask(
+            rgb,
+            (width, height),
+            t,
+            tx as i32 + 3,
+            cursor_y as i32 + 3,
+            [0, 0, 0],
+            200,
+        );
+        blend_mask(
+            rgb,
+            (width, height),
+            t,
+            tx as i32,
+            cursor_y as i32,
+            [255, 255, 255],
+            255,
+        );
+        cursor_y += t.height;
+    }
+    if title_mask.is_some() && subtitle_mask.is_some() {
+        cursor_y += gap;
+        let bar_x = width.saturating_sub(bar_w) / 2;
+        fill_rect_alpha(
+            rgb,
+            (width, height),
+            bar_x,
+            cursor_y,
+            bar_w,
+            bar_h,
+            [164, 214, 180],
+            235,
+        );
+        cursor_y += bar_h + gap;
+    }
+    if let Some(s) = &subtitle_mask {
+        let sx = width.saturating_sub(s.width) / 2;
+        blend_mask(
+            rgb,
+            (width, height),
+            s,
+            sx as i32 + 2,
+            cursor_y as i32 + 2,
+            [0, 0, 0],
+            180,
+        );
+        blend_mask(
+            rgb,
+            (width, height),
+            s,
+            sx as i32,
+            cursor_y as i32,
+            [236, 240, 238],
+            250,
+        );
+    }
+
+    Ok(())
+}
+
 fn lerp_u8(a: u8, b: u8, num: u32, denom: u32) -> u8 {
     let a = i32::from(a);
     let b = i32::from(b);

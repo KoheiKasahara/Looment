@@ -187,17 +187,123 @@ fn carry_renamed_plan(
     Ok(())
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct DuplicateOptions<'a> {
+    pub name: Option<&'a str>,
+    pub include_plan: bool,
+    pub output: Option<crate::OutputLayout>,
+}
+
 pub fn duplicate_project(
     tx: &Transaction<'_>,
     source: ProjectId,
     name: Option<&str>,
 ) -> Result<ProjectState, Error> {
-    let mut settings = current_project(tx, source)?.settings;
-    settings.name = match name {
+    duplicate_project_with_options(
+        tx,
+        source,
+        DuplicateOptions {
+            name,
+            include_plan: false,
+            output: None,
+        },
+    )
+}
+
+pub fn duplicate_project_with_options(
+    tx: &Transaction<'_>,
+    source: ProjectId,
+    options: DuplicateOptions<'_>,
+) -> Result<ProjectState, Error> {
+    let source_rev = current_revision(tx, source)?;
+    let source_version = read_version(tx, source, source_rev)?;
+    let mut settings = source_version.state.settings.clone();
+    if let Some(output) = options.output {
+        settings.output = output;
+    }
+    settings.name = match options.name {
         Some(custom) if !custom.trim().is_empty() => custom.trim().to_string(),
-        _ => format!("{} のコピー", settings.name),
+        _ => match options.output {
+            Some(output) if output != source_version.state.settings.output => {
+                let suffix = match output {
+                    crate::OutputLayout::Landscape1080p => "横長 16:9",
+                    crate::OutputLayout::Portrait1080p => "縦長 9:16",
+                    crate::OutputLayout::Square1080p => "正方形 1:1",
+                };
+                format!("{}（{suffix}）", settings.name)
+            }
+            _ => format!("{} のコピー", settings.name),
+        },
     };
-    create_project(tx, &settings)
+    settings.to_engine()?;
+    if !options.include_plan {
+        return create_project(tx, &settings);
+    }
+    let operations =
+        crate::edits::snapshot_active_operations(tx, source, source_version.heads.edit)?;
+    let source_plan = match plan_header(tx, source, source_rev) {
+        Ok(header) => Some(header),
+        Err(Error::MissingPlan) => None,
+        Err(error) => return Err(error),
+    };
+    atomic(tx, || {
+        let target = ProjectId(tx.query_row(
+            "UPDATE project_schema SET last_project_id = last_project_id + 1
+             WHERE singleton = 1 RETURNING last_project_id",
+            [],
+            |row| row.get(0),
+        )?);
+        tx.execute(
+            "INSERT INTO project_roots(id, current_revision) VALUES (?1, 1)",
+            [target.0],
+        )?;
+        let heads = if let Some(ops) = &operations {
+            tx.execute(
+                "INSERT INTO project_edit_batches(project_id, revision, parent_edit, operations)
+                 VALUES (?1, 1, NULL, ?2)",
+                params![target.0, ops],
+            )?;
+            Heads {
+                edit: Some(Revision(1)),
+                redo: None,
+            }
+        } else {
+            Heads::default()
+        };
+        let state = append_version(
+            tx,
+            target,
+            Revision(1),
+            &settings,
+            heads,
+            RevisionKind::Created,
+        )?;
+        if let Some(mut header) = source_plan {
+            header.project = target;
+            header.revision = Revision(1);
+            header.output = settings.output;
+            header.settings_sha256 = settings.digest(header.hash_gate)?;
+            save_plan_header(tx, &header)?;
+            let copy_params = params![target.0, source.0, source_rev.0];
+            tx.execute(
+                "INSERT INTO project_slots(project_id, revision, position, slot)
+                 SELECT ?1, 1, position, slot FROM project_slots WHERE project_id=?2 AND revision=?3",
+                copy_params,
+            )?;
+            tx.execute(
+                "INSERT INTO project_notices(project_id, revision, position, notice)
+                 SELECT ?1, 1, position, notice FROM project_notices WHERE project_id=?2 AND revision=?3",
+                copy_params,
+            )?;
+            tx.execute(
+                "INSERT INTO project_burst_members(project_id, revision, anchor_media, anchor_revision, position, member)
+                 SELECT ?1, 1, anchor_media, anchor_revision, position, member
+                 FROM project_burst_members WHERE project_id=?2 AND revision=?3",
+                copy_params,
+            )?;
+        }
+        Ok(state)
+    })
 }
 
 pub fn delete_project(tx: &Transaction<'_>, project: ProjectId) -> Result<(), Error> {

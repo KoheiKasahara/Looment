@@ -64,6 +64,32 @@ internal static partial class Program
             Check(!prefs.Save(reloaded with { ProjectMusic = tooMany }) && before.SequenceEqual(File.ReadAllBytes(prefPath)),
                 "oversized update leaves the previous preferences intact");
 
+            // Export completion notification toggle and default project template roundtrip.
+            Check(prefs.ShouldNotifyOnExportComplete(), "export notification defaults to enabled");
+            Check(prefs.SaveNotifyOnExportComplete(false) && !prefs.ShouldNotifyOnExportComplete(),
+                "export notification opt-out persists");
+            Check(prefs.SaveNotifyOnExportComplete(true) && prefs.ShouldNotifyOnExportComplete(),
+                "export notification re-enable persists");
+            var tpl = new SavedProjectTemplate(
+                Target: 60,
+                Output: "Portrait1080p",
+                PhotoDurationMs: 1500,
+                Transition: "Crossfade",
+                ShowCaptureDate: true,
+                PhotoFit: "BlurredBackground",
+                Motion: "KenBurns",
+                ExportQuality: "High",
+                Music: music);
+            Check(prefs.GetDefaultTemplate() is null, "no default template initially");
+            Check(prefs.SaveDefaultTemplate(tpl), "save default template succeeds");
+            SavedProjectTemplate? loadedTpl = UiPreferences.ForPath(prefPath).GetDefaultTemplate();
+            Check(loadedTpl is { Target: 60, Output: "Portrait1080p", PhotoDurationMs: 1500, Transition: "Crossfade",
+                ShowCaptureDate: true, PhotoFit: "BlurredBackground", Motion: "KenBurns", ExportQuality: "High" } &&
+                loadedTpl.Music?.Tracks?.SequenceEqual(tracks) == true,
+                "default template and favorite BGM roundtrip cleanly");
+            Check(prefs.SaveDefaultTemplate(null) && UiPreferences.ForPath(prefPath).GetDefaultTemplate() is null,
+                "clearing default template resets to null");
+
             // Null path never throws and refuses save.
             UiPreferences emptyPrefs = UiPreferences.ForPath(null);
             Check(emptyPrefs.ShouldShowWelcomeGuide(), "null path defaults to showing guide");

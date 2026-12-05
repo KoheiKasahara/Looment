@@ -627,6 +627,8 @@
                                                 local:UiHints.Icon="{StaticResource IconPlus}"
                                                 MinHeight="40" Padding="20,8" Margin="0"/>
                                     </WrapPanel>
+                                    <TextBlock x:Name="HomeTemplateNotice" Style="{StaticResource Caption}" Foreground="{StaticResource Moss}"
+                                               FontWeight="Medium" Margin="0,6,0,0" Visibility="Collapsed"/>
                                 </StackPanel>
 
                                 <!-- Cover of the open project, or a quiet illustration before one exists -->
@@ -759,7 +761,7 @@
                                                 ToolTip="選んだプロジェクトの名前を変更します"/>
                                         <Button x:Name="DuplicateProjectButton" Content="複製" Click="DuplicateProject"
                                                 local:UiHints.Icon="{StaticResource IconCopy}"
-                                                ToolTip="選んだプロジェクトの設定をコピーして新しいプロジェクトを作ります"/>
+                                                ToolTip="選んだプロジェクトを複製します（選別・編集ごと／別アスペクト比も選べます）"/>
                                         <Button x:Name="DeleteProjectButton" Content="削除" Style="{StaticResource DangerSubtleButton}" Click="DeleteProject"
                                                 local:UiHints.Icon="{StaticResource IconTrash}"
                                                 ToolTip="選んだプロジェクトを削除します（写真ファイルは削除されません）"/>
@@ -1757,6 +1759,27 @@
                                                     </StackPanel>
                                                 </Border>
 
+                                                <!-- Default Project Template Card -->
+                                                <Border Style="{StaticResource InsetCard}" Padding="14,10" Margin="0,0,0,8">
+                                                    <StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                            <TextBlock Text="新規プロジェクトの既定テンプレート" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center"/>
+                                                            <local:HelpTip Title="プロジェクト設定のテンプレート化"
+                                                                           Text="よく使う演出設定（切替・収め方・撮影日表示・画質・お気に入りBGMなど）を保存しておくと、次回「新しいムービーを作る」ときに自動で反映されます。"/>
+                                                        </StackPanel>
+                                                        <TextBlock x:Name="DefaultTemplateStatusText" Text="未設定（新規作成時は標準の初期値を使います）"
+                                                                   Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+                                                        <WrapPanel>
+                                                            <Button x:Name="SaveDefaultTemplateButton" Content="今の設定を新規の既定値に保存" Style="{StaticResource ChipButton}"
+                                                                    Click="SaveCurrentAsDefaultTemplate"
+                                                                    ToolTip="現在の演出・画質・BGM設定を、新規プロジェクト作成時の初期値として保存します"/>
+                                                            <Button x:Name="ResetDefaultTemplateButton" Content="既定値をリセット" Style="{StaticResource GhostButton}"
+                                                                    MinHeight="28" Padding="9,2" Margin="0,0,0,4" Visibility="Collapsed"
+                                                                    Click="ResetDefaultTemplate"/>
+                                                        </WrapPanel>
+                                                    </StackPanel>
+                                                </Border>
+
                                             <!-- Transition & Display Timing Card -->
                                             <Border Style="{StaticResource InsetCard}" Padding="14,10" Margin="0,0,0,8">
                                                 <StackPanel>
@@ -2252,6 +2275,32 @@
                                     <Button x:Name="ExportButton" Content="動画を保存する（MP4書き出し）" Style="{StaticResource Primary}"
                                             local:UiHints.Icon="{StaticResource IconExport}"
                                             HorizontalAlignment="Stretch" MinHeight="44" FontSize="14" Click="StartExport" Margin="0"/>
+                                    <CheckBox x:Name="NotifyExportCheck" Content="完了時に音と通知で知らせる" FontSize="12" Margin="0,8,0,0"
+                                              IsChecked="True" Checked="NotifyExportToggled" Unchecked="NotifyExportToggled"
+                                              ToolTip="書き出し中は PC のスリープも自動で抑止し、完了時に音と Windows 通知でお知らせします"/>
+
+                                    <!-- Utility Exports & One-click Aspect Duplication -->
+                                    <Border Style="{StaticResource InsetCard}" Padding="10,8" Margin="0,8,0,0">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                                <TextBlock Text="写真コピー・カバー・別比率複製" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center"/>
+                                                <local:HelpTip Title="書き出し・運用ツール"
+                                                               Text="・選んだ写真を一括コピー：採用中の写真・動画だけを別フォルダーへ読み取り専用のままコピーします。&#x0a;・サムネイル画像を保存：OPスライドや選んだ1枚（タイトル文字入り）を JPEG/PNG で保存します。&#x0a;・別比率複製：同じ写真構成・キャプションのまま縦長(9:16)や正方形(1:1)のプロジェクトをワンクリックで複製します。"/>
+                                            </StackPanel>
+                                            <WrapPanel>
+                                                <Button x:Name="ExportPhotosButton" Content="選んだ写真を一括コピー" Style="{StaticResource ChipButton}"
+                                                        Click="ExportSelectedPhotos" ToolTip="選ばれた写真・動画だけを別フォルダーへまとめてコピーします"/>
+                                                <Button x:Name="ExportCoverButton" Content="サムネイル画像を保存" Style="{StaticResource ChipButton}"
+                                                        Click="ExportCoverImage" ToolTip="OPスライドや指定の1枚をカバー画像（JPEG/PNG）として保存します"/>
+                                            </WrapPanel>
+                                            <WrapPanel Margin="0,2,0,0">
+                                                <Button x:Name="DuplicateAspect1Button" Content="縦長 9:16 で複製" Style="{StaticResource ChipButton}"
+                                                        Click="DuplicateAspect1Clicked" ToolTip="同じ写真構成・キャプションのまま別アスペクト比のプロジェクトを複製します"/>
+                                                <Button x:Name="DuplicateAspect2Button" Content="正方形 1:1 で複製" Style="{StaticResource ChipButton}"
+                                                        Click="DuplicateAspect2Clicked" ToolTip="同じ写真構成・キャプションのまま別アスペクト比のプロジェクトを複製します"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
 
                                     <!-- Video Tool (FFmpeg) Setup Section (hidden in personal_local once verified) -->
                                     <Border x:Name="EncoderCard" Style="{StaticResource ToneBanner}" Padding="10,7" Margin="0,8,0,0">
@@ -2346,6 +2395,8 @@
                                                Style="{StaticResource Body}" Margin="0,6,0,14"/>
                                     <ProgressBar x:Name="JobProgress" Height="8" Minimum="0" Maximum="100" Margin="0,0,0,18"
                                                  AutomationProperties.Name="処理の進み具合"/>
+                                    <TextBlock x:Name="SleepInhibitNotice" Text="※ 書き出し中は PC がスリープしないよう自動で抑止しています。"
+                                               Style="{StaticResource Caption}" Margin="0,-12,0,14" Visibility="Collapsed"/>
                                     <ContentControl x:Name="JobGallery" ContentTemplate="{StaticResource ImportPreviewGallery}" Visibility="Collapsed"/>
 
                                     <!-- Completed MP4 Output Card -->
@@ -2741,6 +2792,12 @@
                                                 Margin="0" Click="SimpleStartExport"/>
                                     </WrapPanel>
                                 </Grid>
+                                <WrapPanel Margin="64,8,0,0">
+                                    <Button x:Name="SimpleExportPhotosButton" Content="選んだ写真を一括コピー" Style="{StaticResource ChipButton}"
+                                            Click="ExportSelectedPhotos" ToolTip="選ばれた写真・動画だけを別フォルダーへまとめてコピーします"/>
+                                    <Button x:Name="SimpleExportCoverButton" Content="サムネイル画像を保存" Style="{StaticResource ChipButton}"
+                                            Click="ExportCoverImage" ToolTip="OPスライドや選んだ1枚をカバー画像（JPEG/PNG）として保存します"/>
+                                </WrapPanel>
 
                                 <!-- Blocking Notice Warning (only when needed) -->
                                 <Border x:Name="SimpleBlockingBanner" Style="{StaticResource WarningCard}"
@@ -2810,6 +2867,8 @@
                                         <TextBlock x:Name="SimpleExportProgressDetail" Style="{StaticResource Caption}" Margin="0,0,0,8"/>
                                         <ProgressBar x:Name="SimpleExportProgress" Height="8" Minimum="0" Maximum="100"
                                                      AutomationProperties.Name="動画書き出しの進み具合"/>
+                                        <TextBlock Text="※ 書き出し中は PC のスリープを自動で抑止しています。" Style="{StaticResource Caption}"
+                                                   FontSize="11.5" Margin="0,6,0,0"/>
                                     </StackPanel>
                                 </Border>
 

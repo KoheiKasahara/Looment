@@ -10,9 +10,10 @@ pub use edits::{apply_edits, edits_at, redo, undo};
 pub use model::*;
 pub use planner::{CatalogItem, CatalogSnapshot, FeatureRecord, regenerate};
 pub use store::{
-    burst_members_page, create_project, current_project, delete_project, duplicate_project,
-    get_revision, manifest_seed, migrate, migrate_with_project_id_floor, plan_header, project_page,
-    review_page, saved_slots, update_settings,
+    DuplicateOptions, burst_members_page, create_project, current_project, delete_project,
+    duplicate_project, duplicate_project_with_options, get_revision, manifest_seed, migrate,
+    migrate_with_project_id_floor, plan_header, project_page, review_page, saved_slots,
+    update_settings,
 };
 
 use std::fmt;

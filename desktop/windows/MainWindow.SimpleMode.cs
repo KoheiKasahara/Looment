@@ -1101,9 +1101,10 @@ public partial class MainWindow
         bool exportDurationOk = _view?.Plan is { } exportPlan &&
             _view.Project.Settings.TotalDurationMs(exportPlan.SlotCount, exportPlan.ChapterCount) <= BgmPlanner.MaxExportDurationMs;
         SimplePreviewButton.IsEnabled = project && _view?.Plan is { SlotCount: > 0 } && !jobRunning;
-        SimpleExportButton.IsEnabled = project && _canExport && _encoder?.State == "verified" &&
-            _view?.Plan is { SlotCount: > 0, BlockingNotices: 0 } &&
-            exportDurationOk && !jobRunning;
+        bool simpleHasCleanPlan = project && _view?.Plan is { SlotCount: > 0, BlockingNotices: 0 } && !jobRunning;
+        SimpleExportButton.IsEnabled = simpleHasCleanPlan && _canExport && _encoder?.State == "verified" && exportDurationOk;
+        SimpleExportPhotosButton.IsEnabled = simpleHasCleanPlan;
+        SimpleExportCoverButton.IsEnabled = simpleHasCleanPlan;
         SimpleEncoderButton.IsEnabled = active;
         SimpleExportCancelButton.IsEnabled = active && _job is { Running: true } && _job.State != "cancelling";
         SimpleUndoButton.IsEnabled = project && _view!.Project.CanUndo && !jobRunning;

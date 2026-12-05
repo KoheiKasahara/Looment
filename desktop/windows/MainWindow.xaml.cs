@@ -91,6 +91,8 @@ public partial class MainWindow : Window
         ApplyCatalogViewMode(initialPrefs.CatalogGridView, save: false);
         ApplyTimelineViewMode(initialPrefs.TimelineGridView, save: false);
         ApplySimpleMode(initialPrefs.SimpleMode, save: false);
+        SyncNotifyPreferenceUi(initialPrefs.NotifyOnExportComplete);
+        UpdateDefaultTemplateUi();
         UpdateDurationPreview();
         UpdateControls();
     }
@@ -115,6 +117,7 @@ public partial class MainWindow : Window
         _closing = true;
         _jobTimer.Stop();
         _imageGeneration.Cancel();
+        _exportNotifier.Dispose();
         if (_host is not null)
         {
             await _host.DisposeAsync();
@@ -748,9 +751,14 @@ public partial class MainWindow : Window
         UpdateMusicControls(project);
         bool exportDurationOk = _view?.Plan is { } exportPlan &&
             _view.Project.Settings.TotalDurationMs(exportPlan.SlotCount, exportPlan.ChapterCount) <= BgmPlanner.MaxExportDurationMs;
-        ExportButton.IsEnabled = project && _canExport && _encoder?.State == "verified" &&
-            _view?.Plan is { SlotCount: > 0, BlockingNotices: 0 } &&
-            exportDurationOk && !(_job?.Running ?? false);
+        bool jobIdle = !(_job?.Running ?? false);
+        bool hasCleanPlan = project && _view?.Plan is { SlotCount: > 0, BlockingNotices: 0 } && jobIdle;
+        ExportButton.IsEnabled = hasCleanPlan && _canExport && _encoder?.State == "verified" && exportDurationOk;
+        ExportPhotosButton.IsEnabled = hasCleanPlan;
+        ExportCoverButton.IsEnabled = hasCleanPlan;
+        UpdateAspectDuplicateButtons(project && jobIdle);
+        SaveDefaultTemplateButton.IsEnabled = project;
+        ResetDefaultTemplateButton.IsEnabled = active;
         CancelButton.IsEnabled = active && _job is { Running: true } && _job.State != "cancelling";
         RetryButton.IsEnabled = active && _job is { Retryable: true };
         RefreshJobButton.IsEnabled = active && _job is not null;
@@ -795,9 +803,13 @@ public partial class MainWindow : Window
             : _projectsNext is not null ? $"{items.Count} 件表示中（続きあり）" : $"全 {items.Count} 件";
     }
 
-    private Task<ProjectView> CreateMovieProjectAsync() => _personalLocal
-        ? CallAsync<ProjectView>("project_create", new { select_folders = true })
-        : CallAsync<ProjectView>("demo_create", new { });
+    private async Task<ProjectView> CreateMovieProjectAsync()
+    {
+        ProjectView created = _personalLocal
+            ? await CallAsync<ProjectView>("project_create", new { select_folders = true })
+            : await CallAsync<ProjectView>("demo_create", new { });
+        return await ApplyDefaultTemplateAsync(created);
+    }
 
     private async void CreateDemo(object sender, RoutedEventArgs args) =>
         await RunAsync(async () =>
@@ -852,12 +864,8 @@ public partial class MainWindow : Window
         {
             return;
         }
-        string? copyName = PromptTextDialog(
-            "プロジェクトの複製",
-            $"「{selected.Name}」の設定をコピーして新しいプロジェクトを作成します。",
-            $"{selected.Name} のコピー",
-            "複製を作成");
-        if (string.IsNullOrWhiteSpace(copyName))
+        DuplicateProjectChoice? choice = ShowDuplicateProjectDialog(selected);
+        if (choice is null)
         {
             return;
         }
@@ -866,11 +874,16 @@ public partial class MainWindow : Window
             ProjectView duplicated = await CallAsync<ProjectView>("project_duplicate", new
             {
                 project_id = selected.Project,
-                name = copyName.Trim()
+                name = choice.Name,
+                include_plan = choice.IncludePlan,
+                output = choice.Output
             });
             bool musicCopied = _preferences.CopyProjectMusic(selected.Project, duplicated.Project.Project);
             await LoadProjectsAsync(null);
-            string message = $"プロジェクト「{duplicated.Project.Settings.Name}」を複製しました。";
+            string kindNote = choice.IncludePlan && duplicated.Plan is not null
+                ? "（選別結果・編集込み）"
+                : "";
+            string message = $"プロジェクト「{duplicated.Project.Settings.Name}」{kindNote}を複製しました。";
             ShowStatus(musicCopied ? message : message + "BGM の設定を保存できませんでした。", warning: !musicCopied);
         });
     }
