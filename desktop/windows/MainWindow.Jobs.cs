@@ -1014,6 +1014,7 @@ public partial class MainWindow
             throw new HostFault("protocol_error");
         }
         bool becameReady = _job?.Running == true && job.State == "succeeded";
+        bool exportFinished = _job is { Kind: "export", Running: true } && !job.Running && job.State != "cancelled";
         if (job.Kind == "export" && job.State == "succeeded")
         {
             _exportedOnce = true;
@@ -1049,6 +1050,11 @@ public partial class MainWindow
         JobProgress.Value = job.Total is > 0
             ? 100.0 * job.Completed / job.Total.Value
             : job.State == "succeeded" ? 100 : 0;
+        if (SleepInhibitNotice is not null)
+        {
+            SleepInhibitNotice.Visibility = job is { Kind: "export", Running: true }
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
         if (job.Running)
         {
             _jobTimer.Start();
@@ -1070,6 +1076,10 @@ public partial class MainWindow
         if (analysis && !job.Running && job.State != "succeeded")
         {
             ShowStatus("写真の解析をやり直すには、「写真フォルダーを開く」からもう一度開始してください。", warning: true);
+        }
+        if (exportFinished)
+        {
+            NotifyExportFinished(job);
         }
         UpdateControls();
         SyncSimpleJobState(job, becameReady);

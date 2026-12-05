@@ -1609,3 +1609,129 @@ fn slot_presentation_overrides_and_new_settings_persist_with_undo() {
     assert_eq!(redone_slots[0].duration_ms, Some(2500));
     assert_eq!(redone_slots[1].video_start_ms, Some(3000));
 }
+
+#[test]
+fn duplicate_project_with_plan_and_aspect_ratio_copies_edits_slots_and_manifest() {
+    let (_scratch, mut db) = fixture_database();
+    let cfg = settings(2);
+    let created = with_project(&mut db, cfg);
+    let a = item(1, 1, Some(capture(7, 19, 1_000)));
+    let b = item(2, 1, Some(capture(7, 20, 1_000)));
+    let snapshot = CatalogSnapshot::new([a.clone(), b.clone()]).unwrap();
+    let base = transact(&mut db, |tx| {
+        regenerate(tx, created.project, created.revision, &snapshot)
+    })
+    .unwrap();
+    let edited = transact(&mut db, |tx| {
+        apply_edits(
+            tx,
+            created.project,
+            base.revision,
+            &[
+                media_edit(&b, MediaEdit::Order(Some(0))),
+                media_edit(&b, MediaEdit::Caption(Some("海辺の午後".into()))),
+                media_edit(&b, MediaEdit::DurationMs(Some(2000))),
+                media_edit(
+                    &a,
+                    MediaEdit::Chapter(Some(ChapterMark::Title {
+                        title: "2日目".into(),
+                        subtitle: "山へ".into(),
+                    })),
+                ),
+            ],
+            &snapshot,
+        )
+    })
+    .unwrap();
+    let planned = transact(&mut db, |tx| {
+        regenerate(tx, created.project, edited.revision, &snapshot)
+    })
+    .unwrap();
+
+    // Full duplication into 9:16 portrait carries edits, slots, and an export-ready plan.
+    let portrait = transact(&mut db, |tx| {
+        duplicate_project_with_options(
+            tx,
+            created.project,
+            DuplicateOptions {
+                name: None,
+                include_plan: true,
+                output: Some(OutputLayout::Portrait1080p),
+            },
+        )
+    })
+    .unwrap();
+    assert_eq!(portrait.revision, Revision(1));
+    assert!(portrait.can_undo);
+    assert_eq!(portrait.settings.output, OutputLayout::Portrait1080p);
+    assert_eq!(portrait.settings.name, "合成プロジェクト（縦長 9:16）");
+
+    let copied_plan = transact(&mut db, |tx| {
+        plan_header(tx, portrait.project, portrait.revision)
+    })
+    .unwrap();
+    assert_eq!(copied_plan.output, OutputLayout::Portrait1080p);
+    assert_eq!(copied_plan.slot_count, 2);
+
+    let orig_slots = transact(&mut db, |tx| {
+        saved_slots(tx, created.project, planned.revision, None, 10)
+    })
+    .unwrap();
+    let copied_slots = transact(&mut db, |tx| {
+        saved_slots(tx, portrait.project, portrait.revision, None, 10)
+    })
+    .unwrap();
+    assert_eq!(copied_slots, orig_slots);
+    assert_eq!(copied_slots[0].caption.as_deref(), Some("海辺の午後"));
+    assert_eq!(copied_slots[0].duration_ms, Some(2000));
+
+    let orig_edits = transact(&mut db, |tx| {
+        edits_at(tx, created.project, planned.revision)
+    })
+    .unwrap();
+    let copied_edits = transact(&mut db, |tx| {
+        edits_at(tx, portrait.project, portrait.revision)
+    })
+    .unwrap();
+    assert_eq!(copied_edits, orig_edits);
+
+    let seed = transact(&mut db, |tx| {
+        manifest_seed(tx, portrait.project, portrait.revision)
+    })
+    .unwrap();
+    assert_eq!(seed.output, OutputLayout::Portrait1080p);
+    assert_eq!(seed.assets.len(), 2);
+    assert_eq!(seed.assets[0].caption.as_deref(), Some("海辺の午後"));
+
+    // Settings-only duplication still omits edits and saved plan.
+    let settings_only = transact(&mut db, |tx| {
+        duplicate_project_with_options(
+            tx,
+            created.project,
+            DuplicateOptions {
+                name: Some("設定のみ"),
+                include_plan: false,
+                output: Some(OutputLayout::Square1080p),
+            },
+        )
+    })
+    .unwrap();
+    assert!(!settings_only.can_undo);
+    assert_eq!(settings_only.settings.output, OutputLayout::Square1080p);
+    assert!(matches!(
+        transact(&mut db, |tx| {
+            plan_header(tx, settings_only.project, settings_only.revision)
+        }),
+        Err(Error::MissingPlan)
+    ));
+
+    // Deleting the duplicated project leaves the original intact.
+    transact(&mut db, |tx| delete_project(tx, portrait.project)).unwrap();
+    assert_eq!(
+        transact(&mut db, |tx| {
+            saved_slots(tx, created.project, planned.revision, None, 10)
+        })
+        .unwrap(),
+        orig_slots
+    );
+}

@@ -33,7 +33,7 @@ WPF は、期待するモードのホストであることを確かめてから�
 | 分類 | 操作 | 内容 |
 | --- | --- | --- |
 | 接続 | `hello` | モードの確認 |
-| プロジェクト | `projects_page`、`project_get`、`project_create`、`project_duplicate`、`project_delete` | 一覧・取得・作成・複製（設定だけをコピー）・削除 |
+| プロジェクト | `projects_page`、`project_get`、`project_create`、`project_duplicate`、`project_delete` | 一覧・取得・作成・複製（任意の `include_plan:true` で選別結果・編集ごと複製、任意の `output` でアスペクト比切替可）・削除 |
 | 設定 | `project_settings` | 期間・枚数・上限（`per_month`・`per_day`・`per_event` は `null` で自動）・選出方針・人物優先・出力・表示秒数・切替・撮影日の表示・前後のスライド（テーマに `PhotoBlur` を含む）・写真の収め方・顔スマートクロップ（`smart_crop`）・動画元音声ミックス（`video_audio_mix`）・縦写真 2 枚並べ（`pair_portrait_photos`）・動き・ビートに合わせた切り替え・書き出しの画質・章タイトル（`chapters`）。`reselect:true` で選別し直すところまで 1 回で保存する |
 | 写真フォルダー | `local_sources_get`、`local_source_prepare`、`local_source_confirm`、`local_source_remove` | 登録できるかの確認、フォルダーの登録・再指定（確認 ID による 2 段階）、一覧から外す |
 | 走査と解析 | `scan_start`、`local_source_analysis_prepare`、`local_source_analysis_confirm` | 写真一覧の読み取り、件数を確認したうえでの解析の開始 |
@@ -44,7 +44,7 @@ WPF は、期待するモードのホストであることを確かめてから�
 | 編集 | `apply_edits`、`undo`、`redo` | 手動編集（キャプション・区切りスライド・個別秒数 `DurationMs`・切り抜き中心 `Focus`・動画開始位置 `VideoStartMs`・動画元音声 `VideoAudio`・連写の分離を含む）と履歴。`reselect:true` で選別し直すところまで 1 回で保存する |
 | エンコーダー | `encoder_get`、`encoder_configure` | FFmpeg 一式の状態（`soundtrack:true` は BGM を付けられる一式、`extended:true` はズーム・ビートに合わせた切り替え・動画素材・各種拡張演出も書き出せる一式）。通常版は同梱の `encoder\` を使い、`encoder_configure` は現在の状態を返すだけ |
 | 音楽 | `music_inspect`、`music_waveform`、`beat_cuts` | 選んだ音楽ファイル（MP3・M4A・FLAC・WAV）の形式と再生時間（ミリ秒）。パスやタグは返さない。`music_waveform` は 1〜5 曲の簡易波形バー配列（`0..=100`）と総再生時間を返す。`beat_cuts` はプレビュー用に、書き出しと同じ方法で曲を調べ、ビートに合わせた各写真の長さを返す |
-| ジョブ | `export_start`、`job_get`、`job_cancel`、`job_retry`、`jobs_page` | 書き出しの開始、走査・解析・書き出しの状態の取得・取り消し・再試行、保存されたジョブの一覧 |
+| ジョブ・書き出し | `export_start`、`export_photos`、`export_cover`、`job_get`、`job_cancel`、`job_retry`、`jobs_page` | MP4 書き出しの開始、選ばれた写真・動画の一括コピー（`export_photos`）、カバー画像 JPEG/PNG 保存（`export_cover`）、走査・解析・書き出しの状態取得・取消・再試行、保存されたジョブ一覧 |
 | 合成試験 | `demo_create` | 合成試験用のホストで、合成写真とプロジェクトを作る |
 
 個人用デスクトップは `project_create` に `select_folders:true` を渡します。新規ムービーの `settings.source_ids` は空配列で、素材は未選択です。`project_settings` に登録済みフォルダーの ID を配列で渡すと、その組み合わせをムービーの版に保存します。旧形式の設定ではこの項目が省略され、登録済みの全フォルダーが対象です。`catalog_page` に `project_id` を渡すと現在の設定で絞り込み、`project_candidates_page` は指定した選別版の設定を使います。
@@ -77,6 +77,8 @@ WPF は、期待するモードのホストであることを確かめてから�
 ## 書き出しとジョブ
 
 - `export_start` は、現在の版に保存された選別結果に対する明示的な操作です。確認が必要な項目が残っている場合は `selection_plan_needs_review` を返します。
+- `export_photos` は、`project_id`・`expected_revision`・`output_directory` を受け取り、保存済みの選別結果に含まれる写真・動画だけを保護対象ルート外のローカル／リムーバブルフォルダーへ再生順の連番付きファイル名で読み取り専用コピーします（既存ファイルは採番して上書きしません）。応答にはコピー件数（`copied`）のみを返し、パスは返しません。ジョブ実行中は `host_busy` を返します。
+- `export_cover` は、`project_id`・`expected_revision`・`output_path`（`.jpg`/`.jpeg`/`.png`）・`mode`（`opening_slide`・`photo_with_title`・`photo_only`）および任意の `slot`・`title`・`subtitle`・`theme` を受け取り、出力解像度（1080p）のカバー画像を生成して上書き禁止で保存します。応答は `width`・`height`・`format`・`bytes` です。ジョブ実行中は `host_busy` を返します。
 - `beat_cuts` は `export_start` と同じ `project_id`・`expected_revision`・`music_path`・`extra_music_paths`・`music_options` を受け取り、`photo_frames`（採用順の各写真の長さ、30 fps のフレーム数）、`tempo_bpm`（ビートがない曲では null）、`on_beat`（ビートに合わせた切り替えの数）を返します。曲をコピーして PCM にするため、WPF はこの操作に長めの時間切れを使います。ジョブの実行中は `host_busy` を返します。
 - `music_path` は Windows 標準のダイアログで選んだローカルの音楽ファイルで、省略するか null なら無音です。`extra_music_paths`（最大 4 曲）を続けて流し、`music_options`（`start_ms`・`volume_percent`（10〜200）・`loop_music`・任意の `crossfade_ms`（0〜5,000））で開始位置・音量・くり返し・複数曲のクロスフェードを指定します。ホストは要求の時点で曲をハッシュするため、WPF はこの操作に長めの時間切れを使います。BGM を付けられない一式では `encoder_soundtrack_required` を返します。
 - `music_waveform` は `music_path`・`extra_music_paths`・`bars`（16〜240）を受け取り、総再生時間（`duration_ms`）と正規化した音量バー配列（`peaks`、`0..=100`）を返します。曲をデコードするため、WPF は長めの時間切れを使います。

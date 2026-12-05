@@ -204,6 +204,7 @@ internal static class Labels
         "encoder_extended_required" =>
             "「ゆっくりズーム」「BGM のビートに合わせた切り替え」や動画素材を使うには、拡張版の動画作成ツール（FFmpeg）が必要です。拡張機能に対応したパッケージを使うか、これらの設定をオフにしてください。",
         "export_video_failed" => "動画素材を読み込めませんでした。動画ファイルが壊れていないか、対応形式（MP4・MOV）か確認してください。",
+        "cover_requires_photo" => "カバー画像には写真を選んでください（動画はそのままカバーにできません）。",
         _ => $"操作を完了できませんでした（エラーコード: {code}）。"
     };
 
@@ -236,6 +237,13 @@ internal static class Labels
         "Portrait1080p" => "縦長",
         "Square1080p" => "正方形",
         _ => "横長"
+    };
+
+    internal static string OutputWithRatio(string value) => value switch
+    {
+        "Portrait1080p" => "縦長 9:16",
+        "Square1080p" => "正方形 1:1",
+        _ => "横長 16:9"
     };
 
     internal static string SlideTheme(string value) => value switch

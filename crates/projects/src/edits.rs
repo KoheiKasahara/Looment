@@ -270,6 +270,51 @@ pub(crate) fn active_edits(
     Ok(replay(tx, project, edit)?.visible())
 }
 
+/// Collect the active edit chain as a single serialized batch for full project
+/// duplication. Returns `None` when no effective edits remain.
+pub(crate) fn snapshot_active_operations(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    edit: Option<Revision>,
+) -> Result<Option<Vec<u8>>, Error> {
+    let Some(head) = edit else {
+        return Ok(None);
+    };
+    let mut statement = tx.prepare(
+        "WITH RECURSIVE history(revision, parent_edit, operations) AS (
+            SELECT revision, parent_edit, operations FROM project_edit_batches
+            WHERE project_id = ?1 AND revision = ?2
+            UNION ALL
+            SELECT batch.revision, batch.parent_edit, batch.operations FROM project_edit_batches AS batch
+            JOIN history ON batch.revision = history.parent_edit
+            WHERE batch.project_id = ?1
+         )
+         SELECT operations FROM history ORDER BY revision",
+    )?;
+    let mut rows = statement.query(params![project.0, head.0])?;
+    let mut found = false;
+    let mut combined = Vec::new();
+    let mut state = EditState::default();
+    while let Some(row) = rows.next()? {
+        found = true;
+        let payload: Vec<u8> = row.get(0)?;
+        let operations: Vec<RecordedEdit> = serde_json::from_slice(&payload)?;
+        for operation in operations {
+            state
+                .apply(operation.clone())
+                .map_err(|_| Error::CorruptData)?;
+            combined.push(operation);
+        }
+    }
+    if !found {
+        return Err(Error::CorruptData);
+    }
+    if state.media.is_empty() && state.excluded_content.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::to_vec(&combined)?))
+}
+
 fn replay(
     tx: &Transaction<'_>,
     project: ProjectId,

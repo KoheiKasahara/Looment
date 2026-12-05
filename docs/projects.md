@@ -7,7 +7,7 @@
 - プロジェクトを作る・設定を変える・編集する・Undo/Redo する・選別し直すたびに、新しいプロジェクトの版（revision）を作ります。書き込みは、呼び出し側が期待する現在の版と一致する場合だけ行い、一致しなければ `project_revision_changed` を返します（WPF は画面を読み直し、編集を自動では再送しません）。
 - 失敗した操作は操作単位のセーブポイントで取り消し、ホストが外側のトランザクションをコミットしたときに確定します。
 - 名前だけを変更すると、選び直しをせずに保存済みの写真・順序・字幕・連写候補・確認事項を新しい版へ引き継ぎます。
-- プロジェクトの複製は設定だけをコピーし、名前の末尾に「のコピー」を付けます。削除はプロジェクトの記録だけを消し、写真やカタログの解析結果は残します。削除したプロジェクトの ID は再利用しません。
+- プロジェクトの複製（`duplicate_project`／`duplicate_project_with_options`）は、設定だけのコピーに加えて、`include_plan:true` で有効な手動編集チェーンと保存済みの選別結果（枠・キャプション・区切り・連写候補・確認事項）ごと新しいプロジェクトへ複製できます。任意の `output` を指定するとアスペクト比（16:9・9:16・1:1）を切り替えつつ `PlanHeader.output` と `settings_sha256` を更新し、複製直後からプレビュー・書き出しができます。削除はプロジェクトの記録だけを消し、写真やカタログの解析結果は残します。削除したプロジェクトの ID は再利用しません。
 - スキーマの版は `project_schema` で管理します（現在 4）。古い版のデータは開くときに移行し、過去の選別結果と編集はそのまま読めます。
 
 ## 設定
@@ -83,7 +83,7 @@
 | API | 用途 |
 | --- | --- |
 | `project_page`・`current_project`・`get_revision` | プロジェクトの一覧、現在の版、過去の版 |
-| `create_project`・`update_settings`・`duplicate_project`・`delete_project` | 作成・設定の更新・複製・削除 |
+| `create_project`・`update_settings`・`duplicate_project`・`duplicate_project_with_options`・`delete_project` | 作成・設定の更新・複製（設定のみ、または選別結果・編集・別アスペクト比指定込み）・削除 |
 | `apply_edits`・`edits_at`・`undo`・`redo` | 手動編集の適用と履歴 |
 | `regenerate`・`plan_header` | 選別し直しと、保存済みの選別結果の概要 |
 | `saved_slots`・`review_page` | 採用順と「確認が必要」の項目をページで読む（1 回 500 件まで） |

@@ -228,6 +228,37 @@ struct MusicWaveformArg {
     bars: Option<u32>,
 }
 
+#[derive(Deserialize)]
+struct ExportPhotosArg {
+    #[serde(flatten)]
+    project: RevisionArgs,
+    output_directory: PathBuf,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CoverMode {
+    OpeningSlide,
+    PhotoWithTitle,
+    PhotoOnly,
+}
+
+#[derive(Deserialize)]
+struct ExportCoverArg {
+    #[serde(flatten)]
+    project: RevisionArgs,
+    output_path: PathBuf,
+    mode: CoverMode,
+    #[serde(default)]
+    slot: Option<u32>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    subtitle: Option<String>,
+    #[serde(default)]
+    theme: Option<projects::SlideTheme>,
+}
+
 enum Work {
     Scan {
         source: SourceId,
@@ -658,6 +689,28 @@ impl Host {
                     },
                     None,
                 )
+            }
+            "export_photos" => {
+                let arg: ExportPhotosArg = request.decode()?;
+                if self.active.is_some() {
+                    return Err(Fault::new("host_busy"));
+                }
+                validate_native_path(&arg.output_directory)?;
+                let worker = Arc::clone(&self.worker);
+                let base_protected = self.protected.clone();
+                let core = self.core()?;
+                export_selected_photos(core, &worker, base_protected, &arg)
+            }
+            "export_cover" => {
+                let arg: ExportCoverArg = request.decode()?;
+                if self.active.is_some() {
+                    return Err(Fault::new("host_busy"));
+                }
+                validate_cover_output(&arg.output_path)?;
+                let worker = Arc::clone(&self.worker);
+                let base_protected = self.protected.clone();
+                let core = self.core()?;
+                export_cover(core, &worker, base_protected, &arg)
             }
             "beat_cuts" => {
                 let arg: BeatCutsArg = request.decode()?;
@@ -1300,39 +1353,42 @@ fn render_plan(seed: ManifestSeed) -> RenderPlan {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn export(
-    core: &mut Core,
-    worker: &MediaWorker,
-    directory: Option<&Path>,
+const ES_CONTINUOUS: u32 = 0x8000_0000;
+const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetThreadExecutionState(es_flags: u32) -> u32;
+}
+
+/// Prevents Windows idle sleep on the current export thread until dropped.
+struct SleepGuard {
+    active: bool,
+}
+
+impl SleepGuard {
+    fn prevent_sleep() -> Self {
+        let previous = unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+        Self {
+            active: previous != 0,
+        }
+    }
+}
+
+impl Drop for SleepGuard {
+    fn drop(&mut self) {
+        if self.active {
+            unsafe {
+                SetThreadExecutionState(ES_CONTINUOUS);
+            }
+        }
+    }
+}
+
+fn collect_protected_roots(
+    core: &Core,
     mut protected: Vec<ProtectedRoot>,
-    output: &Path,
-    music: &[PathBuf],
-    plan: RenderPlan,
-    signal: &Signal,
-) -> Result<()> {
-    if signal.cancelled() {
-        return Err(Fault::new("job_cancelled"));
-    }
-    core.require_project(projects::ProjectId(plan.project_id))?;
-    if plan.slots.iter().any(|slot| {
-        !core.content_allowed(
-            None,
-            ExactContent {
-                byte_length: slot.byte_length,
-                sha256: slot.sha256,
-                byte_variant: slot.byte_variant,
-            },
-        )
-    }) {
-        return Err(Fault::new(if core.personal_local() {
-            "source_unavailable"
-        } else {
-            "demo_scope_invalid"
-        }));
-    }
-    let encoder = VerifiedEncoder::open(directory.ok_or_else(|| Fault::new("encoder_unverified"))?)
-        .map_err(|_| Fault::new("encoder_unverified"))?;
+) -> Result<Vec<ProtectedRoot>> {
     // Only the strict catalog supplies roots; non-native rows are lexical-only.
     let mut after = None;
     loop {
@@ -1358,6 +1414,310 @@ fn export(
             return Err(Fault::new("demo_scope_invalid"));
         }
     }
+    Ok(protected)
+}
+
+fn approve_source_location(
+    core: &Core,
+    worker: &MediaWorker,
+    key: projects::AssetKey,
+    evidence: ExactContent,
+    lease: &mut Option<looment_catalog::SyntheticLease>,
+) -> Result<renderer::SourceLocation> {
+    if !core.content_allowed(None, evidence) {
+        return Err(Fault::new(if core.personal_local() {
+            "source_unavailable"
+        } else {
+            "demo_scope_invalid"
+        }));
+    }
+    let media = MediaId(key.media_id);
+    let revision = RevisionId(key.revision_id);
+    let approved = if core.personal_local() {
+        core.catalog
+            .approve_selected_source(worker, media, revision, evidence)
+    } else {
+        core.catalog
+            .approve_render_source(worker, media, revision, evidence)
+    }
+    .map_err(|_| Fault::new("source_unavailable"))?;
+    if !core.content_allowed(Some(&approved.source_id), evidence) {
+        return Err(Fault::new("source_unavailable"));
+    }
+    if let Some(scope) = &core.scope
+        && approved.source_id.0 == scope.source
+        && lease.is_none()
+    {
+        *lease = Some(
+            core.workspace
+                .pin_source(&scope.directory, &scope.files)
+                .map_err(|_| Fault::new("source_unavailable"))?,
+        );
+    }
+    Ok(renderer::SourceLocation {
+        approved_root: approved.root,
+        relative_file: approved.relative,
+        identity: Some(renderer::SourceIdentity {
+            root: approved.root_identity,
+            file: approved.identity,
+        }),
+    })
+}
+
+fn load_export_seed(
+    core: &mut Core,
+    project: &RevisionArgs,
+) -> Result<(projects::ProjectSettings, ManifestSeed)> {
+    core.require_project(project.project_id)?;
+    core.catalog
+        .project_transaction(|tx| -> Result<(projects::ProjectSettings, ManifestSeed)> {
+            let current = projects::current_project(tx, project.project_id)?;
+            if current.revision != project.expected_revision {
+                return Err(projects::Error::ProjectChanged {
+                    current: current.revision,
+                }
+                .into());
+            }
+            let _ = projects::plan_header(tx, current.project, current.revision)?;
+            let seed = projects::manifest_seed(tx, current.project, current.revision)?;
+            Ok((current.settings, seed))
+        })
+}
+
+fn export_selected_photos(
+    core: &mut Core,
+    worker: &MediaWorker,
+    base_protected: Vec<ProtectedRoot>,
+    arg: &ExportPhotosArg,
+) -> Result<Value> {
+    let (_settings, seed) = load_export_seed(core, &arg.project)?;
+    let protected = collect_protected_roots(core, base_protected)?;
+    let mut lease = None;
+    let mut items = Vec::with_capacity(seed.assets.len());
+    for asset in &seed.assets {
+        let evidence = ExactContent {
+            byte_length: asset.content.byte_length,
+            sha256: asset.content.sha256,
+            byte_variant: asset.content.byte_variant,
+        };
+        let location = approve_source_location(core, worker, asset.source, evidence, &mut lease)?;
+        items.push(renderer::SelectedFileExport {
+            position: asset.slot,
+            byte_length: evidence.byte_length,
+            sha256: evidence.sha256,
+            capture_date: asset.capture.map(|c| (c.day.year, c.day.month, c.day.day)),
+            location,
+        });
+    }
+    let copied = renderer::export_selected_files(
+        core.workspace.render_path(),
+        &arg.output_directory,
+        &protected,
+        &items,
+    )
+    .map_err(render_fault)?;
+    Ok(json!({ "copied": copied }))
+}
+
+fn export_cover(
+    core: &mut Core,
+    worker: &MediaWorker,
+    base_protected: Vec<ProtectedRoot>,
+    arg: &ExportCoverArg,
+) -> Result<Value> {
+    let (settings, seed) = load_export_seed(core, &arg.project)?;
+    let protected = collect_protected_roots(core, base_protected)?;
+    let preset = match seed.output {
+        OutputLayout::Landscape1080p => renderer::Preset::Landscape1080p,
+        OutputLayout::Portrait1080p => renderer::Preset::Portrait1080p,
+        OutputLayout::Square1080p => renderer::Preset::Square1080p,
+    };
+    let fit = match seed.photo_fit {
+        projects::PhotoFit::Letterbox => renderer::PhotoFit::Letterbox,
+        projects::PhotoFit::BlurredBackground => renderer::PhotoFit::BlurredBackground,
+        projects::PhotoFit::Fill => renderer::PhotoFit::Fill,
+    };
+    let map_theme = |theme: projects::SlideTheme| match theme {
+        projects::SlideTheme::Dark => renderer::SlideTheme::Dark,
+        projects::SlideTheme::Warm => renderer::SlideTheme::Warm,
+        projects::SlideTheme::Forest => renderer::SlideTheme::Forest,
+        projects::SlideTheme::PhotoBlur => renderer::SlideTheme::PhotoBlur,
+    };
+
+    let mut lease = None;
+    let resolve_photo = |core: &mut Core,
+                         lease: &mut Option<looment_catalog::SyntheticLease>,
+                         requested: Option<u32>,
+                         required: bool|
+     -> Result<Option<renderer::CoverPhoto>> {
+        let chosen = if let Some(slot_index) = requested {
+            let asset = seed
+                .assets
+                .get(slot_index as usize)
+                .ok_or_else(|| Fault::new("invalid_request"))?;
+            let rev = RevisionId(asset.source.revision_id);
+            if core.catalog.revision_format(rev)? == Some(looment_catalog::MediaFormat::Video) {
+                if required {
+                    return Err(Fault::new("cover_requires_photo"));
+                }
+                None
+            } else {
+                Some(asset)
+            }
+        } else {
+            let mut found = None;
+            for asset in &seed.assets {
+                let rev = RevisionId(asset.source.revision_id);
+                if core.catalog.revision_format(rev)? != Some(looment_catalog::MediaFormat::Video) {
+                    found = Some(asset);
+                    break;
+                }
+            }
+            if found.is_none() && required {
+                return Err(Fault::new("cover_requires_photo"));
+            }
+            found
+        };
+        let Some(asset) = chosen else {
+            return Ok(None);
+        };
+        let evidence = ExactContent {
+            byte_length: asset.content.byte_length,
+            sha256: asset.content.sha256,
+            byte_variant: asset.content.byte_variant,
+        };
+        let location = approve_source_location(core, worker, asset.source, evidence, lease)?;
+        let focus = match asset.focus {
+            Some(point) => Some((point.x, point.y)),
+            None if seed.smart_crop && seed.photo_fit == projects::PhotoFit::Fill => {
+                crate::people::face_focus(&mut core.catalog, RevisionId(asset.source.revision_id))
+                    .ok()
+                    .flatten()
+            }
+            None => None,
+        };
+        Ok(Some(renderer::CoverPhoto {
+            location,
+            byte_length: evidence.byte_length,
+            sha256: evidence.sha256,
+            focus,
+        }))
+    };
+
+    let default_title = seed
+        .opening_slide
+        .as_ref()
+        .map(|s| s.title.as_str())
+        .unwrap_or(settings.name.as_str());
+    let default_subtitle = seed
+        .opening_slide
+        .as_ref()
+        .map(|s| s.subtitle.as_str())
+        .unwrap_or("");
+    let title = arg
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_title)
+        .to_owned();
+    let subtitle = arg
+        .subtitle
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or(default_subtitle)
+        .to_owned();
+
+    let spec = match arg.mode {
+        CoverMode::OpeningSlide => {
+            let theme = map_theme(
+                arg.theme
+                    .or_else(|| seed.opening_slide.as_ref().map(|s| s.theme))
+                    .unwrap_or(projects::SlideTheme::Dark),
+            );
+            let backdrop = if theme == renderer::SlideTheme::PhotoBlur {
+                resolve_photo(core, &mut lease, arg.slot, false)?
+            } else {
+                None
+            };
+            renderer::CoverSpec::OpeningSlide {
+                slide: renderer::TitleSlide {
+                    title,
+                    subtitle,
+                    duration_ms: 3000,
+                    theme,
+                },
+                backdrop,
+            }
+        }
+        CoverMode::PhotoWithTitle => {
+            let photo = resolve_photo(core, &mut lease, arg.slot, true)?
+                .ok_or_else(|| Fault::new("cover_requires_photo"))?;
+            renderer::CoverSpec::PhotoWithTitle {
+                photo,
+                title,
+                subtitle,
+            }
+        }
+        CoverMode::PhotoOnly => {
+            let photo = resolve_photo(core, &mut lease, arg.slot, true)?
+                .ok_or_else(|| Fault::new("cover_requires_photo"))?;
+            renderer::CoverSpec::PhotoOnly { photo }
+        }
+    };
+
+    let result = renderer::export_cover_image(
+        core.workspace.render_path(),
+        &arg.output_path,
+        &protected,
+        preset,
+        fit,
+        spec,
+    )
+    .map_err(render_fault)?;
+    Ok(json!({
+        "width": result.width,
+        "height": result.height,
+        "format": result.format.code(),
+        "bytes": result.bytes
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn export(
+    core: &mut Core,
+    worker: &MediaWorker,
+    directory: Option<&Path>,
+    protected: Vec<ProtectedRoot>,
+    output: &Path,
+    music: &[PathBuf],
+    plan: RenderPlan,
+    signal: &Signal,
+) -> Result<()> {
+    let _sleep_guard = SleepGuard::prevent_sleep();
+    if signal.cancelled() {
+        return Err(Fault::new("job_cancelled"));
+    }
+    core.require_project(projects::ProjectId(plan.project_id))?;
+    if plan.slots.iter().any(|slot| {
+        !core.content_allowed(
+            None,
+            ExactContent {
+                byte_length: slot.byte_length,
+                sha256: slot.sha256,
+                byte_variant: slot.byte_variant,
+            },
+        )
+    }) {
+        return Err(Fault::new(if core.personal_local() {
+            "source_unavailable"
+        } else {
+            "demo_scope_invalid"
+        }));
+    }
+    let encoder = VerifiedEncoder::open(directory.ok_or_else(|| Fault::new("encoder_unverified"))?)
+        .map_err(|_| Fault::new("encoder_unverified"))?;
+    let protected = collect_protected_roots(core, protected)?;
     let renderer = Renderer::new(core.workspace.render_path(), encoder).map_err(render_fault)?;
     let sources: Vec<_> = plan
         .slots
@@ -1465,6 +1825,18 @@ fn validate_output(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn validate_cover_output(path: &Path) -> Result<()> {
+    validate_native_path(path)?;
+    if !path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("jpg")
+            || extension.eq_ignore_ascii_case("jpeg")
+            || extension.eq_ignore_ascii_case("png")
+    }) {
+        return Err(Fault::new("export_path_unsafe"));
+    }
+    Ok(())
+}
+
 fn validate_native_path(path: &Path) -> Result<()> {
     let mut components = path.components();
     if !matches!(components.next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_)))
@@ -1478,4 +1850,16 @@ fn validate_native_path(path: &Path) -> Result<()> {
         return Err(Fault::new("export_path_unsafe"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sleep_guard_acquires_and_releases_execution_state() {
+        let guard = SleepGuard::prevent_sleep();
+        assert!(guard.active);
+        drop(guard);
+    }
 }

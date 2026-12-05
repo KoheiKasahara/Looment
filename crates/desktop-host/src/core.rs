@@ -67,6 +67,10 @@ struct DuplicateProjectArgs {
     project_id: ProjectId,
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    include_plan: bool,
+    #[serde(default)]
+    output: Option<projects::OutputLayout>,
 }
 
 #[derive(Deserialize)]
@@ -1022,15 +1026,21 @@ impl Core {
             "project_duplicate" => {
                 let args: DuplicateProjectArgs = request.decode()?;
                 self.require_project(args.project_id)?;
-                let project = self.catalog.project_transaction(|tx| {
-                    projects::duplicate_project(tx, args.project_id, args.name.as_deref())
-                        .map_err(Fault::from)
+                let (project_id, reply) = self.catalog.project_transaction(|tx| -> Result<_> {
+                    let project = projects::duplicate_project_with_options(
+                        tx,
+                        args.project_id,
+                        projects::DuplicateOptions {
+                            name: args.name.as_deref(),
+                            include_plan: args.include_plan,
+                            output: args.output,
+                        },
+                    )?;
+                    let reply = view(tx, project.project)?;
+                    Ok((project.project.0, reply))
                 })?;
-                self.project_ids.insert(project.project.0);
-                Ok(json!(ProjectView {
-                    project,
-                    plan: None
-                }))
+                self.project_ids.insert(project_id);
+                Ok(reply)
             }
             "project_delete" => {
                 let args: ProjectArgs = request.decode()?;

@@ -27,7 +27,9 @@
         "type": "object",
         "properties": {
           "project_id": {"type":"integer","minimum":1},
-          "name": {"anyOf":[{"type":"string","minLength":1,"maxLength":120},{"type":"null"}]}
+          "name": {"anyOf":[{"type":"string","minLength":1,"maxLength":120},{"type":"null"}]},
+          "include_plan": {"type":"boolean"},
+          "output": {"anyOf":[{"$ref":"#/$defs/Layout"},{"type":"null"}]}
         },
         "required": ["project_id"],
         "additionalProperties": false
@@ -249,6 +251,37 @@
         "additionalProperties": false
       },
       "reply": {"$ref":"#/$defs/Job"}
+    },
+    "export_photos": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "project_id": {"type":"integer","minimum":1},
+          "expected_revision": {"type":"integer","minimum":1},
+          "output_directory": {"type":"string","minLength":1,"maxLength":32767}
+        },
+        "required": ["project_id","expected_revision","output_directory"],
+        "additionalProperties": false
+      },
+      "reply": {"$ref":"#/$defs/PhotosExport"}
+    },
+    "export_cover": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "project_id": {"type":"integer","minimum":1},
+          "expected_revision": {"type":"integer","minimum":1},
+          "output_path": {"type":"string","minLength":1,"maxLength":32767},
+          "mode": {"enum":["opening_slide","photo_with_title","photo_only"]},
+          "slot": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
+          "title": {"anyOf":[{"type":"string","maxLength":80},{"type":"null"}]},
+          "subtitle": {"anyOf":[{"type":"string","maxLength":120},{"type":"null"}]},
+          "theme": {"anyOf":[{"$ref":"#/$defs/SlideTheme"},{"type":"null"}]}
+        },
+        "required": ["project_id","expected_revision","output_path","mode"],
+        "additionalProperties": false
+      },
+      "reply": {"$ref":"#/$defs/CoverExport"}
     },
     "music_inspect": {
       "args": {
@@ -1244,7 +1277,9 @@
             "local_source_prepare",
             "local_source_confirm",
             "local_source_analysis_prepare",
-            "local_source_analysis_confirm"
+            "local_source_analysis_confirm",
+            "export_photos",
+            "export_cover"
           ]
         },
         "args": {"type":"object"}
@@ -1407,6 +1442,14 @@
         {
           "if":{"properties":{"op":{"const":"local_source_analysis_confirm"}}},
           "then":{"properties":{"args":{"$ref":"#/x-operations/local_source_analysis_confirm/args"}}}
+        },
+        {
+          "if":{"properties":{"op":{"const":"export_photos"}}},
+          "then":{"properties":{"args":{"$ref":"#/x-operations/export_photos/args"}}}
+        },
+        {
+          "if":{"properties":{"op":{"const":"export_cover"}}},
+          "then":{"properties":{"args":{"$ref":"#/x-operations/export_cover/args"}}}
         }
       ]
     },
@@ -1496,6 +1539,23 @@
       "type": "object",
       "properties": {"deleted":{"type":"boolean"}},
       "required": ["deleted"],
+      "additionalProperties": false
+    },
+    "PhotosExport": {
+      "type": "object",
+      "properties": {"copied":{"type":"integer","minimum":1}},
+      "required": ["copied"],
+      "additionalProperties": false
+    },
+    "CoverExport": {
+      "type": "object",
+      "properties": {
+        "width": {"type":"integer","minimum":1},
+        "height": {"type":"integer","minimum":1},
+        "format": {"enum":["jpeg","png"]},
+        "bytes": {"type":"integer","minimum":1}
+      },
+      "required": ["width","height","format","bytes"],
       "additionalProperties": false
     }
   }
