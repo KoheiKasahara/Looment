@@ -6,7 +6,6 @@
 //! linked by name (windows-sys has no Media Foundation bindings) and its COM
 //! interfaces are declared here with only the vtable slots that are called.
 
-use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::null_mut;
