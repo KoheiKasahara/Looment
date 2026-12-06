@@ -6,14 +6,16 @@
 //! linked by name (windows-sys has no Media Foundation bindings) and its COM
 //! interfaces are declared here with only the vtable slots that are called.
 
-use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::null_mut;
 
 use windows_sys::core::{GUID, HRESULT};
 
-use crate::{Skip, com::Apartment};
+use crate::{
+    Skip,
+    com::{Apartment, Com, Unknown, UnknownVtbl},
+};
 
 #[link(name = "mfplat.dll", kind = "raw-dylib", modifiers = "+verbatim")]
 unsafe extern "system" {
@@ -50,15 +52,6 @@ const MF_MT_DEFAULT_STRIDE: GUID = GUID::from_u128(0x644b4e48_1e02_4516_b0eb_c01
 const MF_MEDIA_TYPE_VIDEO: GUID = GUID::from_u128(0x73646976_0000_0010_8000_00aa00389b71);
 const MF_VIDEO_FORMAT_RGB32: GUID = GUID::from_u128(0x00000016_0000_0010_8000_00aa00389b71);
 const GUID_NULL: GUID = GUID::from_u128(0);
-
-type Unknown = *mut c_void;
-
-#[repr(C)]
-struct UnknownVtbl {
-    query_interface: unsafe extern "system" fn(Unknown, *const GUID, *mut Unknown) -> HRESULT,
-    add_ref: unsafe extern "system" fn(Unknown) -> u32,
-    release: unsafe extern "system" fn(Unknown) -> u32,
-}
 
 /// IMFAttributes, slots 0..=24 (IMFMediaType and IMFSample derive from it).
 #[repr(C)]
@@ -151,24 +144,6 @@ struct PropVariant {
     padding: i64,
 }
 
-struct Com(Unknown);
-
-impl Com {
-    fn vtbl<T>(&self) -> &T {
-        // SAFETY: a COM object starts with a pointer to its vtable; callers
-        // only name the interface this pointer was obtained for.
-        unsafe { &**(self.0 as *const *const T) }
-    }
-}
-
-impl Drop for Com {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe { (self.vtbl::<UnknownVtbl>().release)(self.0) };
-        }
-    }
-}
-
 struct Session;
 
 impl Drop for Session {
@@ -198,50 +173,62 @@ pub(crate) fn decode_frame(path: &Path, position_100ns: i64) -> Result<(u32, u32
 
         let mut raw = null_mut();
         check(MFCreateAttributes(&mut raw, 1))?;
-        let attributes = Com(raw);
+        let attributes = Com::from_raw(raw)?;
         check((attributes.vtbl::<AttributesVtbl>().set_uint32)(
-            attributes.0,
+            attributes.as_raw(),
             &MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,
             1,
         ))?;
         let mut raw = null_mut();
         check(MFCreateSourceReaderFromURL(
             wide.as_ptr(),
-            attributes.0,
+            attributes.as_raw(),
             &mut raw,
         ))?;
-        let reader = Com(raw);
+        let reader = Com::from_raw(raw)?;
         let calls = reader.vtbl::<ReaderVtbl>();
-        check((calls.set_stream_selection)(reader.0, ALL_STREAMS, 0))?;
         check((calls.set_stream_selection)(
-            reader.0,
+            reader.as_raw(),
+            ALL_STREAMS,
+            0,
+        ))?;
+        check((calls.set_stream_selection)(
+            reader.as_raw(),
             FIRST_VIDEO_STREAM,
             1,
         ))?;
 
         let mut raw = null_mut();
         check(MFCreateMediaType(&mut raw))?;
-        let wanted = Com(raw);
+        let wanted = Com::from_raw(raw)?;
         let set_guid = wanted.vtbl::<AttributesVtbl>().set_guid;
-        check(set_guid(wanted.0, &MF_MT_MAJOR_TYPE, &MF_MEDIA_TYPE_VIDEO))?;
-        check(set_guid(wanted.0, &MF_MT_SUBTYPE, &MF_VIDEO_FORMAT_RGB32))?;
+        check(set_guid(
+            wanted.as_raw(),
+            &MF_MT_MAJOR_TYPE,
+            &MF_MEDIA_TYPE_VIDEO,
+        ))?;
+        check(set_guid(
+            wanted.as_raw(),
+            &MF_MT_SUBTYPE,
+            &MF_VIDEO_FORMAT_RGB32,
+        ))?;
         check((calls.set_current_media_type)(
-            reader.0,
+            reader.as_raw(),
             FIRST_VIDEO_STREAM,
             null_mut(),
-            wanted.0,
+            wanted.as_raw(),
         ))?;
 
         let mut raw = null_mut();
         check((calls.get_current_media_type)(
-            reader.0,
+            reader.as_raw(),
             FIRST_VIDEO_STREAM,
             &mut raw,
         ))?;
-        let current = Com(raw);
+        let current = Com::from_raw(raw)?;
         let mut size = 0_u64;
         check((current.vtbl::<AttributesVtbl>().get_uint64)(
-            current.0,
+            current.as_raw(),
             &MF_MT_FRAME_SIZE,
             &mut size,
         ))?;
@@ -252,7 +239,7 @@ pub(crate) fn decode_frame(path: &Path, position_100ns: i64) -> Result<(u32, u32
         }
         let mut stride_raw = 0_u32;
         let stride = if (current.vtbl::<AttributesVtbl>().get_uint32)(
-            current.0,
+            current.as_raw(),
             &MF_MT_DEFAULT_STRIDE,
             &mut stride_raw,
         ) == 0
@@ -273,14 +260,14 @@ pub(crate) fn decode_frame(path: &Path, position_100ns: i64) -> Result<(u32, u32
                 padding: 0,
             };
             // A failed seek still lets the first frame stand in.
-            let _ = (calls.set_current_position)(reader.0, &GUID_NULL, &position);
+            let _ = (calls.set_current_position)(reader.as_raw(), &GUID_NULL, &position);
         }
 
         for _ in 0..240 {
             let (mut index, mut flags, mut time) = (0, 0, 0);
             let mut raw = null_mut();
             check((calls.read_sample)(
-                reader.0,
+                reader.as_raw(),
                 FIRST_VIDEO_STREAM,
                 0,
                 &mut index,
@@ -294,23 +281,24 @@ pub(crate) fn decode_frame(path: &Path, position_100ns: i64) -> Result<(u32, u32
             if raw.is_null() {
                 continue;
             }
-            let sample = Com(raw);
+            let sample = Com::from_raw(raw)?;
             let mut raw = null_mut();
             check((sample.vtbl::<SampleVtbl>().convert_to_contiguous_buffer)(
-                sample.0, &mut raw,
+                sample.as_raw(),
+                &mut raw,
             ))?;
-            let buffer = Com(raw);
+            let buffer = Com::from_raw(raw)?;
             let buffer_calls = buffer.vtbl::<BufferVtbl>();
             let (mut data, mut max, mut length) = (null_mut(), 0, 0);
             check((buffer_calls.lock)(
-                buffer.0,
+                buffer.as_raw(),
                 &mut data,
                 &mut max,
                 &mut length,
             ))?;
             let needed =
                 stride.unsigned_abs() as usize * (height as usize - 1) + width as usize * 4;
-            let result = if data.is_null() || (length as usize) < needed {
+            let result = if data.is_null() || length > max || (length as usize) < needed {
                 Err(Skip::Malformed)
             } else {
                 let source = std::slice::from_raw_parts(data, length as usize);
@@ -332,7 +320,7 @@ pub(crate) fn decode_frame(path: &Path, position_100ns: i64) -> Result<(u32, u32
                 }
                 Ok((width, height, rgb))
             };
-            (buffer_calls.unlock)(buffer.0);
+            (buffer_calls.unlock)(buffer.as_raw());
             return result;
         }
         Err(Skip::Malformed)

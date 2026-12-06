@@ -13,7 +13,11 @@ use image::RgbImage;
 use windows_sys::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows_sys::core::{GUID, HRESULT};
 
-use crate::{OsDecoded, Skip, com::Apartment, normalize};
+use crate::{
+    OsDecoded, Skip,
+    com::{Apartment, Com, Unknown, UnknownVtbl},
+    normalize,
+};
 
 const CLSID_WIC_IMAGING_FACTORY: GUID = GUID::from_u128(0xcacaf262_9370_4615_a13b_9f5539da4c0a);
 const IID_IWIC_IMAGING_FACTORY: GUID = GUID::from_u128(0xec5ec8a9_c395_4314_9c77_54d7a935ff70);
@@ -29,15 +33,6 @@ const IID_IWIC_BITMAP_SOURCE_TRANSFORM: GUID =
 const VT_UI2: u16 = 18;
 /// The codec is missing: WINCODEC_ERR_COMPONENTNOTFOUND.
 const WINCODEC_ERR_COMPONENTNOTFOUND: HRESULT = 0x88982F50_u32 as HRESULT;
-
-type Unknown = *mut c_void;
-
-#[repr(C)]
-struct UnknownVtbl {
-    query_interface: unsafe extern "system" fn(Unknown, *const GUID, *mut Unknown) -> HRESULT,
-    add_ref: unsafe extern "system" fn(Unknown) -> u32,
-    release: unsafe extern "system" fn(Unknown) -> u32,
-}
 
 /// IWICImagingFactory, slots 0..=14.
 #[repr(C)]
@@ -167,25 +162,6 @@ struct ConverterVtbl {
         unsafe extern "system" fn(Unknown, Unknown, *const GUID, i32, Unknown, f64, i32) -> HRESULT,
 }
 
-/// An owned COM pointer released on drop.
-struct Com(Unknown);
-
-impl Com {
-    fn vtbl<T>(&self) -> &T {
-        // SAFETY: every COM object begins with a pointer to its vtable; the
-        // caller names the interface this pointer was obtained for.
-        unsafe { &**(self.0 as *const *const T) }
-    }
-}
-
-impl Drop for Com {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe { (self.vtbl::<UnknownVtbl>().release)(self.0) };
-        }
-    }
-}
-
 fn check(result: HRESULT) -> Result<(), Skip> {
     match result {
         0 => Ok(()),
@@ -235,30 +211,31 @@ pub(crate) fn decode_source(
         {
             return Err(Skip::CodecUnavailable);
         }
-        let factory = Com(raw);
+        let factory = Com::from_raw(raw)?;
         let mut raw = null_mut();
         check((factory.vtbl::<FactoryVtbl>().create_stream)(
-            factory.0, &mut raw,
+            factory.as_raw(),
+            &mut raw,
         ))?;
-        let stream = Com(raw);
+        let stream = Com::from_raw(raw)?;
         check((stream.vtbl::<StreamVtbl>().initialize_from_memory)(
-            stream.0,
+            stream.as_raw(),
             bytes.as_ptr(),
             length,
         ))?;
         let mut raw = null_mut();
         // WICDecodeMetadataCacheOnDemand = 0; no preferred vendor.
         check((factory.vtbl::<FactoryVtbl>().create_decoder_from_stream)(
-            factory.0,
-            stream.0,
+            factory.as_raw(),
+            stream.as_raw(),
             std::ptr::null(),
             0,
             &mut raw,
         ))?;
-        let decoder = Com(raw);
+        let decoder = Com::from_raw(raw)?;
         let mut frames = 0;
         check((decoder.vtbl::<DecoderVtbl>().get_frame_count)(
-            decoder.0,
+            decoder.as_raw(),
             &mut frames,
         ))?;
         if frames == 0 {
@@ -266,9 +243,11 @@ pub(crate) fn decode_source(
         }
         let mut raw = null_mut();
         check((decoder.vtbl::<DecoderVtbl>().get_frame)(
-            decoder.0, 0, &mut raw,
+            decoder.as_raw(),
+            0,
+            &mut raw,
         ))?;
-        let frame = Com(raw);
+        let frame = Com::from_raw(raw)?;
         let thumbnail;
         // The frame's metadata describes the frame, not its thumbnail.
         let reported_orientation = match request {
@@ -277,18 +256,21 @@ pub(crate) fn decode_source(
         };
         let source = if request == Source::EmbeddedThumbnail {
             let mut raw = null_mut();
-            check((frame.vtbl::<FrameVtbl>().get_thumbnail)(frame.0, &mut raw))?;
+            check((frame.vtbl::<FrameVtbl>().get_thumbnail)(
+                frame.as_raw(),
+                &mut raw,
+            ))?;
             if raw.is_null() {
                 return Err(Skip::Malformed);
             }
-            thumbnail = Com(raw);
+            thumbnail = Com::from_raw(raw)?;
             &thumbnail
         } else {
             &frame
         };
         let (mut width, mut height) = (0, 0);
         check((source.vtbl::<SourceVtbl>().get_size)(
-            source.0,
+            source.as_raw(),
             &mut width,
             &mut height,
         ))?;
@@ -323,13 +305,14 @@ pub(crate) fn decode_source(
         }
         let mut raw = null_mut();
         check((factory.vtbl::<FactoryVtbl>().create_format_converter)(
-            factory.0, &mut raw,
+            factory.as_raw(),
+            &mut raw,
         ))?;
-        let converter = Com(raw);
+        let converter = Com::from_raw(raw)?;
         // WICBitmapDitherTypeNone = 0, WICBitmapPaletteTypeCustom = 0.
         check((converter.vtbl::<ConverterVtbl>().initialize)(
-            converter.0,
-            source.0,
+            converter.as_raw(),
+            source.as_raw(),
             &GUID_WIC_PIXEL_FORMAT_24BPP_RGB,
             0,
             null_mut(),
@@ -337,7 +320,7 @@ pub(crate) fn decode_source(
             0,
         ))?;
         check((converter.vtbl::<SourceVtbl>().get_size)(
-            converter.0,
+            converter.as_raw(),
             &mut width,
             &mut height,
         ))?;
@@ -352,7 +335,7 @@ pub(crate) fn decode_source(
             .map_err(|_| Skip::WorkerBudget)?;
         buffer.resize(size as usize, 0);
         check((converter.vtbl::<SourceVtbl>().copy_pixels)(
-            converter.0,
+            converter.as_raw(),
             std::ptr::null(),
             stride,
             size,
@@ -380,7 +363,7 @@ fn reduced_rgb(frame: &Com, target: (u32, u32)) -> Option<RgbImage> {
     unsafe {
         let mut raw = null_mut();
         check((frame.vtbl::<UnknownVtbl>().query_interface)(
-            frame.0,
+            frame.as_raw(),
             &IID_IWIC_BITMAP_SOURCE_TRANSFORM,
             &mut raw,
         ))
@@ -388,11 +371,11 @@ fn reduced_rgb(frame: &Com, target: (u32, u32)) -> Option<RgbImage> {
         if raw.is_null() {
             return None;
         }
-        let transform = Com(raw);
+        let transform = Com::from_raw(raw).ok()?;
         let vtbl = transform.vtbl::<SourceTransformVtbl>();
         let (mut width, mut height) = target;
         check((vtbl.get_closest_size)(
-            transform.0,
+            transform.as_raw(),
             &mut width,
             &mut height,
         ))
@@ -402,7 +385,7 @@ fn reduced_rgb(frame: &Com, target: (u32, u32)) -> Option<RgbImage> {
         }
         let mut supported = 0;
         check((vtbl.does_support_transform)(
-            transform.0,
+            transform.as_raw(),
             0,
             &mut supported,
         ))
@@ -411,7 +394,11 @@ fn reduced_rgb(frame: &Com, target: (u32, u32)) -> Option<RgbImage> {
             return None;
         }
         let mut format = GUID_WIC_PIXEL_FORMAT_24BPP_RGB;
-        check((vtbl.get_closest_pixel_format)(transform.0, &mut format)).ok()?;
+        check((vtbl.get_closest_pixel_format)(
+            transform.as_raw(),
+            &mut format,
+        ))
+        .ok()?;
         let bgr24 = same_guid(&format, &GUID_WIC_PIXEL_FORMAT_24BPP_BGR);
         let channels = if bgr24 || same_guid(&format, &GUID_WIC_PIXEL_FORMAT_24BPP_RGB) {
             3
@@ -424,7 +411,7 @@ fn reduced_rgb(frame: &Com, target: (u32, u32)) -> Option<RgbImage> {
         let size = stride.checked_mul(height)?;
         let mut buffer = vec![0; size as usize];
         check((vtbl.copy_pixels)(
-            transform.0,
+            transform.as_raw(),
             std::ptr::null(),
             width,
             height,
@@ -458,12 +445,12 @@ fn reduced_rgb(frame: &Com, target: (u32, u32)) -> Option<RgbImage> {
 unsafe fn reported_orientation(frame: &Com) -> Option<u8> {
     unsafe {
         let mut raw = null_mut();
-        if (frame.vtbl::<FrameVtbl>().get_metadata_query_reader)(frame.0, &mut raw) != 0
+        if (frame.vtbl::<FrameVtbl>().get_metadata_query_reader)(frame.as_raw(), &mut raw) != 0
             || raw.is_null()
         {
             return None;
         }
-        let reader = Com(raw);
+        let reader = Com::from_raw(raw).ok()?;
         let name: Vec<u16> = "System.Photo.Orientation"
             .encode_utf16()
             .chain([0])
@@ -474,7 +461,7 @@ unsafe fn reported_orientation(frame: &Com) -> Option<u8> {
             value: [0; 2],
         };
         if (reader.vtbl::<QueryReaderVtbl>().get_metadata_by_name)(
-            reader.0,
+            reader.as_raw(),
             name.as_ptr(),
             &mut value,
         ) != 0
