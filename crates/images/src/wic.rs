@@ -13,7 +13,11 @@ use image::RgbImage;
 use windows_sys::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows_sys::core::{GUID, HRESULT};
 
-use crate::{OsDecoded, Skip, com::{Apartment, Com, Unknown, UnknownVtbl}, normalize};
+use crate::{
+    OsDecoded, Skip,
+    com::{Apartment, Com, Unknown, UnknownVtbl},
+    normalize,
+};
 
 const CLSID_WIC_IMAGING_FACTORY: GUID = GUID::from_u128(0xcacaf262_9370_4615_a13b_9f5539da4c0a);
 const IID_IWIC_IMAGING_FACTORY: GUID = GUID::from_u128(0xec5ec8a9_c395_4314_9c77_54d7a935ff70);
@@ -210,7 +214,8 @@ pub(crate) fn decode_source(
         let factory = Com::from_raw(raw)?;
         let mut raw = null_mut();
         check((factory.vtbl::<FactoryVtbl>().create_stream)(
-            factory.as_raw(), &mut raw,
+            factory.as_raw(),
+            &mut raw,
         ))?;
         let stream = Com::from_raw(raw)?;
         check((stream.vtbl::<StreamVtbl>().initialize_from_memory)(
@@ -238,7 +243,9 @@ pub(crate) fn decode_source(
         }
         let mut raw = null_mut();
         check((decoder.vtbl::<DecoderVtbl>().get_frame)(
-            decoder.as_raw(), 0, &mut raw,
+            decoder.as_raw(),
+            0,
+            &mut raw,
         ))?;
         let frame = Com::from_raw(raw)?;
         let thumbnail;
@@ -249,7 +256,10 @@ pub(crate) fn decode_source(
         };
         let source = if request == Source::EmbeddedThumbnail {
             let mut raw = null_mut();
-            check((frame.vtbl::<FrameVtbl>().get_thumbnail)(frame.as_raw(), &mut raw))?;
+            check((frame.vtbl::<FrameVtbl>().get_thumbnail)(
+                frame.as_raw(),
+                &mut raw,
+            ))?;
             if raw.is_null() {
                 return Err(Skip::Malformed);
             }
@@ -295,7 +305,8 @@ pub(crate) fn decode_source(
         }
         let mut raw = null_mut();
         check((factory.vtbl::<FactoryVtbl>().create_format_converter)(
-            factory.as_raw(), &mut raw,
+            factory.as_raw(),
+            &mut raw,
         ))?;
         let converter = Com::from_raw(raw)?;
         // WICBitmapDitherTypeNone = 0, WICBitmapPaletteTypeCustom = 0.
@@ -383,7 +394,11 @@ fn reduced_rgb(frame: &Com, target: (u32, u32)) -> Option<RgbImage> {
             return None;
         }
         let mut format = GUID_WIC_PIXEL_FORMAT_24BPP_RGB;
-        check((vtbl.get_closest_pixel_format)(transform.as_raw(), &mut format)).ok()?;
+        check((vtbl.get_closest_pixel_format)(
+            transform.as_raw(),
+            &mut format,
+        ))
+        .ok()?;
         let bgr24 = same_guid(&format, &GUID_WIC_PIXEL_FORMAT_24BPP_BGR);
         let channels = if bgr24 || same_guid(&format, &GUID_WIC_PIXEL_FORMAT_24BPP_RGB) {
             3

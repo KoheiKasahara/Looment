@@ -13,7 +13,10 @@ use std::ptr::null_mut;
 
 use windows_sys::core::{GUID, HRESULT};
 
-use crate::{Skip, com::{Apartment, Com, Unknown, UnknownVtbl}};
+use crate::{
+    Skip,
+    com::{Apartment, Com, Unknown, UnknownVtbl},
+};
 
 #[link(name = "mfplat.dll", kind = "raw-dylib", modifiers = "+verbatim")]
 unsafe extern "system" {
@@ -185,7 +188,11 @@ pub(crate) fn decode_frame(path: &Path, position_100ns: i64) -> Result<(u32, u32
         ))?;
         let reader = Com::from_raw(raw)?;
         let calls = reader.vtbl::<ReaderVtbl>();
-        check((calls.set_stream_selection)(reader.as_raw(), ALL_STREAMS, 0))?;
+        check((calls.set_stream_selection)(
+            reader.as_raw(),
+            ALL_STREAMS,
+            0,
+        ))?;
         check((calls.set_stream_selection)(
             reader.as_raw(),
             FIRST_VIDEO_STREAM,
@@ -196,8 +203,16 @@ pub(crate) fn decode_frame(path: &Path, position_100ns: i64) -> Result<(u32, u32
         check(MFCreateMediaType(&mut raw))?;
         let wanted = Com::from_raw(raw)?;
         let set_guid = wanted.vtbl::<AttributesVtbl>().set_guid;
-        check(set_guid(wanted.as_raw(), &MF_MT_MAJOR_TYPE, &MF_MEDIA_TYPE_VIDEO))?;
-        check(set_guid(wanted.as_raw(), &MF_MT_SUBTYPE, &MF_VIDEO_FORMAT_RGB32))?;
+        check(set_guid(
+            wanted.as_raw(),
+            &MF_MT_MAJOR_TYPE,
+            &MF_MEDIA_TYPE_VIDEO,
+        ))?;
+        check(set_guid(
+            wanted.as_raw(),
+            &MF_MT_SUBTYPE,
+            &MF_VIDEO_FORMAT_RGB32,
+        ))?;
         check((calls.set_current_media_type)(
             reader.as_raw(),
             FIRST_VIDEO_STREAM,
@@ -270,7 +285,8 @@ pub(crate) fn decode_frame(path: &Path, position_100ns: i64) -> Result<(u32, u32
             let sample = Com::from_raw(raw)?;
             let mut raw = null_mut();
             check((sample.vtbl::<SampleVtbl>().convert_to_contiguous_buffer)(
-                sample.as_raw(), &mut raw,
+                sample.as_raw(),
+                &mut raw,
             ))?;
             let buffer = Com::from_raw(raw)?;
             let buffer_calls = buffer.vtbl::<BufferVtbl>();

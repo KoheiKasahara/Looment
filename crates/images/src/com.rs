@@ -1,4 +1,8 @@
-use std::{ffi::c_void, marker::PhantomData, ptr::{NonNull, null}};
+use std::{
+    ffi::c_void,
+    marker::PhantomData,
+    ptr::{NonNull, null},
+};
 
 use windows_sys::core::{GUID, HRESULT};
 
@@ -11,7 +15,8 @@ pub(crate) type Unknown = *mut c_void;
 
 #[repr(C)]
 pub(crate) struct UnknownVtbl {
-    pub(crate) query_interface: unsafe extern "system" fn(Unknown, *const GUID, *mut Unknown) -> HRESULT,
+    pub(crate) query_interface:
+        unsafe extern "system" fn(Unknown, *const GUID, *mut Unknown) -> HRESULT,
     add_ref: unsafe extern "system" fn(Unknown) -> u32,
     release: unsafe extern "system" fn(Unknown) -> u32,
 }
