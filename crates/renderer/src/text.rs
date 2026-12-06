@@ -9,6 +9,7 @@ use crate::{Error, SlideTheme, TitleSlide};
 
 const BI_RGB: u32 = 0;
 const DIB_RGB_COLORS: u32 = 0;
+const BLACKNESS: u32 = 0x0000_0042;
 const TRANSPARENT: i32 = 1;
 const DEFAULT_CHARSET: u32 = 1;
 const OUT_TT_PRECIS: u32 = 4;
@@ -73,6 +74,16 @@ unsafe extern "system" {
         h_section: *mut c_void,
         offset: u32,
     ) -> Hbitmap;
+    fn PatBlt(hdc: Hdc, x: i32, y: i32, cx: i32, cy: i32, op: u32) -> i32;
+    fn GetDIBits(
+        hdc: Hdc,
+        hbm: Hbitmap,
+        start: u32,
+        lines: u32,
+        output: *mut c_void,
+        pbmi: *mut BitmapInfo,
+        usage: u32,
+    ) -> i32;
     fn SelectObject(hdc: Hdc, h: Hgdiobj) -> Hgdiobj;
     fn DeleteObject(ho: Hgdiobj) -> i32;
     fn CreateFontW(
@@ -157,6 +168,11 @@ fn rasterize_text(
         });
     }
     let wide_text: Vec<u16> = trimmed.encode_utf16().collect();
+    let text_len = i32::try_from(wide_text.len()).map_err(|_| Error::InvalidVideo)?;
+    // Account for the 8px padding on either side before lossless GDI conversion.
+    if max_width > (i32::MAX as u32) - 16 {
+        return Err(Error::InvalidVideo);
+    }
     let face = wide_nul("Yu Gothic UI");
 
     unsafe {
@@ -184,6 +200,9 @@ fn rasterize_text(
             return Err(Error::InvalidVideo);
         }
         let prev_font = SelectObject(dc.0, font.0);
+        if prev_font.is_null() {
+            return Err(Error::InvalidVideo);
+        }
 
         let mut measure = Rect {
             left: 0,
@@ -194,7 +213,7 @@ fn rasterize_text(
         let measured_height = DrawTextW(
             dc.0,
             wide_text.as_ptr(),
-            wide_text.len() as i32,
+            text_len,
             &mut measure,
             flags | DT_CALCRECT | DT_NOPREFIX,
         );
@@ -209,7 +228,7 @@ fn rasterize_text(
         let height =
             ((measure.bottom - measure.top).max(measured_height) as u32 + pad_y * 2).min(2048);
 
-        let info = BitmapInfo {
+        let mut info = BitmapInfo {
             header: BitmapInfoHeader {
                 bi_size: size_of::<BitmapInfoHeader>() as u32,
                 bi_width: width as i32,
@@ -225,22 +244,29 @@ fn rasterize_text(
             },
             colors: [0],
         };
-        let mut bits: *mut c_void = null_mut();
+        let mut unused_bits: *mut c_void = null_mut();
         let bitmap = OwnedObj(CreateDIBSection(
             dc.0,
             &info,
             DIB_RGB_COLORS,
-            &mut bits,
+            &mut unused_bits,
             null_mut(),
             0,
         ));
-        if bitmap.0.is_null() || bits.is_null() {
+        if bitmap.0.is_null() {
             SelectObject(dc.0, prev_font);
             return Err(Error::InvalidVideo);
         }
         let prev_bmp = SelectObject(dc.0, bitmap.0);
-        let byte_count = width as usize * height as usize * 4;
-        std::ptr::write_bytes(bits.cast::<u8>(), 0, byte_count);
+        if prev_bmp.is_null() {
+            SelectObject(dc.0, prev_font);
+            return Err(Error::InvalidVideo);
+        }
+        if PatBlt(dc.0, 0, 0, width as i32, height as i32, BLACKNESS) == 0 {
+            SelectObject(dc.0, prev_bmp);
+            SelectObject(dc.0, prev_font);
+            return Err(Error::InvalidVideo);
+        }
 
         SetBkMode(dc.0, TRANSPARENT);
         SetTextColor(dc.0, 0x00FF_FFFF);
@@ -253,22 +279,46 @@ fn rasterize_text(
         DrawTextW(
             dc.0,
             wide_text.as_ptr(),
-            wide_text.len() as i32,
+            text_len,
             &mut draw_rect,
             flags | DT_NOPREFIX,
         );
         GdiFlush();
-
-        let raw = std::slice::from_raw_parts(bits.cast::<u8>(), byte_count);
-        let mut alpha = Vec::with_capacity(width as usize * height as usize);
+        // GetDIBits requires the bitmap not to be selected into a DC. Ask
+        // GDI to copy a 32-bpp top-down image into Rust-owned memory, rather
+        // than reading or writing the native DIB section's raw bits pointer.
+        let bitmap_detached = !SelectObject(dc.0, prev_bmp).is_null();
+        SelectObject(dc.0, prev_font);
+        if !bitmap_detached {
+            return Err(Error::InvalidVideo);
+        }
+        let pixels = (width as usize)
+            .checked_mul(height as usize)
+            .ok_or(Error::InvalidVideo)?;
+        let byte_count = pixels.checked_mul(4).ok_or(Error::InvalidVideo)?;
+        let mut raw = Vec::<u8>::new();
+        raw.try_reserve_exact(byte_count)
+            .map_err(|_| Error::InvalidVideo)?;
+        raw.resize(byte_count, 0);
+        let copied = GetDIBits(
+            dc.0,
+            bitmap.0,
+            0,
+            height,
+            raw.as_mut_ptr().cast(),
+            &mut info,
+            DIB_RGB_COLORS,
+        );
+        if copied != height as i32 {
+            return Err(Error::InvalidVideo);
+        }
+        let mut alpha = Vec::with_capacity(pixels);
         for pixel in raw.chunks_exact(4) {
             // Antialiased white text on black yields B==G==R intensity.
             let intensity = pixel[0].max(pixel[1]).max(pixel[2]);
             alpha.push(intensity);
         }
 
-        SelectObject(dc.0, prev_bmp);
-        SelectObject(dc.0, prev_font);
         Ok(MaskSurface {
             width,
             height,
@@ -853,6 +903,15 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn reads_a_top_down_text_mask_with_a_clear_background() {
+        let mask = rasterize_text("Travel 2026", 40, FW_BOLD, 320, DT_SINGLELINE).unwrap();
+        let width = mask.width as usize;
+        assert_eq!(mask.alpha.len(), width * mask.height as usize);
+        assert!(mask.alpha[..width * 6].iter().all(|&alpha| alpha == 0));
+        assert!(mask.alpha.iter().any(|&alpha| alpha > 200));
     }
 
     #[test]
