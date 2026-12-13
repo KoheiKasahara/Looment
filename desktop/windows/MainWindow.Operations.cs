@@ -141,7 +141,9 @@ public partial class MainWindow
                 mode = choice.Mode,
                 slot = choice.Slot,
                 title = string.IsNullOrWhiteSpace(choice.Title) ? null : choice.Title.Trim(),
-                subtitle = string.IsNullOrWhiteSpace(choice.Subtitle) ? null : choice.Subtitle.Trim(),
+                // An empty subtitle is sent as-is: null would make the host
+                // fall back to the opening slide's subtitle.
+                subtitle = choice.Subtitle.Trim(),
                 theme = choice.Mode == "opening_slide" ? choice.Theme : null
             });
             string fmt = result.Format == "png" ? "PNG" : "JPEG";
@@ -227,14 +229,16 @@ public partial class MainWindow
 
         var titleBox = new TextBox
         {
-            Text = settings.OpeningSlide?.Title ?? settings.Name,
-            MaxLength = 80,
+            // MaxLength limits only typing, so clip the default (the project
+            // name may be up to 120 characters) to the protocol's limit.
+            Text = TextLimits.Clip(settings.OpeningSlide?.Title ?? settings.Name, TextLimits.SlideTitle),
+            MaxLength = TextLimits.SlideTitle,
             Margin = new Thickness(0, 4, 0, 8)
         };
         var subtitleBox = new TextBox
         {
-            Text = settings.OpeningSlide?.Subtitle ?? settings.PeriodLabel,
-            MaxLength = 120,
+            Text = TextLimits.Clip(settings.OpeningSlide?.Subtitle ?? settings.PeriodLabel, TextLimits.SlideSubtitle),
+            MaxLength = TextLimits.SlideSubtitle,
             Margin = new Thickness(0, 4, 0, 8)
         };
         var themeCombo = new ComboBox { Margin = new Thickness(0, 4, 0, 8) };
@@ -355,10 +359,14 @@ public partial class MainWindow
         };
         WindowTheme.Apply(dialog);
 
+        // Generated names are clipped so the suffix stays within the limit.
+        string DefaultName(string output) => output != selected.Settings.Output
+            ? TextLimits.WithSuffix(selected.Name, $"（{Labels.OutputWithRatio(output)}）", TextLimits.ProjectName)
+            : TextLimits.WithSuffix(selected.Name, " のコピー", TextLimits.ProjectName);
         var nameBox = new TextBox
         {
-            Text = $"{selected.Name} のコピー",
-            MaxLength = 120,
+            Text = DefaultName(selected.Settings.Output),
+            MaxLength = TextLimits.ProjectName,
             Margin = new Thickness(0, 4, 0, 10)
         };
         var includePlanCheck = new CheckBox
@@ -397,9 +405,7 @@ public partial class MainWindow
                 2 => "Square1080p",
                 _ => "Landscape1080p"
             };
-            nameBox.Text = chosen != selected.Settings.Output
-                ? $"{selected.Name}（{Labels.OutputWithRatio(chosen)}）"
-                : $"{selected.Name} のコピー";
+            nameBox.Text = DefaultName(chosen);
             userEditedName = false;
         };
 
@@ -493,11 +499,7 @@ public partial class MainWindow
             return;
         }
         string ratioLabel = Labels.OutputWithRatio(targetOutput);
-        string copyName = $"{current.Settings.Name}（{ratioLabel}）";
-        if (copyName.Length > 120)
-        {
-            copyName = copyName[..120];
-        }
+        string copyName = TextLimits.WithSuffix(current.Settings.Name, $"（{ratioLabel}）", TextLimits.ProjectName);
         await RunAsync(async () =>
         {
             ProjectView duplicated = await CallAsync<ProjectView>("project_duplicate", new
