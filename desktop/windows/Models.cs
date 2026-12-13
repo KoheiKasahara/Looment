@@ -95,6 +95,35 @@ internal sealed record ProjectInfo(long Project, long Revision, string Kind, Pro
         $"{Settings.PeriodLabel}　（目標 {Settings.Target} 枚・1枚 {DurationFormatting.Seconds(Settings.PhotoDurationMs)}・{DurationFormatting.Span(Settings.TotalDurationMs((int)Settings.Target))}）";
 }
 
+/// Length limits of the protocol's text fields. The host counts Unicode code
+/// points; a UTF-16 length within the limit is always within it as well.
+internal static class TextLimits
+{
+    internal const int ProjectName = 120;
+    internal const int SlideTitle = 80;
+    internal const int SlideSubtitle = 120;
+
+    /// Shortens text to at most `maxLength` UTF-16 code units without
+    /// splitting a surrogate pair (an emoji, for example).
+    internal static string Clip(string text, int maxLength)
+    {
+        if (text.Length <= maxLength)
+        {
+            return text;
+        }
+        int end = Math.Max(0, maxLength);
+        if (end > 0 && char.IsHighSurrogate(text[end - 1]))
+        {
+            end--;
+        }
+        return text[..end];
+    }
+
+    /// Appends `suffix`, shortening `text` so the result stays within `maxLength`.
+    internal static string WithSuffix(string text, string suffix, int maxLength) =>
+        Clip(text, maxLength - suffix.Length) + suffix;
+}
+
 internal static class DurationFormatting
 {
     internal static string Seconds(uint ms) =>
