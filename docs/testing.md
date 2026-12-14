@@ -18,7 +18,7 @@ PR の **Checks** から各ジョブに移動できます。**Actions → 対象
 - **Windows / host** は専用 GUID の合成試験用ホストとワーカーをビルドし、`windows_host.py` から標準入出力で通信します。NTFS と実 SQLite を使い、索引・選別・編集・再起動後の状態まで確認します。
 - **Verified FFmpeg / synthetic MP4** は固定した FFmpeg 9.1 と w64devkit から BGM 構成を再ビルドします。既存の配布監査で入力と出力 8 ファイルの SHA-256、x64 PE のインポート表、対応ソースの通知 3 件を確認します。続いてレンダラーで動画・ズーム・BGM・区切りスライドの 4 件、通常版と同じ構成の隔離ホストで初回の BGM 付き書き出しを検査します。Windows Server の Media Foundation と H.264/AAC MFT が必要です。[ビルド入力と台帳](encoder.md)
 
-ランナーは GitHub-hosted の `windows-2025` x64 です。Rust 1.100.0 GNU、w64devkit 2.11.0、.NET SDK 10.0.404（Desktop Runtime 10.0.15）、Python 3.14.7 を指定しています。ランナーの作業ドライブの形式に依存しないよう、ネイティブ実行ファイルと一時素材は固定 NTFS 上に作ります。Cargo は manifest ごとの `fetch --locked` 後に `--locked --offline` を使います。キャッシュするのは取得したクレート、索引、ハッシュ照合する GNU ツールチェーンのアーカイブです。ジョブ間でビルド済みアプリやテスト用のカタログは共有しません。[ランナーの構成](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md)・[作業ドライブの変更](https://github.com/actions/runner-images/issues/15315)・[.NET の公式リリース記録](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)・[Cargo の依存取得](https://doc.rust-lang.org/cargo/commands/cargo-fetch.html)
+ランナーは GitHub-hosted の `windows-2025` x64 です。Rust 1.100.0 GNU、w64devkit 2.11.0、.NET SDK 10.0.405（Desktop Runtime 10.0.16）、Python 3.14.7 を指定しています。ランナーの作業ドライブの形式に依存しないよう、ネイティブ実行ファイルと一時素材は固定 NTFS 上に作ります。Cargo は manifest ごとの `fetch --locked` 後に `--locked --offline` を使います。キャッシュするのは取得したクレート、索引、ハッシュ照合する GNU ツールチェーンのアーカイブです。ジョブ間でビルド済みアプリやテスト用のカタログは共有しません。[ランナーの構成](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md)・[作業ドライブの変更](https://github.com/actions/runner-images/issues/15315)・[.NET の公式リリース記録](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)・[Cargo の依存取得](https://doc.rust-lang.org/cargo/commands/cargo-fetch.html)
 
 ### カバレッジと監査結果
 
@@ -66,7 +66,7 @@ Windows 11 の実ウィンドウ、キーボード入力、システムのファ
 
 - Windows 11 x64 の、操作できるデスクトップセッション（WPF のテストは実際のウィンドウを開きます）
 - PowerShell 7.2 以降、Git、Python 3.14（標準ライブラリだけを使います）
-- .NET 10 SDK と .NET 10 Desktop Runtime x64（10.0.15 以降）
+- .NET 10 SDK と .NET 10 Desktop Runtime x64（10.0.16 以降）
 - Rust 1.100.0（`x86_64-pc-windows-gnu`）と MinGW-w64 の `gcc.exe`・`ar.exe`・`dlltool.exe`（w64devkit など）
 - 書き出しのテストには、登録済みの FFmpeg 一式（[エンコーダー](encoder.md)）。以下の例では BGM 構成を `out/encoder` に置いています。
 

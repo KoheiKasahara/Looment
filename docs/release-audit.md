@@ -49,7 +49,7 @@ py -3.14 tools/release/collect.py --toolchain 1.100.0-x86_64-pc-windows-gnu --re
 
 ## .NET ランタイムの最低版
 
-WPF は `RuntimeFrameworkVersion` を 10.0.15、`RollForward` を `LatestPatch` にしており、10.0.15 以降の 10.0 系パッチで動きます。10.0.12 の WindowsDesktop x64 は CVE-2026-70174 の対象で 10.0.13 で修正され、Core x64 の CVE-2026-70197 は 10.0.14 で修正されました。10.0.15 は 2026 年 11 月の修正も含むため、これを最低版にしています。[WindowsDesktop の通知](https://github.com/dotnet/announcements/issues/456)・[Core の通知](https://github.com/dotnet/announcements/issues/493)・[.NET 10 の CVE 一覧](https://github.com/dotnet/core/blob/main/release-notes/10.0/cve.md)・[2026 年 11 月の通知](https://github.com/dotnet/announcements/issues/498)
+WPF は `RuntimeFrameworkVersion` を 10.0.16、`RollForward` を `LatestPatch` にしており、10.0.16 以降の 10.0 系パッチで動きます。10.0.12 の WindowsDesktop x64 は CVE-2026-70174 の対象で 10.0.13 で修正され、Core x64 の CVE-2026-70197 は 10.0.14 で修正されました。10.0.16 は Windows 向け .NET Core にも適用される 2026 年 12 月のセキュリティ修正を含むため、Core と Windows Desktop の最低版を揃えています。[2026 年 12 月のリリースノート](https://github.com/dotnet/core/blob/main/release-notes/10.0/10.0.16/10.0.16.md)[WindowsDesktop の通知](https://github.com/dotnet/announcements/issues/456)・[Core の通知](https://github.com/dotnet/announcements/issues/493)・[.NET 10 の CVE 一覧](https://github.com/dotnet/core/blob/main/release-notes/10.0/cve.md)・[2026 年 11 月の通知](https://github.com/dotnet/announcements/issues/498)
 
 ランタイムのインストーラーや ZIP を検証に使う場合は、公式のリリースメタデータの SHA-512 と Microsoft の Authenticode 署名を確かめてください。[公式リリースメタデータ](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)
 

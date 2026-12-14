@@ -133,10 +133,10 @@ function Find-Runtime([string] $RuntimeRoot) {
     $desktop = @($versions | ForEach-Object {
         if ($_ -match '^Microsoft\.WindowsDesktop\.App (10\.0\.\d+) \[') { [version] $Matches[1] }
     })
-    $runtimeVersion = $desktop | Where-Object { $_ -ge [version]'10.0.15' -and $_ -in $core } |
+    $runtimeVersion = $desktop | Where-Object { $_ -ge [version]'10.0.16' -and $_ -in $core } |
         Sort-Object -Descending | Select-Object -First 1
     if (!$runtimeVersion) {
-        throw 'Use matching x64 .NET Core and Desktop Runtime patches, at least 10.0.15.'
+        throw 'Use matching x64 .NET Core and Desktop Runtime patches, at least 10.0.16.'
     }
     return @{ Root = $RuntimeRoot; Version = $runtimeVersion.ToString() }
 }

@@ -50,9 +50,17 @@ class PackagingTests(unittest.TestCase):
             "You must install .NET Desktop Runtime to run this application.",
             "You must install or update .NET to run this application.", "Download it now",
             "https://github.com/KoheiKasahara/Looment/issues", "LICENSE.txt", "THIRD_PARTY_NOTICES.txt",
-            "ffmpeg-9.1.tar.xz", "10.0.15",
+            "ffmpeg-9.1.tar.xz",
         ):
             self.assertIn(expected, text)
+
+    def test_runtime_minimum_matches_desktop_and_user_guides(self):
+        project = source("desktop/windows/Looment.Desktop.csproj")
+        minimum = re.search(r"<RuntimeFrameworkVersion>(\d+\.\d+\.\d+)</RuntimeFrameworkVersion>", project).group(1)
+        self.assertIn(f"{minimum} 以降", README.read_text(encoding="utf-8-sig"))
+        self.assertIn(f"{minimum} 以降", source("README.md"))
+        self.assertIn(f"{minimum} 以降", source("site/index.html"))
+        self.assertIn(f"[version]'{minimum}'", source("tools/dev/LocalBuild.ps1"))
 
     def test_runtime_notices_keep_their_pinned_upstream_bytes(self):
         pinned = dict(re.findall(r"^\s+'([^']+)' = '([0-9a-f]{64})'$", PACKAGE.read_text(encoding="utf-8"), re.M))
