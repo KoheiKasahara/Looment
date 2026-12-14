@@ -72,7 +72,7 @@ Rust のライブラリは次のように分かれています。
 | 部分 | 使っているもの |
 | --- | --- |
 | OS | Windows 11 x64 |
-| 画面 | .NET 10 の WPF。ランタイムは同梱せず（framework-dependent）、10.0.15 以降の 10.0 系パッチで動く。NuGet パッケージは使わない |
+| 画面 | .NET 10 の WPF。ランタイムは同梱せず（framework-dependent）、10.0.16 以降の 10.0 系パッチで動く。NuGet パッケージは使わない |
 | 処理 | Rust 1.100.0（`x86_64-pc-windows-gnu`、edition 2024）。主な依存は `image`（JPEG/PNG のみ）、`image_hasher`、`kamadak-exif`、`moxcms`、`rusqlite`（SQLite 3.54.1 を同梱）、`sha2`、`serde`、`windows-sys` |
 | Windows の機能 | HEIC のデコードに WIC と「HEIF 画像拡張機能」「HEVC ビデオ拡張機能」、動画のフレーム取得に Media Foundation、H.264／AAC のエンコードに Media Foundation の MFT（FFmpeg の `h264_mf`・`aac_mf` 経由）、文字の描画に GDI |
 | 動画 | FFmpeg 9.1（LGPL-2.1-or-later、BGM 構成）を `encoder\` に同梱 |

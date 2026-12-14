@@ -51,7 +51,7 @@ jobs:
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}\looment-dotnet
         with:
-          dotnet-version: '10.0.404'
+          dotnet-version: '10.0.405'
           skip-lts-prepass: true
       - name: Install WPF protocol coverage tool
         id: coverage_tool
@@ -65,8 +65,8 @@ jobs:
           SUITE: ${{ matrix.suite }}
           MEASURE_WPF: ${{ steps.coverage_tool.outcome == 'success' }}
         run: |
-          if ($env:SUITE -eq 'desktop' -and (dotnet --version) -ne '10.0.404') {
-            throw 'Expected .NET SDK 10.0.404.'
+          if ($env:SUITE -eq 'desktop' -and (dotnet --version) -ne '10.0.405') {
+            throw 'Expected .NET SDK 10.0.405.'
           }
           $measure = @()
           if ($env:MEASURE_WPF -eq 'true') {
