@@ -51,7 +51,7 @@ ZIP を展開すると、`Looment-v<版>-win-x64/` の直下に次のものが�
      --report release-v1-0-0
    ```
 
-   `--manifest` は配布する 2 つの実行ファイル（ホストとメディアワーカー）のクレートに絞ります。レポート名に使えるのは英数字・`-`・`_` だけです（`.` は不可）。`--dotnet-runtime` に検証済みの .NET 10.0.15 以降の `dotnet.exe` を渡すと、記録する .NET ランタイムをその版に限れます。終了コード 2 は RustSec の監査に指摘がある場合で、内容を確認してから進めます。
+   `--manifest` は配布する 2 つの実行ファイル（ホストとメディアワーカー）のクレートに絞ります。レポート名に使えるのは英数字・`-`・`_` だけです（`.` は不可）。`--dotnet-runtime` に検証済みの .NET 10.0.16 以降の `dotnet.exe` を渡すと、記録する .NET ランタイムをその版に限れます。終了コード 2 は RustSec の監査に指摘がある場合で、内容を確認してから進めます。
 
 4. **ZIP を作る。** `-Build` を省くと最新のビルドを使います。
 
@@ -79,7 +79,7 @@ ZIP を展開すると、`Looment-v<版>-win-x64/` の直下に次のものが�
    git push origin v<版>
    ```
 
-7. **Release を作る。** タグ `v<版>` の Release に、`out/release/` の `Looment-v<版>-win-x64.zip`、`ffmpeg-9.1.tar.xz`、`SHA256SUMS.txt` の 3 つを添付します。本文には動作環境（Windows 11 64 ビット、.NET 10 Desktop Runtime x64 10.0.15 以降）と、FFmpeg の対応ソースが同じ Release にあることを書きます。
+7. **Release を作る。** タグ `v<版>` の Release に、`out/release/` の `Looment-v<版>-win-x64.zip`、`ffmpeg-9.1.tar.xz`、`SHA256SUMS.txt` の 3 つを添付します。本文には動作環境（Windows 11 64 ビット、.NET 10 Desktop Runtime x64 10.0.16 以降）と、FFmpeg の対応ソースが同じ Release にあることを書きます。
 
 ## リリースごとの確認
 
