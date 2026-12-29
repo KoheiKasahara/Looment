@@ -15,7 +15,7 @@
 ## 動作環境
 
 - **OS**：Windows 11（64 ビット）。Windows 10 は Microsoft のサポートが終了しており、動作確認も行っていません。
-- **.NET 10 デスクトップ ランタイム（x64）10.0.15 以降**：[.NET 10.0 のダウンロード](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0) にある「.NET デスクトップ ランタイム」の Windows x64 インストーラー、または `winget install Microsoft.DotNet.DesktopRuntime.10` でインストールします。未導入のまま起動すると英語の案内（`You must install .NET Desktop Runtime to run this application.`）が表示されますが、画面内の「Download it now」からも入手できます。
+- **.NET 10 デスクトップ ランタイム（x64）10.0.16 以降**：[.NET 10.0 のダウンロード](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0) にある「.NET デスクトップ ランタイム」の Windows x64 インストーラー、または `winget install Microsoft.DotNet.DesktopRuntime.10` でインストールします。未導入のまま起動すると英語の案内（`You must install .NET Desktop Runtime to run this application.`）が表示されますが、画面内の「Download it now」からも入手できます。
 - **HEIC の写真**には、Windows の「HEIF 画像拡張機能」と「HEVC ビデオ拡張機能」を使います。HEVC 形式の動画にも HEVC のデコーダーが必要です。PC にない場合は Microsoft Store から追加できます（有料の場合があります）。JPEG・PNG の写真と H.264 形式の MP4・MOV は Windows の標準構成で読み込めます。
 - **MP4 の書き出し**：BGM 処理に対応した検証済みの FFmpeg 9.1 を同梱しているため、追加の設定は不要です。
 - **アプリの置き場所**：PC 本体のドライブに展開します。OneDrive の同期フォルダー、USB メモリ、ネットワークドライブに置くと、「アプリの保存場所を確認できません」と表示されて起動できません。
@@ -81,7 +81,7 @@
 ### ビルド前提
 
 - Windows 11 x64、PowerShell 7.2 以降、Git、Python 3.14（テスト用）
-- .NET 10 SDK と、起動確認用の .NET 10 Desktop Runtime x64（10.0.15 以降）
+- .NET 10 SDK と、起動確認用の .NET 10 Desktop Runtime x64（10.0.16 以降）
 - Rust 1.100.0（`x86_64-pc-windows-gnu`）と MinGW-w64 のツールチェーン（`gcc.exe`・`ar.exe`・`dlltool.exe`）
 - BGM 構成の検証済み FFmpeg 9.1（[エンコーダー](docs/encoder.md) の手順でビルドし、`out/encoder` に配置）
 

@@ -25,7 +25,7 @@ Looment 本体は [MIT ライセンス](../LICENSE)（Copyright (c) 2026 kasa）
 | `crc32fast` | 1.5.0 | MIT OR Apache-2.0 | PNG のチャンクの CRC |
 | `sha2` | 0.11.1 | MIT OR Apache-2.0 | SHA-256 |
 | `rusqlite` ／ `libsqlite3-sys` | 0.43.0 ／ 0.40.0 | MIT | SQLite |
-| `serde` ／ `serde_json` | 1.0.229 ／ 1.0.154 | MIT OR Apache-2.0 | 通信と保存の JSON |
+| `serde` ／ `serde_json` | 1.0.229 ／ 1.0.157 | MIT OR Apache-2.0 | 通信と保存の JSON |
 | `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | Windows API |
 | `windows` | 0.62.2 | MIT OR Apache-2.0 | Windows Runtime の顔検出を Rust ホストから呼び出す |
 | `base64` | 0.22.1 | MIT OR Apache-2.0 | サムネイルの転送 |
