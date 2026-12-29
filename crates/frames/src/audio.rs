@@ -3,6 +3,8 @@
 //! The default (one track from its start, at its own volume, not looped)
 //! keeps the original single-input filter so earlier exports stay identical.
 
+use std::io::{self, Read};
+
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const MIN_VOLUME_PERCENT: u16 = 10;
 pub const MAX_VOLUME_PERCENT: u16 = 200;
@@ -128,88 +130,159 @@ fn write_stereo_sample(pcm: &mut [u8], frame: usize, left: i32, right: i32) {
     pcm[i + 2..i + 4].copy_from_slice(&r.to_le_bytes());
 }
 
-/// Join multiple 48 kHz stereo s16le PCM tracks with optional crossfade between
-/// adjacent tracks, then apply start offset, looping, volume, exact length
-/// trim/padding, and end fade-out.
+/// Joins 48 kHz stereo s16le PCM tracks one at a time with an optional
+/// crossfade between adjacent tracks, then applies the start offset, looping,
+/// volume, exact length trim/padding and end fade-out.
+///
+/// Only the part of the joined music that can reach the output (from the
+/// start offset for `samples` frames) is kept in memory; each track is read
+/// from its reader in small chunks. The result is the same as joining the
+/// whole tracks first: earlier frames are never played, and later ones are
+/// only reached by looping when the joined music is shorter than that span.
+pub struct PcmJoiner {
+    options: AudioOptions,
+    samples: u32,
+    xfade: usize,
+    /// First joined frame that is kept (the start offset).
+    base: usize,
+    /// End of the kept range: `base + samples`.
+    keep: usize,
+    /// Length in frames of everything joined so far, kept or not.
+    len: usize,
+    /// Joined frames `base..min(len, keep)`.
+    kept: Vec<(i32, i32)>,
+    tracks: usize,
+}
+
+const JOIN_CHUNK_FRAMES: usize = 64 * 1024;
+
+impl PcmJoiner {
+    pub fn new(options: AudioOptions, samples: u32) -> Option<Self> {
+        if !options.valid() {
+            return None;
+        }
+        let base = (u64::from(options.start_ms) * u64::from(SAMPLE_RATE) / 1000) as usize;
+        Some(Self {
+            options,
+            samples,
+            xfade: (u64::from(options.crossfade_ms) * u64::from(SAMPLE_RATE) / 1000) as usize,
+            base,
+            keep: base + samples as usize,
+            len: 0,
+            kept: Vec::new(),
+            tracks: 0,
+        })
+    }
+
+    /// Appends a track of `frames` stereo frames read from `reader`. Reading
+    /// stops as soon as the rest of the track cannot reach the output.
+    pub fn push_track(&mut self, frames: usize, mut reader: impl Read) -> io::Result<()> {
+        if self.tracks == MAX_TRACKS {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "too many soundtrack tracks",
+            ));
+        }
+        self.tracks += 1;
+        if frames == 0 {
+            return Ok(());
+        }
+        let overlap = if self.len == 0 || self.xfade == 0 {
+            0
+        } else {
+            self.xfade.min(self.len / 2).min(frames / 2)
+        };
+        let start = self.len - overlap;
+        let mut chunk = vec![0_u8; JOIN_CHUNK_FRAMES.min(frames) * 4];
+        let mut offset = 0;
+        while offset < frames && start + offset < self.keep {
+            let count = (frames - offset)
+                .min(JOIN_CHUNK_FRAMES)
+                .min(self.keep - (start + offset));
+            let bytes = &mut chunk[..count * 4];
+            reader.read_exact(bytes)?;
+            for index in 0..count {
+                let k = offset + index;
+                let position = start + k;
+                if position < self.base {
+                    continue;
+                }
+                let (bl, br) = read_stereo_sample(bytes, index);
+                if k < overlap {
+                    let t = (k as f64 + 0.5) / overlap as f64;
+                    // Equal-power crossfade avoids a perceived volume dip at the seam.
+                    let w_out = (t * std::f64::consts::FRAC_PI_2).cos();
+                    let w_in = (t * std::f64::consts::FRAC_PI_2).sin();
+                    let (al, ar) = self.kept[position - self.base];
+                    self.kept[position - self.base] = (
+                        (f64::from(al) * w_out + f64::from(bl) * w_in).round() as i32,
+                        (f64::from(ar) * w_out + f64::from(br) * w_in).round() as i32,
+                    );
+                } else {
+                    debug_assert_eq!(self.base + self.kept.len(), position);
+                    self.kept.push((bl, br));
+                }
+            }
+            offset += count;
+        }
+        self.len = start + frames;
+        Ok(())
+    }
+
+    /// The finished PCM: exactly `samples` frames with `fade` frames of fade-out.
+    pub fn finish(self, fade: u32) -> Option<Vec<u8>> {
+        if fade > self.samples {
+            return None;
+        }
+        let slice = self.kept.as_slice();
+        let target = self.samples as usize;
+        let fade_start = target.saturating_sub(fade as usize);
+        let volume = f64::from(self.options.volume_percent) / 100.0;
+        let mut out = vec![0_u8; target * 4];
+        for frame in 0..target {
+            let (l, r) = if slice.is_empty() {
+                (0, 0)
+            } else if frame < slice.len() {
+                slice[frame]
+            } else if self.options.loop_music {
+                slice[frame % slice.len()]
+            } else {
+                (0, 0)
+            };
+            let fade_gain = if fade > 0 && frame >= fade_start {
+                let rem = target - frame;
+                (rem as f64 - 0.5).max(0.0) / f64::from(fade)
+            } else {
+                1.0
+            };
+            let gain = volume * fade_gain;
+            write_stereo_sample(
+                &mut out,
+                frame,
+                (f64::from(l) * gain).round() as i32,
+                (f64::from(r) * gain).round() as i32,
+            );
+        }
+        Some(out)
+    }
+}
+
+/// Join multiple 48 kHz stereo s16le PCM tracks held in memory. See
+/// [`PcmJoiner`], which the export uses to read decoded tracks from files.
 pub fn join_pcm_tracks(
     tracks: &[Vec<u8>],
     options: AudioOptions,
     samples: u32,
     fade: u32,
 ) -> Option<Vec<u8>> {
-    if tracks.is_empty() || tracks.len() > MAX_TRACKS || !options.valid() || fade > samples {
+    if tracks.is_empty() || tracks.len() > MAX_TRACKS || fade > samples {
         return None;
     }
-    let xfade_target = (u64::from(options.crossfade_ms) * u64::from(SAMPLE_RATE) / 1000) as usize;
-    let mut joined: Vec<(i32, i32)> = Vec::new();
+    let mut joiner = PcmJoiner::new(options, samples)?;
     for track in tracks {
-        let frames = track.len() / 4;
-        if frames == 0 {
-            continue;
-        }
-        if joined.is_empty() || xfade_target == 0 {
-            joined.reserve(frames);
-            for f in 0..frames {
-                joined.push(read_stereo_sample(track, f));
-            }
-        } else {
-            let overlap = xfade_target.min(joined.len() / 2).min(frames / 2);
-            let start = joined.len() - overlap;
-            for k in 0..overlap {
-                let t = (k as f64 + 0.5) / overlap as f64;
-                // Equal-power crossfade avoids a perceived volume dip at the seam.
-                let w_out = (t * std::f64::consts::FRAC_PI_2).cos();
-                let w_in = (t * std::f64::consts::FRAC_PI_2).sin();
-                let (al, ar) = joined[start + k];
-                let (bl, br) = read_stereo_sample(track, k);
-                joined[start + k] = (
-                    (f64::from(al) * w_out + f64::from(bl) * w_in).round() as i32,
-                    (f64::from(ar) * w_out + f64::from(br) * w_in).round() as i32,
-                );
-            }
-            joined.reserve(frames - overlap);
-            for f in overlap..frames {
-                joined.push(read_stereo_sample(track, f));
-            }
-        }
+        joiner.push_track(track.len() / 4, track.as_slice()).ok()?;
     }
-
-    let start_offset = (u64::from(options.start_ms) * u64::from(SAMPLE_RATE) / 1000) as usize;
-    let slice = if start_offset < joined.len() {
-        &joined[start_offset..]
-    } else {
-        &[]
-    };
-
-    let target = samples as usize;
-    let fade_start = target.saturating_sub(fade as usize);
-    let volume = f64::from(options.volume_percent) / 100.0;
-    let mut out = vec![0_u8; target * 4];
-    for frame in 0..target {
-        let (l, r) = if slice.is_empty() {
-            (0, 0)
-        } else if frame < slice.len() {
-            slice[frame]
-        } else if options.loop_music {
-            slice[frame % slice.len()]
-        } else {
-            (0, 0)
-        };
-        let fade_gain = if fade > 0 && frame >= fade_start {
-            let rem = target - frame;
-            (rem as f64 - 0.5).max(0.0) / f64::from(fade)
-        } else {
-            1.0
-        };
-        let gain = volume * fade_gain;
-        write_stereo_sample(
-            &mut out,
-            frame,
-            (f64::from(l) * gain).round() as i32,
-            (f64::from(r) * gain).round() as i32,
-        );
-    }
-    Some(out)
+    joiner.finish(fade)
 }
 
 /// Mix decoded video clip audio (`(start_sample, pcm_bytes)`) into the 48 kHz
@@ -376,6 +449,141 @@ mod tests {
         assert!(soundtrack_filter(1, loud, 100, 10).is_none());
         assert!(soundtrack_filter(0, AudioOptions::default(), 100, 10).is_none());
         assert!(soundtrack_filter(MAX_TRACKS + 1, AudioOptions::default(), 100, 10).is_none());
+    }
+
+    /// The original join: whole tracks in memory, then offset/loop/volume/fade.
+    fn reference_join(
+        tracks: &[Vec<u8>],
+        options: AudioOptions,
+        samples: u32,
+        fade: u32,
+    ) -> Vec<u8> {
+        let xfade_target =
+            (u64::from(options.crossfade_ms) * u64::from(SAMPLE_RATE) / 1000) as usize;
+        let mut joined: Vec<(i32, i32)> = Vec::new();
+        for track in tracks {
+            let frames = track.len() / 4;
+            if frames == 0 {
+                continue;
+            }
+            if joined.is_empty() || xfade_target == 0 {
+                joined.extend((0..frames).map(|f| read_stereo_sample(track, f)));
+            } else {
+                let overlap = xfade_target.min(joined.len() / 2).min(frames / 2);
+                let start = joined.len() - overlap;
+                for k in 0..overlap {
+                    let t = (k as f64 + 0.5) / overlap as f64;
+                    let w_out = (t * std::f64::consts::FRAC_PI_2).cos();
+                    let w_in = (t * std::f64::consts::FRAC_PI_2).sin();
+                    let (al, ar) = joined[start + k];
+                    let (bl, br) = read_stereo_sample(track, k);
+                    joined[start + k] = (
+                        (f64::from(al) * w_out + f64::from(bl) * w_in).round() as i32,
+                        (f64::from(ar) * w_out + f64::from(br) * w_in).round() as i32,
+                    );
+                }
+                joined.extend((overlap..frames).map(|f| read_stereo_sample(track, f)));
+            }
+        }
+        let start_offset = (u64::from(options.start_ms) * u64::from(SAMPLE_RATE) / 1000) as usize;
+        let slice = joined.get(start_offset..).unwrap_or(&[]);
+        let target = samples as usize;
+        let fade_start = target.saturating_sub(fade as usize);
+        let volume = f64::from(options.volume_percent) / 100.0;
+        let mut out = vec![0_u8; target * 4];
+        for frame in 0..target {
+            let (l, r) = if slice.is_empty() {
+                (0, 0)
+            } else if frame < slice.len() {
+                slice[frame]
+            } else if options.loop_music {
+                slice[frame % slice.len()]
+            } else {
+                (0, 0)
+            };
+            let fade_gain = if fade > 0 && frame >= fade_start {
+                ((target - frame) as f64 - 0.5).max(0.0) / f64::from(fade)
+            } else {
+                1.0
+            };
+            let gain = volume * fade_gain;
+            write_stereo_sample(
+                &mut out,
+                frame,
+                (f64::from(l) * gain).round() as i32,
+                (f64::from(r) * gain).round() as i32,
+            );
+        }
+        out
+    }
+
+    #[test]
+    fn streaming_join_matches_joining_whole_tracks() {
+        let mut seed = 0x9e37_79b9_u32;
+        let mut track = |frames: usize| -> Vec<u8> {
+            let mut out = vec![0_u8; frames * 4];
+            for f in 0..frames {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                let l = (seed % 60_001) as i32 - 30_000;
+                let r = ((seed >> 7) % 60_001) as i32 - 30_000;
+                write_stereo_sample(&mut out, f, l, r);
+            }
+            out
+        };
+        // Lengths around the 64 Ki-frame chunk and a 1.5 s crossfade.
+        let tracks = vec![
+            track(70_000),
+            track(150_000),
+            track(0),
+            track(20_000),
+            track(140_000),
+        ];
+        let total: usize = 70_000 + 150_000 + 20_000 + 140_000;
+        for crossfade_ms in [0, 1_500, 5_000] {
+            for start_ms in [0, 900, 2_600, 5_000, 8_000] {
+                for loop_music in [false, true] {
+                    for samples in [4_800_u32, 96_000, 240_000, (total * 2) as u32] {
+                        let options = AudioOptions {
+                            start_ms,
+                            volume_percent: 80,
+                            loop_music,
+                            crossfade_ms,
+                        };
+                        let fade = samples / 10;
+                        assert_eq!(
+                            join_pcm_tracks(&tracks, options, samples, fade).unwrap(),
+                            reference_join(&tracks, options, samples, fade),
+                            "crossfade {crossfade_ms} start {start_ms} loop {loop_music} samples {samples}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn streaming_join_keeps_only_the_played_range() {
+        let options = AudioOptions {
+            start_ms: 1_000,
+            crossfade_ms: 500,
+            ..AudioOptions::default()
+        };
+        let mut joiner = PcmJoiner::new(options, 4_800).unwrap();
+        // A one-minute track only needs its first 1.1 s.
+        let long = vec![0_u8; 48_000 * 60 * 4];
+        joiner.push_track(long.len() / 4, long.as_slice()).unwrap();
+        assert_eq!(joiner.kept.len(), 4_800);
+        // The next track starts after the played range and is not read at all.
+        let mut unread: &[u8] = &[];
+        joiner.push_track(48_000, &mut unread).unwrap();
+        assert_eq!(joiner.finish(0).unwrap().len(), 4_800 * 4);
+        let mut joiner = PcmJoiner::new(AudioOptions::default(), 10).unwrap();
+        for _ in 0..MAX_TRACKS {
+            joiner.push_track(0, &[][..]).unwrap();
+        }
+        assert!(joiner.push_track(0, &[][..]).is_err());
     }
 
     #[test]

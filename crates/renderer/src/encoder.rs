@@ -3,7 +3,7 @@ use std::{
     ffi::OsStr,
     fmt::Write as _,
     fs::{self, File},
-    io::{Read, Seek, SeekFrom},
+    io::{BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -166,7 +166,10 @@ impl VerifiedEncoder {
         let samples = samples_for_duration_ms(duration_ms);
         let fade = fade_out_samples(duration_ms);
         if inputs.len() > 1 && options.crossfade_ms > 0 {
-            let mut decoded_tracks = Vec::with_capacity(inputs.len());
+            // Decode one track at a time and keep only the music the video
+            // can play, so long tracks are not held in memory whole.
+            let mut joiner = looment_frames::audio::PcmJoiner::new(options, samples)
+                .ok_or(Error::InvalidManifest)?;
             let normalize =
                 format!("aresample={SAMPLE_RATE},aformat=sample_fmts=s16:channel_layouts=stereo");
             for (index, (format, name)) in inputs.iter().enumerate() {
@@ -210,13 +213,15 @@ impl VerifiedEncoder {
                     || {},
                 )?;
                 let pcm_path = work.path().join(&pcm_name);
-                let bytes = fs::read(&pcm_path)?;
+                let file = File::open(&pcm_path)?;
+                let frames = usize::try_from(file.metadata()?.len() / 4)
+                    .map_err(|_| Error::InvalidManifest)?;
+                // The reader is dropped (and the file closed) before removal.
+                let pushed = joiner.push_track(frames, BufReader::new(file));
                 let _ = fs::remove_file(&pcm_path);
-                decoded_tracks.push(bytes);
+                pushed?;
             }
-            let joined =
-                looment_frames::audio::join_pcm_tracks(&decoded_tracks, options, samples, fade)
-                    .ok_or(Error::InvalidManifest)?;
+            let joined = joiner.finish(fade).ok_or(Error::InvalidManifest)?;
             fs::write(work.path().join("audio.pcm"), &joined)?;
             return Ok(());
         }

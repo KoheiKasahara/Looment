@@ -251,6 +251,16 @@ internal static partial class Program
         Check(!Labels.Error("cover_requires_photo").Contains("cover_requires_photo", StringComparison.Ordinal), "cover_requires_photo has a label");
         Check(MainWindow.DefaultCoverFileName("2026 夏の旅行") == "2026 夏の旅行_cover.jpg" &&
             MainWindow.DefaultCoverFileName("   ") == "Looment_cover.jpg", "default cover filename");
+        string longName = new string('旅', 118) + "🌊";
+        string longCopy = TextLimits.WithSuffix(longName, " のコピー", TextLimits.ProjectName);
+        string longRatio = TextLimits.WithSuffix(longName, "（縦長 9:16）", TextLimits.ProjectName);
+        Check(TextLimits.Clip("abc", 5) == "abc" &&
+            TextLimits.Clip(longName, TextLimits.SlideTitle) == new string('旅', 80) &&
+            TextLimits.Clip(longName, 119) == new string('旅', 118) &&
+            longCopy.Length <= TextLimits.ProjectName && longCopy.EndsWith(" のコピー", StringComparison.Ordinal) &&
+            longRatio.Length <= TextLimits.ProjectName && longRatio.EndsWith("（縦長 9:16）", StringComparison.Ordinal) &&
+            !char.IsHighSurrogate(TextLimits.Clip("ab🌊", 3)[^1]),
+            "generated names and titles stay within the protocol limits");
         SavedProjectTemplate template = SavedProjectTemplate.From(
             baseSettings with { Output = "Portrait1080p", PhotoDurationMs = 1500, Transition = "Crossfade", ShowCaptureDate = true, ExportQuality = "High" },
             new SavedProjectMusic(["C:\\bgm\\a.mp3"], 1000, 80, true, 2000));
